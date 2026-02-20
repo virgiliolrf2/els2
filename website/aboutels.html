@@ -1,0 +1,1313 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>About | Elysium</title>
+    <meta name="description" content="Learn about Elysium's mission to democratize AI infrastructure through decentralized GPU computing.">
+    <meta property="og:title" content="About | Elysium - Elysium">
+    <meta property="og:description" content="Learn about Elysium's mission to democratize AI infrastructure through decentralized GPU computing.">
+    <meta property="og:url" content="https://elysium.ai/aboutels.html">
+    <meta property="og:type" content="website">
+    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" as="style">
+    <link rel="stylesheet" href="css/main.css">
+    <link rel="stylesheet" href="css/resources.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        /* ── Hero ─────────────────────────────────────────── */
+        .about-hero {
+            padding: 160px 0 100px;
+            background:
+                radial-gradient(ellipse 80% 40% at 50% -10%, rgba(16, 185, 129, 0.07), transparent),
+                var(--color-gray-900);
+            text-align: center;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .about-hero::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background-image:
+                linear-gradient(rgba(255,255,255,0.018) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255,255,255,0.018) 1px, transparent 1px);
+            background-size: 56px 56px;
+            mask-image: linear-gradient(to bottom, black 30%, transparent 100%);
+            -webkit-mask-image: linear-gradient(to bottom, black 30%, transparent 100%);
+            pointer-events: none;
+        }
+
+        .about-hero .hero-content-wrapper { position: relative; z-index: 1; }
+
+        /* ── Shared section ───────────────────────────────── */
+        .about-section {
+            padding: var(--space-32) 0;
+            border-bottom: 1px solid var(--color-gray-800);
+        }
+
+        /* .about-section.alt uses same background as body */
+
+        /* ── Approach Pillars ─────────────────────────────── */
+        .pillar-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 1.5rem;
+            margin-top: 3.5rem;
+        }
+
+        .pillar-card {
+            background: var(--color-gray-800);
+            border: 1px solid var(--color-gray-700);
+            border-radius: 1rem;
+            padding: 2rem;
+            transition: all 0.25s ease;
+        }
+
+        .pillar-card:hover {
+            border-color: var(--color-accent);
+            transform: translateY(-4px);
+            box-shadow: 0 16px 40px rgba(0,0,0,0.3);
+        }
+
+        .pillar-icon {
+            width: 48px;
+            height: 48px;
+            background: rgba(16, 185, 129, 0.1);
+            border-radius: 0.625rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--color-accent);
+            margin-bottom: 1.25rem;
+        }
+
+        .pillar-title {
+            font-size: 1.125rem;
+            font-weight: 700;
+            color: var(--color-white);
+            margin-bottom: 0.625rem;
+        }
+
+        .pillar-desc {
+            font-size: 0.875rem;
+            color: var(--color-gray-400);
+            line-height: 1.65;
+        }
+
+        /* ── Architecture ─────────────────────────────────── */
+        .arch-stack {
+            margin-top: 3.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            border: 1px solid var(--color-gray-700);
+            border-radius: 1rem;
+            overflow: hidden;
+        }
+
+        .arch-layer {
+            display: grid;
+            grid-template-columns: 200px 1fr;
+            gap: 0;
+            background: var(--color-gray-800);
+            transition: background 0.2s;
+        }
+
+        .arch-layer:hover { background: var(--color-gray-700); }
+
+        .arch-layer + .arch-layer {
+            border-top: 1px solid var(--color-gray-700);
+        }
+
+        .arch-layer-label {
+            padding: 1.75rem 2rem;
+            border-right: 1px solid var(--color-gray-700);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            gap: 0.375rem;
+        }
+
+        .arch-layer-name {
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: var(--color-accent);
+        }
+
+        .arch-layer-title {
+            font-size: 1rem;
+            font-weight: 600;
+            color: var(--color-white);
+        }
+
+        .arch-layer-body {
+            padding: 1.75rem 2rem;
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .arch-layer-icon {
+            flex-shrink: 0;
+            width: 40px;
+            height: 40px;
+            color: var(--color-gray-500);
+        }
+
+        .arch-layer-desc {
+            font-size: 0.9rem;
+            color: var(--color-gray-400);
+            line-height: 1.6;
+        }
+
+        .arch-tags {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-top: 0.625rem;
+        }
+
+        .arch-tag {
+            font-size: 0.7rem;
+            font-weight: 500;
+            letter-spacing: 0.03em;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--color-accent);
+            border: 1px solid rgba(16, 185, 129, 0.2);
+        }
+
+        /* ── Team ─────────────────────────────────────────── */
+        .team-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 1.5rem;
+            margin-top: 3.5rem;
+        }
+
+        .team-card {
+            background: var(--color-gray-800);
+            border: 1px solid var(--color-gray-700);
+            border-radius: 1rem;
+            padding: 2rem;
+            text-align: center;
+            transition: all 0.25s;
+        }
+
+        .team-card:hover {
+            border-color: var(--color-gray-600);
+            transform: translateY(-3px);
+        }
+
+        .team-avatar {
+            width: 72px;
+            height: 72px;
+            border-radius: 50%;
+            background: var(--color-gray-700);
+            border: 2px solid var(--color-gray-600);
+            margin: 0 auto 1.25rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--color-gray-500);
+        }
+
+        .team-name {
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--color-white);
+            margin-bottom: 0.25rem;
+        }
+
+        .team-role {
+            font-size: 0.8rem;
+            font-weight: 500;
+            color: var(--color-accent);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 0.75rem;
+        }
+
+        .team-bio {
+            font-size: 0.825rem;
+            color: var(--color-gray-500);
+            line-height: 1.55;
+        }
+
+        /* ── Roadmap ──────────────────────────────────────── */
+        .roadmap-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 1.5rem;
+            margin-top: 3.5rem;
+            position: relative;
+        }
+
+        .roadmap-grid::before {
+            content: '';
+            position: absolute;
+            top: 11px;
+            left: calc(16.666% + 0.75rem);
+            right: calc(16.666% + 0.75rem);
+            height: 2px;
+            background: var(--color-gray-800);
+        }
+
+        .roadmap-item {
+            position: relative;
+        }
+
+        .roadmap-dot-row {
+            display: flex;
+            align-items: center;
+            margin-bottom: 1.5rem;
+        }
+
+        .roadmap-dot {
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            border: 2px solid var(--color-gray-700);
+            background: var(--color-gray-900);
+            flex-shrink: 0;
+            transition: all 0.3s;
+        }
+
+        .roadmap-dot.active {
+            border-color: var(--color-accent);
+            background: var(--color-accent);
+            box-shadow: 0 0 14px rgba(16, 185, 129, 0.5);
+        }
+
+        .roadmap-dot.planned {
+            border-color: var(--color-gray-600);
+        }
+
+        .roadmap-phase {
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            margin-bottom: 0.375rem;
+        }
+
+        .roadmap-phase.active { color: var(--color-accent); }
+        .roadmap-phase.planned { color: var(--color-gray-500); }
+        .roadmap-phase.vision { color: var(--color-gray-600); }
+
+        .roadmap-title {
+            font-size: 1.125rem;
+            font-weight: 700;
+            color: var(--color-white);
+            margin-bottom: 1rem;
+        }
+
+        .roadmap-list {
+            list-style: none;
+            padding: 0;
+        }
+
+        .roadmap-list li {
+            font-size: 0.875rem;
+            color: var(--color-gray-400);
+            margin-bottom: 0.5rem;
+            padding-left: 1.25rem;
+            position: relative;
+            line-height: 1.5;
+        }
+
+        .roadmap-list li::before {
+            content: '›';
+            position: absolute;
+            left: 0;
+            color: var(--color-gray-600);
+            font-weight: 700;
+        }
+
+        .roadmap-status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 0.68rem;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            padding: 3px 10px;
+            border-radius: 999px;
+            margin-bottom: 1rem;
+        }
+
+        .roadmap-status-pill.active {
+            background: rgba(16, 185, 129, 0.12);
+            color: var(--color-accent);
+            border: 1px solid rgba(16, 185, 129, 0.25);
+        }
+
+        .roadmap-status-pill.planned {
+            background: var(--color-gray-800);
+            color: var(--color-gray-500);
+            border: 1px solid var(--color-gray-700);
+        }
+
+        .roadmap-status-pill.vision {
+            background: var(--color-gray-800);
+            color: var(--color-gray-600);
+            border: 1px solid var(--color-gray-800);
+        }
+
+        /* ── Investor Section ─────────────────────────────── */
+        .investor-section {
+            border-top: 1px solid var(--color-gray-800);
+            border-bottom: 1px solid var(--color-gray-800);
+            padding: var(--space-32) 0;
+        }
+
+        .investor-inner {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 5rem;
+            align-items: start;
+        }
+
+        .investor-label {
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.12em;
+            color: var(--color-accent);
+            margin-bottom: 1rem;
+        }
+
+        .investor-headline {
+            font-size: clamp(1.75rem, 3.5vw, 2.5rem);
+            font-weight: 800;
+            line-height: 1.1;
+            letter-spacing: -0.03em;
+            color: var(--color-white);
+            margin-bottom: 1.25rem;
+        }
+
+        .investor-body {
+            font-size: 1rem;
+            color: var(--color-gray-400);
+            line-height: 1.7;
+            margin-bottom: 2rem;
+        }
+
+        .investor-metrics {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 1rem;
+        }
+
+        .investor-metric {
+            background: var(--color-gray-800);
+            border: 1px solid var(--color-gray-700);
+            border-radius: 0.75rem;
+            padding: 1.25rem;
+        }
+
+        .investor-metric-value {
+            font-size: 1.5rem;
+            font-weight: 800;
+            color: var(--color-white);
+            margin-bottom: 0.25rem;
+        }
+
+        .investor-metric-label {
+            font-size: 0.75rem;
+            color: var(--color-gray-500);
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+        }
+
+        .investor-metric-note {
+            font-size: 0.7rem;
+            color: var(--color-gray-600);
+            margin-top: 0.25rem;
+            font-style: italic;
+        }
+
+        .deck-card {
+            background: var(--color-gray-800);
+            border: 1px solid var(--color-gray-700);
+            border-radius: 1rem;
+            padding: 2rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+
+        .deck-card h3 {
+            font-size: 1.125rem;
+            font-weight: 700;
+            color: var(--color-white);
+        }
+
+        .deck-card p {
+            font-size: 0.875rem;
+            color: var(--color-gray-400);
+            line-height: 1.6;
+        }
+
+        .deck-points {
+            list-style: none;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 0.625rem;
+        }
+
+        .deck-points li {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.625rem;
+            font-size: 0.875rem;
+            color: var(--color-gray-300);
+        }
+
+        .deck-points li::before {
+            content: '';
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: var(--color-accent);
+            margin-top: 0.5rem;
+            flex-shrink: 0;
+        }
+
+        /* ── Problem Section ──────────────────────────────── */
+        .problem-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 5rem;
+            align-items: center;
+        }
+
+        .problem-visual {
+            background: var(--color-gray-800);
+            border: 1px solid var(--color-gray-700);
+            border-radius: 1rem;
+            padding: 2rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+        }
+
+        .problem-bar-row {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .problem-bar-label {
+            width: 80px;
+            font-size: 0.7rem;
+            font-weight: 600;
+            color: var(--color-gray-500);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            flex-shrink: 0;
+        }
+
+        .problem-bar-track {
+            flex: 1;
+            height: 8px;
+            background: var(--color-gray-700);
+            border-radius: 999px;
+            overflow: hidden;
+        }
+
+        .problem-bar-fill {
+            height: 100%;
+            border-radius: 999px;
+        }
+
+        .problem-bar-fill.red {
+            background: #EF4444;
+            width: 100%;
+        }
+
+        .problem-bar-fill.green {
+            background: var(--color-accent);
+            width: 22%;
+        }
+
+        .problem-bar-val {
+            font-size: 0.75rem;
+            font-weight: 700;
+            color: var(--color-white);
+            width: 72px;
+            text-align: right;
+            flex-shrink: 0;
+        }
+
+        .problem-bar-val.red { color: #EF4444; }
+        .problem-bar-val.green { color: var(--color-accent); }
+
+        .problem-visual-caption {
+            font-size: 0.75rem;
+            color: var(--color-gray-600);
+            margin-top: 0.5rem;
+            text-align: center;
+        }
+
+        /* ── Responsive ───────────────────────────────────── */
+        @media (max-width: 1024px) {
+            .pillar-grid { grid-template-columns: repeat(2, 1fr); }
+            .team-grid { grid-template-columns: repeat(2, 1fr); }
+            .investor-inner { grid-template-columns: 1fr; gap: 3rem; }
+            .problem-grid { grid-template-columns: 1fr; gap: 3rem; }
+            .arch-layer { grid-template-columns: 160px 1fr; }
+        }
+
+        @media (max-width: 768px) {
+            .pillar-grid { grid-template-columns: 1fr; }
+            .team-grid { grid-template-columns: 1fr; }
+            .roadmap-grid { grid-template-columns: 1fr; gap: 2.5rem; }
+            .roadmap-grid::before { display: none; }
+            .investor-metrics { grid-template-columns: 1fr; }
+            .arch-layer { grid-template-columns: 1fr; }
+            .arch-layer-label { border-right: none; border-bottom: 1px solid var(--color-gray-700); }
+        }
+    </style>
+</head>
+
+<body>
+    <!-- Navigation -->
+    <nav class="nav" id="nav">
+        <div class="nav-container">
+            <a href="index.html" class="nav-logo">
+                <img src="assets/favicon.svg" alt="Elysium" class="nav-logo-img">
+                <span class="nav-logo-text">Elysium</span>
+            </a>
+
+            <div class="nav-links hidden md:flex gap-6" id="nav-links">
+                <a href="tcc.html" class="nav-link">Calculator</a>
+                <a href="pricing.html" class="nav-link">Pricing</a>
+                <a href="download.html" class="nav-link">Downloads</a>
+                <a href="solutions.html" class="nav-link">Solutions</a>
+                <a href="docs.html" class="nav-link open-resources">Resources</a>
+                <a href="aboutels.html" class="nav-link active">About</a>
+            </div>
+
+            <div class="nav-actions">
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-ghost">Sign In</a>
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-primary">Join Beta</a>
+            </div>
+
+            <button class="nav-toggle" id="nav-toggle" aria-label="Toggle menu">
+                <span></span><span></span><span></span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- ── HERO ──────────────────────────────────────────────── -->
+    <section class="about-hero">
+        <div class="container hero-content-wrapper">
+            <div class="section-badge">ABOUT · BETA · PRE-SEED 2025</div>
+            <h1 class="hero-title">
+                We're rebuilding<br>
+                <span class="hero-title-gradient">the economics of AI compute</span>
+            </h1>
+            <p class="hero-subtitle" style="max-width: 640px; margin: 0 auto;">
+                Elysium is a federated compute network that lets enterprises train AI on distributed GPUs
+                — without moving their data to the cloud.
+            </p>
+        </div>
+    </section>
+
+    <!-- ── THE PROBLEM ───────────────────────────────────────── -->
+    <section class="about-section reveal">
+        <div class="container">
+            <div class="problem-grid">
+                <div>
+                    <div class="section-badge">THE PROBLEM</div>
+                    <h2 class="section-title" style="text-align: left; margin-bottom: 1.5rem;">
+                        AI compute is expensive, centralized, and privacy-hostile
+                    </h2>
+                    <p style="color: var(--color-gray-400); line-height: 1.7; margin-bottom: 1.25rem;">
+                        The global AI training market is effectively controlled by three hyperscalers.
+                        Enterprises pay 4–8× fair market rates while accepting that their proprietary data
+                        must leave their infrastructure.
+                    </p>
+                    <p style="color: var(--color-gray-400); line-height: 1.7; margin-bottom: 1.25rem;">
+                        Meanwhile, billions of dollars of consumer and enterprise GPU capacity sits idle —
+                        earning nothing for their owners, serving no one.
+                    </p>
+                    <p style="color: var(--color-gray-300); line-height: 1.7; font-weight: 500;">
+                        Elysium connects both sides: enterprises get affordable private compute,
+                        GPU owners earn from idle hardware.
+                    </p>
+                </div>
+
+                <div class="problem-visual">
+                    <div style="font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--color-gray-600); margin-bottom: 0.5rem;">GPU-Hour — training workload estimate</div>
+
+                    <div class="problem-bar-row">
+                        <div class="problem-bar-label">AWS / GCP</div>
+                        <div class="problem-bar-track">
+                            <div class="problem-bar-fill red"></div>
+                        </div>
+                        <div class="problem-bar-val red">~$3.80/hr</div>
+                    </div>
+                    <div class="problem-bar-row">
+                        <div class="problem-bar-label">Elysium</div>
+                        <div class="problem-bar-track">
+                            <div class="problem-bar-fill green"></div>
+                        </div>
+                        <div class="problem-bar-val green">~$0.80/hr</div>
+                    </div>
+
+                    <div class="problem-visual-caption">Illustrative estimate · Beta pricing subject to change</div>
+
+                    <div style="margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--color-gray-700);">
+                        <div style="font-size: 0.75rem; color: var(--color-gray-500); line-height: 1.6;">
+                            The $500B+ cloud compute market is growing 25%+ YoY, but
+                            privacy regulations (GDPR, HIPAA, LGPD) are creating a structural demand
+                            for on-premises federated alternatives.
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── OUR APPROACH ─────────────────────────────────────── -->
+    <section class="about-section alt reveal">
+        <div class="container">
+            <div class="text-center" style="max-width: 680px; margin: 0 auto;">
+                <div class="section-badge">OUR APPROACH</div>
+                <h2 class="section-title">Three principles guide everything we build</h2>
+            </div>
+
+            <div class="pillar-grid">
+                <!-- Privacy First -->
+                <div class="pillar-card reveal reveal-delay-1">
+                    <div class="pillar-icon">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                        </svg>
+                    </div>
+                    <h3 class="pillar-title">Privacy by Architecture</h3>
+                    <p class="pillar-desc">
+                        Raw data never leaves your infrastructure. Our federated learning protocol
+                        exchanges only encrypted gradients across nodes — making data exfiltration
+                        structurally impossible, not just policy-prohibited.
+                    </p>
+                </div>
+
+                <!-- Efficiency -->
+                <div class="pillar-card reveal reveal-delay-2">
+                    <div class="pillar-icon">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                        </svg>
+                    </div>
+                    <h3 class="pillar-title">Cost Efficiency at Scale</h3>
+                    <p class="pillar-desc">
+                        By aggregating idle consumer and enterprise GPU capacity, we target
+                        compute pricing 70–80% below hyperscaler rates — without sacrificing
+                        throughput or reliability.
+                    </p>
+                </div>
+
+                <!-- Open -->
+                <div class="pillar-card reveal reveal-delay-3">
+                    <div class="pillar-icon">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+                            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+                        </svg>
+                    </div>
+                    <h3 class="pillar-title">Open by Default</h3>
+                    <p class="pillar-desc">
+                        Framework agnostic from day one. PyTorch and TensorFlow workloads run
+                        without changes to your training code. Migrate from AWS or GCP with a
+                        single configuration swap.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── PROTOCOL ARCHITECTURE ─────────────────────────────── -->
+    <section class="about-section reveal">
+        <div class="container">
+            <div class="text-center" style="max-width: 680px; margin: 0 auto;">
+                <div class="section-badge">ARCHITECTURE</div>
+                <h2 class="section-title">A three-layer protocol stack</h2>
+                <p style="color: var(--color-gray-400); margin-top: 1rem; line-height: 1.6;">
+                    Each layer is independently designed for reliability, with clear interfaces between them.
+                </p>
+            </div>
+
+            <div class="arch-stack">
+                <!-- Layer 1 -->
+                <div class="arch-layer">
+                    <div class="arch-layer-label">
+                        <div class="arch-layer-name">Layer 01</div>
+                        <div class="arch-layer-title">Orchestration</div>
+                    </div>
+                    <div class="arch-layer-body">
+                        <div class="arch-layer-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="2" y="3" width="20" height="14" rx="2"/>
+                                <path d="M8 21h8M12 17v4"/>
+                            </svg>
+                        </div>
+                        <div>
+                            <div class="arch-layer-desc">
+                                Intelligent job scheduler that dispatches training tasks across verified
+                                nodes. Handles fault tolerance, dynamic load balancing, and re-queuing
+                                of failed partitions — transparently.
+                            </div>
+                            <div class="arch-tags">
+                                <span class="arch-tag">Job Scheduler</span>
+                                <span class="arch-tag">Fault Tolerance</span>
+                                <span class="arch-tag">Node Registry</span>
+                                <span class="arch-tag">Load Balancer</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Layer 2 -->
+                <div class="arch-layer">
+                    <div class="arch-layer-label">
+                        <div class="arch-layer-name">Layer 02</div>
+                        <div class="arch-layer-title">Federated Protocol</div>
+                    </div>
+                    <div class="arch-layer-body">
+                        <div class="arch-layer-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                            </svg>
+                        </div>
+                        <div>
+                            <div class="arch-layer-desc">
+                                Nodes compute gradients locally on their own data. Only encrypted,
+                                aggregated gradients traverse the network. The global model updates
+                                without any participant ever sharing raw training data.
+                            </div>
+                            <div class="arch-tags">
+                                <span class="arch-tag">Gradient Encryption</span>
+                                <span class="arch-tag">mTLS</span>
+                                <span class="arch-tag">Federated Aggregation</span>
+                                <span class="arch-tag">Data Sovereignty</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Layer 3 -->
+                <div class="arch-layer">
+                    <div class="arch-layer-label">
+                        <div class="arch-layer-name">Layer 03</div>
+                        <div class="arch-layer-title">Interface</div>
+                    </div>
+                    <div class="arch-layer-body">
+                        <div class="arch-layer-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>
+                            </svg>
+                        </div>
+                        <div>
+                            <div class="arch-layer-desc">
+                                Python SDK and REST API expose the full network capability to your
+                                existing ML workflow. Switch from AWS with a single endpoint change —
+                                no rewriting training code.
+                            </div>
+                            <div class="arch-tags">
+                                <span class="arch-tag">Python SDK</span>
+                                <span class="arch-tag">REST API</span>
+                                <span class="arch-tag">PyTorch Compatible</span>
+                                <span class="arch-tag">Dashboard</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── TEAM ──────────────────────────────────────────────── -->
+    <section class="about-section alt reveal">
+        <div class="container">
+            <div class="text-center" style="max-width: 640px; margin: 0 auto;">
+                <div class="section-badge">TEAM</div>
+                <h2 class="section-title">Built by people who've run distributed systems</h2>
+                <p style="color: var(--color-gray-400); margin-top: 1rem; line-height: 1.6;">
+                    A small, technical founding team — backgrounds in distributed computing,
+                    ML infrastructure, and systems engineering.
+                </p>
+            </div>
+
+            <div class="team-grid">
+                <!-- Placeholder 1 -->
+                <div class="team-card reveal reveal-delay-1">
+                    <div class="team-avatar">
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                            <circle cx="12" cy="7" r="4"/>
+                        </svg>
+                    </div>
+                    <div class="team-name">Founder / CEO</div>
+                    <div class="team-role">Leadership</div>
+                    <div class="team-bio">
+                        Background in distributed systems and ML infrastructure.
+                        Previously built scalable backend systems handling millions of requests.
+                    </div>
+                </div>
+
+                <!-- Placeholder 2 -->
+                <div class="team-card reveal reveal-delay-2">
+                    <div class="team-avatar">
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                            <circle cx="12" cy="7" r="4"/>
+                        </svg>
+                    </div>
+                    <div class="team-name">Co-Founder / CTO</div>
+                    <div class="team-role">Engineering</div>
+                    <div class="team-bio">
+                        Deep experience in federated learning protocols and cryptographic
+                        gradient aggregation. Obsessed with low-level network performance.
+                    </div>
+                </div>
+
+                <!-- Placeholder 3 — open role -->
+                <div class="team-card reveal reveal-delay-3" style="border-style: dashed; border-color: var(--color-gray-700);">
+                    <div class="team-avatar" style="background: transparent; border-style: dashed;">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+                        </svg>
+                    </div>
+                    <div class="team-name" style="color: var(--color-gray-500);">Open Role</div>
+                    <div class="team-role">Head of Growth</div>
+                    <div class="team-bio">
+                        We're looking for a founding GTM member with experience selling
+                        developer infrastructure to enterprise ML teams.
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── OUR STORY ─────────────────────────────────────────── -->
+    <section class="about-section reveal">
+        <div class="container">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5rem; align-items: start;">
+                <div>
+                    <div class="section-badge">OUR STORY</div>
+                    <h2 class="section-title" style="text-align: left; margin-bottom: 1.5rem;">
+                        Started from a real constraint
+                    </h2>
+                    <p style="color: var(--color-gray-400); line-height: 1.7; margin-bottom: 1.25rem;">
+                        Elysium started in 2025 when we tried to fine-tune a language model on
+                        sensitive internal data — and realized there was no affordable, private option.
+                        Cloud providers were either too expensive or required sending data offsite.
+                    </p>
+                    <p style="color: var(--color-gray-400); line-height: 1.7; margin-bottom: 1.25rem;">
+                        We built the first version for ourselves. Then we realized the problem
+                        was structural — not specific to us — and that solving it properly required
+                        a protocol, not just a product.
+                    </p>
+                    <p style="color: var(--color-gray-300); line-height: 1.7; font-weight: 500;">
+                        Today we're in beta, onboarding our first enterprise users and building
+                        the network one verified node at a time.
+                    </p>
+                </div>
+
+                <div style="display: flex; flex-direction: column; gap: 1px; border: 1px solid var(--color-gray-800); border-radius: 0.75rem; overflow: hidden;">
+                    <div style="background: var(--color-gray-800); padding: 1.25rem 1.5rem; display: flex; align-items: center; gap: 1rem;">
+                        <div style="width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent);"></div>
+                        <div>
+                            <div style="font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--color-accent);">2025</div>
+                            <div style="font-size: 0.875rem; color: var(--color-gray-300); font-weight: 500;">Founded · Problem validated · First prototype</div>
+                        </div>
+                    </div>
+                    <div style="background: var(--color-gray-800); padding: 1.25rem 1.5rem; display: flex; align-items: center; gap: 1rem; border-top: 1px solid var(--color-gray-700);">
+                        <div style="width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent);"></div>
+                        <div>
+                            <div style="font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--color-accent);">Early 2026</div>
+                            <div style="font-size: 0.875rem; color: var(--color-gray-300); font-weight: 500;">Beta network live · First enterprise users onboarded</div>
+                        </div>
+                    </div>
+                    <div style="background: var(--color-gray-800); padding: 1.25rem 1.5rem; display: flex; align-items: center; gap: 1rem; border-top: 1px solid var(--color-gray-700);">
+                        <div style="width: 8px; height: 8px; border-radius: 50%; background: var(--color-gray-600); border: 2px solid var(--color-gray-600);"></div>
+                        <div>
+                            <div style="font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--color-gray-500);">Mid 2026</div>
+                            <div style="font-size: 0.875rem; color: var(--color-gray-500);">Pre-seed close · Network expansion · Security audit</div>
+                        </div>
+                    </div>
+                    <div style="background: var(--color-gray-800); padding: 1.25rem 1.5rem; display: flex; align-items: center; gap: 1rem; border-top: 1px solid var(--color-gray-700);">
+                        <div style="width: 8px; height: 8px; border-radius: 50%; background: transparent; border: 2px solid var(--color-gray-700);"></div>
+                        <div>
+                            <div style="font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--color-gray-600);">2027+</div>
+                            <div style="font-size: 0.875rem; color: var(--color-gray-600);">General availability · Seed · Global infrastructure</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── ROADMAP ────────────────────────────────────────────── -->
+    <section class="about-section alt reveal">
+        <div class="container">
+            <div class="text-center" style="max-width: 640px; margin: 0 auto;">
+                <div class="section-badge">ROADMAP</div>
+                <h2 class="section-title">What we're building toward</h2>
+                <p style="color: var(--color-gray-400); margin-top: 1rem;">
+                    An honest view of where we are and where we're going.
+                </p>
+            </div>
+
+            <div class="roadmap-grid">
+                <!-- Phase 1 — In Progress -->
+                <div class="roadmap-item reveal reveal-delay-1">
+                    <div class="roadmap-dot-row">
+                        <div class="roadmap-dot active"></div>
+                    </div>
+                    <div class="roadmap-status-pill active">
+                        <svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>
+                        In Progress
+                    </div>
+                    <div class="roadmap-phase active">Q1 – Q2 2026</div>
+                    <h3 class="roadmap-title">Beta Network</h3>
+                    <ul class="roadmap-list">
+                        <li>Beta access for early enterprise users</li>
+                        <li>Core orchestration engine stable</li>
+                        <li>Node operator onboarding flow</li>
+                        <li>Python SDK v0 published</li>
+                        <li>Pre-seed fundraise in progress</li>
+                    </ul>
+                </div>
+
+                <!-- Phase 2 — Planned -->
+                <div class="roadmap-item reveal reveal-delay-2">
+                    <div class="roadmap-dot-row">
+                        <div class="roadmap-dot planned"></div>
+                    </div>
+                    <div class="roadmap-status-pill planned">Planned</div>
+                    <div class="roadmap-phase planned">Q3 – Q4 2026</div>
+                    <h3 class="roadmap-title">Network Expansion</h3>
+                    <ul class="roadmap-list">
+                        <li>External security audit</li>
+                        <li>Production SLA guarantees</li>
+                        <li>Enterprise dashboard v1</li>
+                        <li>Verified node operator program</li>
+                        <li>Seed fundraise</li>
+                    </ul>
+                </div>
+
+                <!-- Phase 3 — Vision -->
+                <div class="roadmap-item reveal reveal-delay-3">
+                    <div class="roadmap-dot-row">
+                        <div class="roadmap-dot"></div>
+                    </div>
+                    <div class="roadmap-status-pill vision">Vision</div>
+                    <div class="roadmap-phase vision">2027 Onward</div>
+                    <h3 class="roadmap-title">General Availability</h3>
+                    <ul class="roadmap-list">
+                        <li>Global network — multiple regions</li>
+                        <li>Inference layer (edge deployment)</li>
+                        <li>Marketplace for compute capacity</li>
+                        <li>Open governance model</li>
+                        <li>Series A</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── FOR INVESTORS ──────────────────────────────────────── -->
+    <section class="investor-section reveal" id="investors">
+        <div class="container">
+            <div class="investor-inner">
+                <div>
+                    <div class="investor-label">For Investors</div>
+                    <h2 class="investor-headline">
+                        We're raising our pre-seed round.
+                    </h2>
+                    <p class="investor-body">
+                        We're building infrastructure for a $500B+ market that is structurally
+                        broken by centralization. Privacy regulation is forcing a shift that
+                        hyperscalers cannot serve. We're raising to expand the beta network,
+                        complete our security audit, and close our first paying enterprise customers.
+                    </p>
+
+                    <div class="investor-metrics">
+                        <div class="investor-metric">
+                            <div class="investor-metric-value">Beta</div>
+                            <div class="investor-metric-label">Product Stage</div>
+                            <div class="investor-metric-note">Live network, real users</div>
+                        </div>
+                        <div class="investor-metric">
+                            <div class="investor-metric-value">Pre-seed</div>
+                            <div class="investor-metric-label">Round Stage</div>
+                            <div class="investor-metric-note">Raising now</div>
+                        </div>
+                        <div class="investor-metric">
+                            <div class="investor-metric-value">—</div>
+                            <div class="investor-metric-label">ARR</div>
+                            <div class="investor-metric-note">Free beta · Monetizing Q3</div>
+                        </div>
+                        <div class="investor-metric">
+                            <div class="investor-metric-value">2025</div>
+                            <div class="investor-metric-label">Founded</div>
+                            <div class="investor-metric-note">Remote-first team</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="deck-card">
+                    <div>
+                        <h3>Why now?</h3>
+                        <p>
+                            Three converging forces are making the timing right: proliferating
+                            GPU supply (consumer RTX cards now rival data center A100s for many
+                            workloads), tightening privacy regulation, and the democratization
+                            of open-weight frontier models.
+                        </p>
+                    </div>
+                    <div>
+                        <h3>What we're building</h3>
+                        <ul class="deck-points">
+                            <li>Federated compute protocol — the AWS of private AI training</li>
+                            <li>Two-sided marketplace connecting enterprises with GPU owners</li>
+                            <li>Data-sovereign architecture that regulators require</li>
+                            <li>Framework-agnostic: no lock-in, drop-in replacement</li>
+                        </ul>
+                    </div>
+                    <div>
+                        <a href="contact.html" class="btn btn-primary" style="display: inline-flex; gap: 0.5rem; align-items: center;">
+                            Request the Deck
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
+                        </a>
+                        <p style="font-size: 0.75rem; color: var(--color-gray-600); margin-top: 0.75rem;">
+                            We respond to every qualified inquiry within 48 hours.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── FINAL CTA ──────────────────────────────────────────── -->
+    <section class="cta">
+        <div class="container">
+            <div class="cta-content">
+                <div class="section-badge" style="margin-bottom: 1.5rem;">BETA · OPEN NOW</div>
+                <h2 class="cta-title">Join the beta network</h2>
+                <p class="cta-subtitle">
+                    Train on our federated infrastructure — free during beta.
+                    We want to hear what you're building.
+                </p>
+                <div class="cta-buttons">
+                    <a href="docs.html" class="btn btn-white btn-lg">Read the Docs</a>
+                    <a href="contact.html" class="btn btn-ghost-white btn-lg">Talk to the Team</a>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="container">
+            <div class="footer-grid">
+                <div class="footer-brand">
+                    <a href="index.html" class="footer-logo">
+                        <img src="assets/favicon.svg" alt="Elysium">
+                        <span>Elysium</span>
+                    </a>
+                    <p class="footer-tagline">Federated compute for private AI.<br>Beta · Pre-Seed · Founded 2025</p>
+                </div>
+
+                <div class="footer-links">
+                    <div class="footer-col">
+                        <h4 class="footer-title">Platform</h4>
+                        <ul>
+                            <li><a href="index.html#platform">Capabilities</a></li>
+                            <li><a href="solutions.html">Solutions</a></li>
+                            <li><a href="pricing.html">Pricing</a></li>
+                            <li><a href="tcc.html">Cost Calculator</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Developers</h4>
+                        <ul>
+                            <li><a href="docs.html">Documentation</a></li>
+                            <li><a href="docs.html#rest-api">API Reference</a></li>
+                            <li><a href="docs.html#python-sdk">Python SDK</a></li>
+                            <li><a href="javascript:void(0)">Status</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Compute Network</h4>
+                        <p class="footer-text">Contribute GPU resources to the network and earn.</p>
+                        <a href="download.html" class="btn btn-outline btn-sm">Join as Node →</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="footer-bottom">
+                <div class="container">
+                    <p>© 2026 Elysium. All rights reserved. · Beta Software</p>
+                    <div class="footer-legal">
+                        <a href="privacy.html">Privacy Policy</a>
+                        <a href="terms.html">Terms of Service</a>
+                        <a href="contact.html">Contact</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <!-- Resources Hub Modal -->
+    <div id="resources-modal" class="modal-overlay">
+        <div class="resource-modal">
+            <div class="modal-header">
+                <div class="modal-title-area">
+                    <div class="modal-icon">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <h2 class="modal-title">Resources Hub</h2>
+                        <p class="modal-subtitle">Documentation, tutorials, and community support</p>
+                    </div>
+                </div>
+                <button class="modal-close" aria-label="Close">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="resources-grid">
+                    <div class="resource-column">
+                        <h3>Getting Started</h3>
+                        <div class="resource-list">
+                            <a href="docs.html#quickstart" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Quick Start Guide</span>
+                                    <span class="resource-desc">Launch your first training job in under 5 minutes</span>
+                                </span>
+                            </a>
+                            <a href="docs.html#concepts" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Platform Concepts</span>
+                                    <span class="resource-desc">Understanding swarm training and DePIN</span>
+                                </span>
+                            </a>
+                            <a href="pricing.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Billing & Credits</span>
+                                    <span class="resource-desc">How compute units work</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Documentation</h3>
+                        <div class="resource-list">
+                            <a href="docs.html#python-sdk" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Python SDK</span>
+                                    <span class="resource-desc">Reference for the elysium-sdk library</span>
+                                </span>
+                            </a>
+                            <a href="docs.html#rest-api" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">REST API</span>
+                                    <span class="resource-desc">Programmatic access endpoints</span>
+                                </span>
+                            </a>
+                            <a href="solutions.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Solutions Catalog</span>
+                                    <span class="resource-desc">Use cases and architectures</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Tools</h3>
+                        <div class="resource-list">
+                            <a href="tcc.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Cost Calculator</span>
+                                    <span class="resource-desc">Estimate training costs vs AWS</span>
+                                </span>
+                            </a>
+                            <a href="download.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Node Client</span>
+                                    <span class="resource-desc">Download software to earn credits</span>
+                                </span>
+                            </a>
+                            <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/dashboard'" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Web Dashboard</span>
+                                    <span class="resource-desc">Manage jobs and API keys</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Community</h3>
+                        <div class="resource-list">
+                            <a href="https://discord.gg/elysium" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Discord Server</span>
+                                    <span class="resource-desc">Join early adopters and contributors</span>
+                                </span>
+                            </a>
+                            <a href="https://github.com/elysium-network" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">GitHub</span>
+                                    <span class="resource-desc">Client downloads and SDK reference</span>
+                                </span>
+                            </a>
+                            <a href="contact.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Enterprise Contact</span>
+                                    <span class="resource-desc">Talk directly to the engineering team</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/resources.js"></script>
+    <script src="js/main.js"></script>
+    <script>
+        // Fade-up reveal
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(e => {
+                if (e.isIntersecting) {
+                    e.target.classList.add('visible');
+                    observer.unobserve(e.target);
+                }
+            });
+        }, { threshold: 0.1, rootMargin: '0px 0px -40px 0px' });
+
+        document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+        // Hero elements visible immediately
+        document.querySelectorAll('.about-hero .reveal').forEach(el => el.classList.add('visible'));
+    </script>
+</body>
+
+</html>

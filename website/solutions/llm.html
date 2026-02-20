@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LLM Fine-Tuning | Elysium Solutions</title>
+    <meta name="description" content="Fine-tune large language models with Elysium's distributed GPU infrastructure. Scalable, cost-effective LLM training and customization.">
+    <meta property="og:title" content="LLM Fine-Tuning | Elysium Solutions - Elysium">
+    <meta property="og:description" content="Fine-tune large language models with Elysium's distributed GPU infrastructure. Scalable, cost-effective LLM training and customization.">
+    <meta property="og:url" content="https://elysium.ai/solutions/llm.html">
+    <meta property="og:type" content="website">
+    <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" as="style">
+    <link rel="stylesheet" href="../css/main.css">
+    <link rel="stylesheet" href="../css/pages.css">
+    <link rel="stylesheet" href="../css/resources.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        .solution-hero {
+            padding: 160px 0 80px;
+            background: radial-gradient(circle at 50% 0%, rgba(59, 130, 246, 0.1), transparent 70%),
+                linear-gradient(to bottom, var(--color-gray-900), #020617);
+            text-align: center;
+        }
+
+        .solution-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            background: rgba(59, 130, 246, 0.1);
+            color: var(--color-blue);
+            border-radius: 9999px;
+            font-size: 14px;
+            font-weight: 600;
+            margin-bottom: 24px;
+        }
+
+        .solution-content {
+            padding: 80px 0;
+        }
+
+        .arch-diagram {
+            background: rgba(30, 41, 59, 0.5);
+            border: 1px solid var(--color-gray-700);
+            border-radius: var(--radius-xl);
+            padding: 40px;
+            margin: 40px 0;
+            text-align: center;
+        }
+
+        .code-block {
+            background: #0f172a;
+            border-radius: 8px;
+            padding: 20px;
+            text-align: left;
+            font-family: 'JetBrains Mono', monospace;
+            overflow-x: auto;
+            border: 1px solid #334155;
+            margin: 20px 0;
+        }
+
+        .step-list {
+            counter-reset: step;
+        }
+
+        .step-item {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 40px;
+        }
+
+        .step-number {
+            counter-increment: step;
+            width: 40px;
+            height: 40px;
+            background: var(--color-blue);
+            color: white;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            flex-shrink: 0;
+        }
+    </style>
+</head>
+
+<body>
+    <!-- Navigation -->
+    <nav class="nav" id="nav">
+        <div class="nav-container">
+            <a href="../index.html" class="nav-logo">
+                <img src="../assets/favicon.svg" alt="Elysium" class="nav-logo-img">
+                <span class="nav-logo-text">Elysium</span>
+            </a>
+            <div class="nav-links hidden md:flex gap-6" id="nav-links">
+                <a href="../tcc.html" class="nav-link">Calculator</a>
+                <a href="../pricing.html" class="nav-link">Pricing</a>
+                <a href="../download.html" class="nav-link">Downloads</a>
+                <a href="../solutions.html" class="nav-link">Solutions</a>
+                <a href="../docs.html" class="nav-link open-resources">Resources</a>
+            </div>
+            <div class="nav-actions">
+                <a href="../index.html" class="btn btn-ghost">Back to Home</a>
+            </div>
+
+            <button class="nav-toggle" id="nav-toggle" aria-label="Toggle menu">
+                <span></span>
+                <span></span>
+                <span></span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- Hero -->
+    <section class="solution-hero">
+        <div class="container">
+            <div class="solution-badge">
+                <span style="font-size: 16px;">🤖</span> Generative AI
+            </div>
+            <h1 class="hero-title">Distributed LLM Fine-Tuning</h1>
+            <p class="hero-subtitle">
+                A reference architecture for fine-tuning 7B-70B parameter models using LoRA/QLoRA across a decentralized
+                consumer GPU swarm.
+            </p>
+            <div class="hero-cta">
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-primary btn-lg">Deploy Infrastructure</a>
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-secondary btn-lg">View Source Code</a>
+            </div>
+        </div>
+    </section>
+
+    <!-- Content -->
+    <section class="solution-content">
+        <div class="container" style="max-width: 900px;">
+            <h2 class="section-title">Overview</h2>
+            <p class="text-block">
+                Fine-tuning large language models (LLMs) typically requires massive H100 GPU clusters. This architecture
+                demonstrates how to shard the model and data across hundreds of RTX 3090/4090 consumer GPUs to achieve
+                similar throughput at 80% lower cost.
+            </p>
+
+            <div class="arch-diagram">
+                <h3 style="margin-bottom: 20px;">Architecture Diagram</h3>
+                <img src="https://mermaid.ink/img/pako:eNqVkttqwzAMhl9F6Nqu8QG82F12M3aD0c5iL0oijhLZxpLjoSzjvU-2k6WdDmM3tvT705-koyh5I5iC1Yp9F4w25HpaNOSWpCzElrmzMATkYDY9f0xxvp_BPTo4OO5m7bwuDTlT845ciJVBbeEhoDLUj6gtOfR6rzprUaBsK-zIbC10bRW3k0s0a6UfPpWh6gx7LUloR1Jq6dRCttWlvTahv9LM0uwbzX6luaX5N5p_0il16KkWsh_EqiMTpbQsG2FU_-QrzEvViGq3_CWzL-R_hP-L7BQce5LnGnNhUJKdaZjyj4nfPEpHplin9z3nXg8eZLqUkBjdokfV6lr0KWy6RhmYAmnMIHGhxKVoK5NB1myt9iiaW6XqD1OrNi8gWYpqZbPWHbYqRa7FF4KNRC1RbWMg4WHsekCygeeWclYK4yCK_IgFfkz5kQcvkFA-HvHIH0dB7I9pHFbYtrc_0_A5CtiRz2hEQ-aEfugHHqAs7Wwuhj_skfT2Dd6Y7bI?type=png"
+                    alt="Architecture Diagram" style="max-width: 100%; border-radius: 8px;">
+            </div>
+
+            <h2 class="section-title">Implementation Steps</h2>
+
+            <div class="step-list">
+                <div class="step-item">
+                    <div class="step-number">1</div>
+                    <div>
+                        <h3>Data Preparation</h3>
+                        <p>Prepare your dataset in JSONL format. For chat models, use the `instruction/response`
+                            structure.</p>
+                        <div class="code-block">
+                            {"instruction": "Explain quantum entanglement", "response": "Quantum entanglement is..."}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="step-item">
+                    <div class="step-number">2</div>
+                    <div>
+                        <h3>Configure SDK</h3>
+                        <p>Initialize the Elysium SDK with your training parameters.</p>
+                        <div class="code-block">
+                            import elysium_sdk as elysium<br>
+                            <br>
+                            elysium.launch(<br>
+                            &nbsp;&nbsp;model="meta-llama/Llama-2-7b",<br>
+                            &nbsp;&nbsp;dataset="./my_data.jsonl",<br>
+                            &nbsp;&nbsp;lora_r=16,<br>
+                            &nbsp;&nbsp;quantization="4bit"<br>
+                            )
+                        </div>
+                    </div>
+                </div>
+
+                <div class="step-item">
+                    <div class="step-number">3</div>
+                    <div>
+                        <h3>Monitor Swarm</h3>
+                        <p>Watch as the orchestrator spins up workers globally. Adjust hyperparameters in real-time via
+                            the dashboard.</p>
+                    </div>
+                </div>
+            </div>
+
+            <h2 class="section-title">Performance Benchmarks</h2>
+            <table style="width: 100%; text-align: left; border-collapse: collapse; margin-top: 20px;">
+                <tr style="border-bottom: 1px solid var(--color-gray-700);">
+                    <th style="padding: 12px; color: var(--color-gray-400);">Scenario</th>
+                    <th style="padding: 12px; color: var(--color-gray-400);">AWS Cost</th>
+                    <th style="padding: 12px; color: var(--color-gray-400);">Elysium Cost</th>
+                    <th style="padding: 12px; color: var(--color-gray-400);">Savings</th>
+                </tr>
+                <tr style="border-bottom: 1px solid var(--color-gray-800);">
+                    <td style="padding: 12px;">Llama 2 7B (1 Epoch, 1GB Data)</td>
+                    <td style="padding: 12px;">$45.00</td>
+                    <td style="padding: 12px;">$8.50</td>
+                    <td style="padding: 12px; color: var(--color-accent);">81%</td>
+                </tr>
+                <tr>
+                    <td style="padding: 12px;">Mistral 7B (3 Epochs, 5GB Data)</td>
+                    <td style="padding: 12px;">$180.00</td>
+                    <td style="padding: 12px;">$32.00</td>
+                    <td style="padding: 12px; color: var(--color-accent);">82%</td>
+                </tr>
+            </table>
+        </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="container">
+            <div class="footer-grid">
+                <div class="footer-brand">
+                    <a href="../index.html" class="footer-logo">
+                        <img src="../assets/favicon.svg" alt="Elysium">
+                        <span>Elysium</span>
+                    </a>
+                    <p class="footer-tagline">The Universal Compute Layer.<br>Powering the next generation
+                        of AI.</p>
+                </div>
+
+                <div class="footer-links">
+                    <div class="footer-col">
+                        <h4 class="footer-title">Platform</h4>
+                        <ul>
+                            <li><a href="../index.html#platform">Capabilities</a></li>
+                            <li><a href="../index.html#infrastructure">Infrastructure</a></li>
+                            <li><a href="../index.html#performance">Performance</a></li>
+                            <li><a href="../pricing.html">Pricing</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Developers</h4>
+                        <ul>
+                            <li><a href="../docs.html">Documentation</a></li>
+                            <li><a href="../docs.html#rest-api">API Reference</a></li>
+                            <li><a href="../docs.html#python-sdk">Python SDK</a></li>
+                            <li><a href="javascript:void(0)">Status</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Compute Network</h4>
+                        <p class="footer-text">Contribute GPU resources to the network.</p>
+                        <a href="../download.html" class="btn btn-outline btn-sm">Join as Node →</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="footer-bottom">
+                <div class="container">
+                    <p>© 2026 Elysium Network. All rights reserved.</p>
+                    <div class="footer-legal">
+                        <a href="../privacy.html">Privacy Policy</a>
+                        <a href="../terms.html">Terms of Service</a>
+                        <a href="../security.html">Security</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </footer>
+    <!-- Resources Hub Modal -->
+    <div id="resources-modal" class="modal-overlay">
+        <div class="resource-modal">
+            <div class="modal-header">
+                <div class="modal-title-area">
+                    <div class="modal-icon">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                        </svg>
+                    </div>
+                    <div>
+                        <h2 class="modal-title">Resources Hub</h2>
+                        <p class="modal-subtitle">Documentation, tutorials, and community support</p>
+                    </div>
+                </div>
+                <button class="modal-close" aria-label="Close">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="resources-grid">
+                    <div class="resource-column">
+                        <h3>Getting Started</h3>
+                        <div class="resource-list">
+                            <a href="../docs.html#quickstart" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Quick Start Guide</span>
+                                    <span class="resource-desc">Launch your first training job in under 5 minutes</span>
+                                </span>
+                            </a>
+                            <a href="../docs.html#concepts" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Platform Concepts</span>
+                                    <span class="resource-desc">Understanding swarm training and DePIN</span>
+                                </span>
+                            </a>
+                            <a href="../pricing.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Billing & Credits</span>
+                                    <span class="resource-desc">How compute units work</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Documentation</h3>
+                        <div class="resource-list">
+                            <a href="../docs.html#python-sdk" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Python SDK</span>
+                                    <span class="resource-desc">Reference for the elysium-sdk library</span>
+                                </span>
+                            </a>
+                            <a href="../docs.html#rest-api" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">REST API</span>
+                                    <span class="resource-desc">Programmatic access endpoints</span>
+                                </span>
+                            </a>
+                            <a href="#" class="resource-item" data-trigger="solutions">
+                                <div class="resource-item-icon">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                        stroke-width="2">
+                                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                                        <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                                    </svg>
+                                </div>
+                                <span class="resource-content">
+                                    <span class="resource-heading">Solutions Catalog</span>
+                                    <span class="resource-desc">Use cases and architectures</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Tools</h3>
+                        <div class="resource-list">
+                            <a href="../tcc.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Cost Calculator</span>
+                                    <span class="resource-desc">Estimate training costs vs AWS</span>
+                                </span>
+                            </a>
+                            <a href="../download.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Node Client</span>
+                                    <span class="resource-desc">Download software to earn credits</span>
+                                </span>
+                            </a>
+                            <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Web Dashboard</span>
+                                    <span class="resource-desc">Manage jobs and API keys</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Community</h3>
+                        <div class="resource-list">
+                            <a href="https://discord.gg/elysium" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Discord Server</span>
+                                    <span class="resource-desc">Join our developer community</span>
+                                </span>
+                            </a>
+                            <a href="https://github.com/elysium-network" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">GitHub Discussions</span>
+                                    <span class="resource-desc">Feature requests and bugs</span>
+                                </span>
+                            </a>
+                            <a href="../contact.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Enterprise Support</span>
+                                    <span class="resource-desc">Contact our engineering team</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Solutions Modal -->
+    <div id="solutions-modal" class="modal-overlay">
+        <div class="resource-modal">
+            <div class="modal-header">
+                <div class="modal-title-area">
+                    <div class="modal-icon" style="color: var(--color-blue); background: rgba(59, 130, 246, 0.1);">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                            <line x1="8" y1="21" x2="16" y2="21"></line>
+                            <line x1="12" y1="17" x2="12" y2="21"></line>
+                        </svg>
+                    </div>
+                    <div>
+                        <h2 class="modal-title">Solutions & Use Cases</h2>
+                        <p class="modal-subtitle">Architectures for every workload</p>
+                    </div>
+                </div>
+                <button class="modal-close" aria-label="Close">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="solutions-grid">
+                    <div class="solution-card">
+                        <div class="solution-icon">
+                            <span style="font-size: 24px;">🤖</span>
+                        </div>
+                        <h3 class="solution-title">LLM Fine-Tuning</h3>
+                        <p class="solution-desc">Optimize Llama 3, Mistral, and other foundation models on your
+                            proprietary data using LoRA/QLoRA.</p>
+                        <a href="llm.html" class="solution-link">
+                            Explore Architecture
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M5 12h14"></path>
+                                <path d="M12 5l7 7-7 7"></path>
+                            </svg>
+                        </a>
+                    </div>
+                    <div class="solution-card">
+                        <div class="solution-icon"
+                            style="color: var(--color-purple); background: rgba(139, 92, 246, 0.1);">
+                            <span style="font-size: 24px;">👁️</span>
+                        </div>
+                        <h3 class="solution-title">Computer Vision</h3>
+                        <p class="solution-desc">Distributed training for image classification, segmentation, and
+                            generation tasks (Stable Diffusion).</p>
+                        <a href="../solutions.html#computer-vision" class="solution-link">
+                            Explore Architecture
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M5 12h14"></path>
+                                <path d="M12 5l7 7-7 7"></path>
+                            </svg>
+                        </a>
+                    </div>
+                    <div class="solution-card">
+                        <div class="solution-icon"
+                            style="color: var(--color-orange); background: rgba(249, 115, 22, 0.1);">
+                            <span style="font-size: 24px;">⚡</span>
+                        </div>
+                        <h3 class="solution-title">Serverless Inference</h3>
+                        <p class="solution-desc">Deploy models to a global edge network for low-latency inference at
+                            scale.</p>
+                        <a href="../solutions.html#serverless-inference" class="solution-link">
+                            Explore Architecture
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M5 12h14"></path>
+                                <path d="M12 5l7 7-7 7"></path>
+                            </svg>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script src="../js/resources.js"></script>
+</body>
+
+</html>

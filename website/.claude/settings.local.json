@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c:*)",
+      "Bash(python tests/test_full_training_flow.py:*)",
+      "Bash(python -X utf8:*)",
+      "Bash(node -e \"require\\(''fs''\\).readFileSync\\(''js/resources.js'',''utf8''\\); new Function\\(require\\(''fs''\\).readFileSync\\(''js/resources.js'',''utf8''\\)\\); console.log\\(''JS syntax OK''\\)\")"
+    ]
+  }
+}

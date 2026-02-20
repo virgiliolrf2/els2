@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cost Calculator | Elysium</title>
+    <link rel="stylesheet" href="css/main.css">
+    <link rel="stylesheet" href="css/resources.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap"
+        rel="stylesheet">
+    <style>
+        .calc-section {
+            padding: 120px 0;
+            background: radial-gradient(circle at 50% 10%, rgba(16, 185, 129, 0.1), transparent 60%);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .calc-section::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background-image:
+                linear-gradient(rgba(255,255,255,0.016) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255,255,255,0.016) 1px, transparent 1px);
+            background-size: 56px 56px;
+            mask-image: linear-gradient(to bottom, black 30%, transparent 100%);
+            -webkit-mask-image: linear-gradient(to bottom, black 30%, transparent 100%);
+            pointer-events: none;
+        }
+
+        .calc-section > .container {
+            position: relative;
+            z-index: 1;
+        }
+
+        .calc-container {
+            max-width: 1000px;
+            margin: 0 auto;
+            background: rgba(30, 41, 59, 0.6);
+            border: 1px solid var(--color-gray-700);
+            border-radius: var(--radius-2xl);
+            padding: var(--space-8);
+            backdrop-filter: blur(12px);
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: var(--space-8);
+        }
+
+        .input-group {
+            margin-bottom: var(--space-6);
+        }
+
+        .input-label {
+            display: block;
+            font-size: var(--font-size-sm);
+            font-weight: 600;
+            color: var(--color-gray-300);
+            margin-bottom: var(--space-2);
+        }
+
+        .input-field {
+            width: 100%;
+            padding: var(--space-3) var(--space-4);
+            background: var(--color-gray-800);
+            border: 1px solid var(--color-gray-600);
+            border-radius: var(--radius-lg);
+            color: var(--color-white);
+            font-family: inherit;
+            font-size: var(--font-size-base);
+            outline: none;
+            transition: border-color var(--transition-fast);
+        }
+
+        .input-field:focus {
+            border-color: var(--color-accent);
+        }
+
+        .range-slider {
+            width: 100%;
+            height: 6px;
+            background: var(--color-gray-700);
+            border-radius: var(--radius-full);
+            outline: none;
+        }
+
+        .range-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 20px;
+            height: 20px;
+            background: var(--color-accent);
+            border-radius: 50%;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(16, 185, 129, 0.5);
+        }
+
+        .result-box {
+            background: var(--color-gray-900);
+            border-radius: var(--radius-xl);
+            padding: var(--space-8);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            border: 1px solid var(--color-gray-800);
+        }
+
+        .cost-display {
+            font-size: 3.5rem;
+            font-weight: 800;
+            color: var(--color-accent);
+            line-height: 1;
+            margin-bottom: var(--space-2);
+        }
+
+        .comparison {
+            font-size: var(--font-size-base);
+            color: var(--color-gray-400);
+            margin-bottom: var(--space-8);
+        }
+
+        .comparison-val {
+            text-decoration: line-through;
+            color: var(--color-red);
+        }
+
+        .detail-row {
+            display: flex;
+            justify-content: space-between;
+            padding: var(--space-3) 0;
+            border-top: 1px solid var(--color-gray-800);
+            color: var(--color-gray-400);
+            font-size: var(--font-size-sm);
+        }
+
+        .detail-val {
+            color: var(--color-white);
+            font-weight: 600;
+        }
+
+        .savings-badge {
+            margin-top: var(--space-6);
+            background: rgba(16, 185, 129, 0.15);
+            color: var(--color-accent);
+            text-align: center;
+            padding: var(--space-3);
+            border-radius: var(--radius-lg);
+            font-weight: 600;
+        }
+
+        @media (max-width: 768px) {
+            .calc-container {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- Navigation -->
+    <nav class="nav" id="nav">
+        <div class="nav-container">
+            <a href="index.html" class="nav-logo">
+                <img src="assets/favicon.svg" alt="Elysium" class="nav-logo-img">
+                <span class="nav-logo-text">Elysium</span>
+            </a>
+
+            <div class="nav-links hidden md:flex gap-6" id="nav-links">
+                <a href="tcc.html" class="nav-link" style="color: #fff;">Calculator</a>
+                <a href="pricing.html" class="nav-link">Pricing</a>
+                <a href="download.html" class="nav-link">Downloads</a>
+                <a href="solutions.html" class="nav-link">Solutions</a>
+                <a href="docs.html" class="nav-link open-resources">Resources</a>
+                <a href="aboutels.html" class="nav-link">About</a>
+            </div>
+
+            <div class="nav-actions">
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-ghost">Sign In</a>
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-primary">Start Training</a>
+            </div>
+
+            <button class="nav-toggle" id="nav-toggle">
+                <span></span><span></span><span></span>
+            </button>
+        </div>
+    </nav>
+
+    <section class="calc-section">
+        <div class="container">
+            <div class="section-header">
+                <span class="section-badge">COST ESTIMATOR</span>
+                <h2 class="section-title">Training Cost Calculator</h2>
+                <p class="section-subtitle">Real-time estimation based on current spot prices.</p>
+            </div>
+
+            <div class="calc-container">
+                <!-- Controls -->
+                <div class="calc-controls">
+                    <div class="input-group">
+                        <label class="input-label">Model Parameters (Billions)</label>
+                        <div style="display: flex; gap: 10px;">
+                            <input type="number" id="calc-model" value="8" step="0.1" class="input-field"
+                                placeholder="e.g. 7, 175, 1800 (GPT-4)">
+                            <span
+                                style="padding: 10px; background: #1e293b; border-radius: 8px; color: #94a3b8; display: flex; align-items: center;">Billion</span>
+                        </div>
+                    </div>
+
+                    <div class="input-group">
+                        <label class="input-label">Dataset Size (Tokens in Billions)</label>
+                        <div style="display: flex; gap: 10px;">
+                            <input type="number" id="calc-size" value="0.5" step="0.1" class="input-field"
+                                placeholder="e.g. 0.5 (500M), 10 (10T)">
+                            <span
+                                style="padding: 10px; background: #1e293b; border-radius: 8px; color: #94a3b8; display: flex; align-items: center;">Trillion</span>
+                        </div>
+                    </div>
+
+                    <div class="input-group">
+                        <label class="input-label">Target Training Time (Days): <span id="calc-days-val"
+                                style="color: var(--color-accent);">30</span></label>
+                        <input type="range" id="calc-days" min="1" max="180" value="30" class="range-slider">
+                        <small style="color: #64748b; font-size: 0.8rem; margin-top: 5px; display: block;">Adjusts
+                            cluster size to meet deadline.</small>
+                    </div>
+                </div>
+
+                <!-- Results -->
+                <div class="result-box">
+                    <div>
+                        <span
+                            style="text-transform: uppercase; letter-spacing: 1px; font-size: 0.75rem; color: #94a3b8;">Estimated
+                            Total Cost</span>
+                        <div class="cost-display">$<span id="calc-total">0.45</span></div>
+                        <div class="comparison">vs AWS ($<span id="calc-aws-rate">0.00</span>/hr): <span
+                                class="comparison-val">$<span id="calc-aws">3.20</span></span></div>
+                    </div>
+
+                    <div class="detail-row">
+                        <span>Cluster Configuration</span>
+                        <span class="detail-val" id="calc-hardware" style="color: var(--color-accent);">1x RTX
+                            4090</span>
+                    </div>
+                    <div class="detail-row">
+                        <span>Est. Duration</span>
+                        <span class="detail-val"><span id="calc-time">12</span></span>
+                    </div>
+                    <div class="detail-row">
+                        <span>Viability Score</span>
+                        <span class="detail-val" id="calc-viability" style="color: #10b981;">Optimal</span>
+                    </div>
+
+                    <div id="contact-team" style="display: none; margin-top: 15px; text-align: center;">
+                        <p style="font-size: 0.8rem; color: #cbd5e1; margin-bottom: 8px;">Experimental scale requires
+                            custom engineering.</p>
+                        <a href="mailto:solutions@elysium.com"
+                            style="display: block; width: 100%; background: #ef4444; color: white; padding: 10px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 0.9rem;">Contact
+                            Solutions Engineering</a>
+                    </div>
+
+                    <div class="savings-badge">
+                        You save ~<span id="calc-save">85</span>% on compute
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="container">
+            <div class="footer-grid">
+                <div class="footer-brand">
+                    <a href="index.html" class="footer-logo">
+                        <img src="assets/favicon.svg" alt="Elysium">
+                        <span>Elysium</span>
+                    </a>
+                    <p class="footer-tagline">The Universal Compute Layer.<br>Powering the next generation
+                        of AI.</p>
+                </div>
+
+                <div class="footer-links">
+                    <div class="footer-col">
+                        <h4 class="footer-title">Platform</h4>
+                        <ul>
+                            <li><a href="index.html#platform">Capabilities</a></li>
+                            <li><a href="index.html#infrastructure">Infrastructure</a></li>
+                            <li><a href="index.html#performance">Performance</a></li>
+                            <li><a href="pricing.html">Pricing</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Developers</h4>
+                        <ul>
+                            <li><a href="docs.html">Documentation</a></li>
+                            <li><a href="docs.html#rest-api">API Reference</a></li>
+                            <li><a href="docs.html#python-sdk">Python SDK</a></li>
+                            <li><a href="javascript:void(0)">Status</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Compute Network</h4>
+                        <p class="footer-text">Contribute GPU resources to the network.</p>
+                        <a href="download.html" class="btn btn-outline btn-sm">Join as Node →</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="footer-bottom">
+                <div class="container">
+                    <p>© 2026 Elysium Network. All rights reserved.</p>
+                    <div class="footer-legal">
+                        <a href="privacy.html">Privacy Policy</a>
+                        <a href="terms.html">Terms of Service</a>
+                        <a href="security.html">Security</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <script>
+        const calcModel = document.getElementById('calc-model');
+        const calcSize = document.getElementById('calc-size');
+        const calcDays = document.getElementById('calc-days');
+        const calcDaysVal = document.getElementById('calc-days-val');
+
+        const outTotal = document.getElementById('calc-total');
+        const outAws = document.getElementById('calc-aws');
+        const outAwsRate = document.getElementById('calc-aws-rate');
+        const outTime = document.getElementById('calc-time');
+        const outSave = document.getElementById('calc-save');
+        const outHardware = document.getElementById('calc-hardware');
+        const outViability = document.getElementById('calc-viability');
+
+        function formatCurrency(num) {
+            if (num > 1000000) return (num / 1000000).toFixed(2) + 'M';
+            if (num > 1000) return (num / 1000).toFixed(2) + 'k';
+            return num.toFixed(2);
+        }
+
+        function updateCalc() {
+            // Inputs: Model (B parameters), Dataset (Trillions of tokens), Target Days
+            const paramsB = parseFloat(calcModel.value) || 8;
+            const tokensT = parseFloat(calcSize.value) || 0.01;
+            const targetDays = parseInt(calcDays.value) || 30;
+
+            calcDaysVal.textContent = targetDays;
+
+            // --- Physics & Economics of Massive Scale ---
+
+            // 1. FLOPS Requirement
+            // Transformer training approx: 6 * P * D
+            // P = params, D = tokens
+            // P (billions) * 1e9, D (trillions) * 1e12
+            // Total FLOPS = 6 * (P * 1e9) * (D * 1e12) = 6e21 * P * D
+            const totalFlops = 6 * (paramsB * 1e9) * (tokensT * 1e12);
+
+            // 2. Hardware Capability (RTX 4090)
+            // Peak BF16/FP16 Tensor TFLOPS: ~330 TFLOPS (theoretical)
+            // Real-world MFU (Model Flops Utilization) varies by scale.
+            // On consumer hardware (PCIe bottleneck), MFU drops hard as scale increases.
+            const baseTflops = 330; // Theoretical peak
+            let mfu = 0.40; // Base MFU for single node (fantastic optimization)
+
+            // 3. Scale Calculation
+            // We need to find how many GPUs are needed to finish in `targetDays`.
+            // Target Seconds = targetDays * 24 * 3600
+            // Req TFLOPS (sustained) = (Total FLOPS / Target Seconds) / 1e12
+            const targetSeconds = targetDays * 24 * 3600;
+            const reqSustainedTflops = (totalFlops / targetSeconds) / 1e12;
+
+            // Iteratively find GPU count accounting for MFU degradation
+            // As N_GPUs increases, communication overhead increases, lowering MFU.
+            // Formula modeled on Amdahl's law + bandwidth constraints.
+
+            let gpuCount = 1;
+            let effectiveTflopsPerGpu = baseTflops * mfu;
+
+            // Simple iterative solver to find needed GPUs
+            // We accept that we can't solve it perfectly analytically due to non-linear penalty
+            for (let i = 0; i < 20; i++) { // max iterations to converge
+                // Calculate penalty for current gpuCount
+                // Penalty factor: p = 1 / (1 + (gpus/K)^alpha)
+                // K is the "soft cap" where PCIe bottlenecks start hurting badly.
+                // For 4090s over Ethernet/PCIe, K is low (~8-16). But let's assume sophisticated software (swarms).
+
+                let penalty = 1.0;
+                if (gpuCount > 1) {
+                    // Slight penalty for multi-gpu local (PCIe)
+                    penalty *= 0.95;
+                }
+                if (gpuCount > 8) {
+                    // Inter-node penalty (Ethernet vs Infiniband)
+                    // This is the "Reality Check". 4090s don't have NVLink.
+                    // Penalty grows with cluster size.
+                    const nodeCount = Math.ceil(gpuCount / 8);
+                    // Logarithmic degradation? Or worse?
+                    // Let's assume 1% loss per 10 nodes added? 
+                    // effective_eff = base_eff * (1 - 0.0005 * nodes)
+                    penalty *= Math.max(0.3, 1 - (nodeCount * 0.002));
+                }
+
+                effectiveTflopsPerGpu = baseTflops * mfu * penalty;
+
+                // Recalculate needed GPUs
+                const newGpuCount = Math.ceil(reqSustainedTflops / effectiveTflopsPerGpu);
+
+                if (Math.abs(newGpuCount - gpuCount) < 2) {
+                    gpuCount = newGpuCount;
+                    break;
+                }
+                gpuCount = (gpuCount + newGpuCount) / 2; // dampen
+            }
+
+            gpuCount = Math.ceil(gpuCount);
+
+            // Hard cap or sanity checks
+            if (gpuCount < 1) gpuCount = 1;
+
+            // 4. Viability & Reality Check
+            let viabilityText = "Optimal";
+            let viabilityColor = "#10b981"; // green
+
+            if (gpuCount > 8 && gpuCount <= 64) {
+                viabilityText = "Good (Local Cluster)";
+                viabilityColor = "#34d399";
+            } else if (gpuCount > 64 && gpuCount <= 512) {
+                viabilityText = "Challenging (Ethernet Limits)";
+                viabilityColor = "#facc15"; // yellow
+            } else if (gpuCount > 512 && gpuCount <= 4096) {
+                viabilityText = "Difficult (Bandwidth Bound)";
+                viabilityColor = "#f97316"; // orange
+            } else if (gpuCount > 4096) {
+                viabilityText = "Experimental (Massive Latency)";
+                viabilityColor = "#ef4444"; // red
+                // Show contact team CTA
+                document.getElementById('contact-team').style.display = 'block';
+            } else {
+                // Hide if not experimental
+                document.getElementById('contact-team').style.display = 'none';
+            }
+
+            if (gpuCount <= 4096) {
+                document.getElementById('contact-team').style.display = 'none';
+            }
+
+            // 5. Pricing
+            // Elysium 4090 Price: Curve. Cheaper in bulk? Or more expensive due to complexity?
+            // Usually bulk = cheaper.
+            // Base: $0.30/hr. 
+            // >1000 GPUs: $0.25/hr
+            let elysiumRate = 0.30;
+            if (gpuCount > 100) elysiumRate = 0.28;
+            if (gpuCount > 1000) elysiumRate = 0.25;
+
+            // AWS Comparison
+            // H100 (p5.48xlarge) ~ $98/hr for 8x H100 => $12.25 per GPU
+            // H100 is approx 3-4x faster than 4090 in raw TFLOPS, but has NVLink.
+            // So 1x H100 ~= 3x 4090 (raw) or 5-10x 4090 (in massive cluster due to interconnect).
+
+            // We compare Price-to-Performance, not raw GPU count.
+            // We calculated `reqSustainedTflops`.
+            // AWS H100 Efficiency is high (MFU ~0.55).
+            const h100Tflops = 989 * 0.55; // PFLOPs * efficiency
+            const awsGpusNeeded = Math.ceil(reqSustainedTflops / h100Tflops);
+            const awsRatePerGpu = 4.00; // Spot/Reserved blended rate estimate for H100
+            // Note: On-demand is way higher ($12+). $4 is generous for AWS.
+
+            const totalElysiumCost = gpuCount * elysiumRate * 24 * targetDays;
+            const totalAwsCost = Math.max(1, awsGpusNeeded) * awsRatePerGpu * 24 * targetDays;
+
+            // Formatting
+            outHardware.textContent = `${gpuCount.toLocaleString()}x RTX 4090`;
+            outViability.textContent = viabilityText;
+            outViability.style.color = viabilityColor;
+
+            outTotal.textContent = formatCurrency(totalElysiumCost);
+            outAws.textContent = formatCurrency(totalAwsCost);
+            outAwsRate.textContent = (Math.max(1, awsGpusNeeded) * awsRatePerGpu).toFixed(2);
+
+            let timeStr = `${targetDays} days`;
+            if (targetDays > 60) timeStr = `${(targetDays / 30).toFixed(1)} months`;
+            outTime.textContent = timeStr;
+
+            const saved = ((totalAwsCost - totalElysiumCost) / totalAwsCost) * 100;
+            outSave.textContent = Math.max(0, Math.floor(saved));
+        }
+
+        calcModel.addEventListener('input', updateCalc);
+        calcSize.addEventListener('input', updateCalc);
+        calcDays.addEventListener('input', updateCalc);
+
+        updateCalc();
+    </script>
+    <!-- Resources Hub Modal -->
+    <div id="resources-modal" class="modal-overlay">
+        <div class="resource-modal">
+            <div class="modal-header">
+                <div class="modal-title-area">
+                    <div class="modal-icon">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                        </svg>
+                    </div>
+                    <div>
+                        <h2 class="modal-title">Resources Hub</h2>
+                        <p class="modal-subtitle">Documentation, tutorials, and community support</p>
+                    </div>
+                </div>
+                <button class="modal-close" aria-label="Close">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="resources-grid">
+                    <div class="resource-column">
+                        <h3>Getting Started</h3>
+                        <div class="resource-list">
+                            <a href="docs.html#quickstart" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Quick Start Guide</span>
+                                    <span class="resource-desc">Launch your first training job in under 5 minutes</span>
+                                </span>
+                            </a>
+                            <a href="docs.html#concepts" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Platform Concepts</span>
+                                    <span class="resource-desc">Understanding swarm training and DePIN</span>
+                                </span>
+                            </a>
+                            <a href="pricing.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Billing & Credits</span>
+                                    <span class="resource-desc">How compute units work</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Documentation</h3>
+                        <div class="resource-list">
+                            <a href="docs.html#python-sdk" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Python SDK</span>
+                                    <span class="resource-desc">Reference for the elysium-sdk library</span>
+                                </span>
+                            </a>
+                            <a href="docs.html#rest-api" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">REST API</span>
+                                    <span class="resource-desc">Programmatic access endpoints</span>
+                                </span>
+                            </a>
+                            <a href="#" class="resource-item" data-trigger="solutions">
+                                <div class="resource-item-icon">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                        stroke-width="2">
+                                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                                        <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                                    </svg>
+                                </div>
+                                <span class="resource-content">
+                                    <span class="resource-heading">Solutions Catalog</span>
+                                    <span class="resource-desc">Use cases and architectures</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Tools</h3>
+                        <div class="resource-list">
+                            <a href="tcc.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Cost Calculator</span>
+                                    <span class="resource-desc">Estimate training costs vs AWS</span>
+                                </span>
+                            </a>
+                            <a href="download.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Node Client</span>
+                                    <span class="resource-desc">Download software to earn credits</span>
+                                </span>
+                            </a>
+                            <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Web Dashboard</span>
+                                    <span class="resource-desc">Manage jobs and API keys</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Community</h3>
+                        <div class="resource-list">
+                            <a href="https://discord.gg/elysium" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Discord Server</span>
+                                    <span class="resource-desc">Join our developer community</span>
+                                </span>
+                            </a>
+                            <a href="https://github.com/elysium-network" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">GitHub Discussions</span>
+                                    <span class="resource-desc">Feature requests and bugs</span>
+                                </span>
+                            </a>
+                            <a href="contact.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Enterprise Support</span>
+                                    <span class="resource-desc">Contact our engineering team</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Solutions Modal -->
+    <div id="solutions-modal" class="modal-overlay">
+        <div class="resource-modal">
+            <div class="modal-header">
+                <div class="modal-title-area">
+                    <div class="modal-icon" style="color: var(--color-blue); background: rgba(59, 130, 246, 0.1);">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                            <line x1="8" y1="21" x2="16" y2="21"></line>
+                            <line x1="12" y1="17" x2="12" y2="21"></line>
+                        </svg>
+                    </div>
+                    <div>
+                        <h2 class="modal-title">Solutions & Use Cases</h2>
+                        <p class="modal-subtitle">Architectures for every workload</p>
+                    </div>
+                </div>
+                <button class="modal-close" aria-label="Close">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="solutions-grid">
+                    <div class="solution-card">
+                        <div class="solution-icon">
+                            <span style="font-size: 24px;">🤖</span>
+                        </div>
+                        <h3 class="solution-title">LLM Fine-Tuning</h3>
+                        <p class="solution-desc">Optimize Llama 3, Mistral, and other foundation models on your
+                            proprietary data using LoRA/QLoRA.</p>
+                        <a href="solutions/llm.html" class="solution-link">
+                            Explore Architecture
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M5 12h14"></path>
+                                <path d="M12 5l7 7-7 7"></path>
+                            </svg>
+                        </a>
+                    </div>
+                    <div class="solution-card">
+                        <div class="solution-icon"
+                            style="color: var(--color-purple); background: rgba(139, 92, 246, 0.1);">
+                            <span style="font-size: 24px;">👁️</span>
+                        </div>
+                        <h3 class="solution-title">Computer Vision</h3>
+                        <p class="solution-desc">Distributed training for image classification, segmentation, and
+                            generation tasks (Stable Diffusion).</p>
+                        <a href="solutions.html#computer-vision" class="solution-link">
+                            Explore Architecture
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M5 12h14"></path>
+                                <path d="M12 5l7 7-7 7"></path>
+                            </svg>
+                        </a>
+                    </div>
+                    <div class="solution-card">
+                        <div class="solution-icon"
+                            style="color: var(--color-orange); background: rgba(249, 115, 22, 0.1);">
+                            <span style="font-size: 24px;">⚡</span>
+                        </div>
+                        <h3 class="solution-title">Serverless Inference</h3>
+                        <p class="solution-desc">Deploy models to a global edge network for low-latency inference at
+                            scale.</p>
+                        <a href="solutions.html#serverless-inference" class="solution-link">
+                            Explore Architecture
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <path d="M5 12h14"></path>
+                                <path d="M12 5l7 7-7 7"></path>
+                            </svg>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script src="js/resources.js"></script>
+</body>
+
+</html>

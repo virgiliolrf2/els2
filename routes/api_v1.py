@@ -1,0 +1,425 @@
+"""
+Elysium Public API v1 Routes
+Programmatic access: datasets, jobs, keys, notifications, webhooks, docs.
+"""
+
+import os
+import json
+import time
+import uuid
+import hashlib
+import secrets
+import flask
+import smtplib
+import hmac
+import requests as http_requests
+from functools import wraps
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from flask import jsonify, request
+from werkzeug.utils import secure_filename
+
+
+def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_metrics_ref,
+                       calculate_network_stats_fn):
+    """Register public API v1 routes on the Flask app."""
+
+    CLIENT_DATASETS_DIR = storage_dir / "datasets"
+    CLIENT_DATASETS_DIR.mkdir(parents=True, exist_ok=True)
+
+    def log_master(msg, type="INFO"):
+        log_fn(msg, type=type)
+
+    # --- API KEY HELPERS ---
+
+    def generate_client_api_key(wallet_id, user_email, name="default"):
+        raw_key = f"elk_{secrets.token_hex(24)}"
+        key_prefix = raw_key[:8]
+        key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
+        db.create_api_key(key_hash, key_prefix, user_email, wallet_id, name)
+        return raw_key, key_prefix
+
+    def verify_api_key():
+        key = request.headers.get('X-API-Key') or request.headers.get('Authorization', '').replace('Bearer ', '')
+        if not key or not key.startswith('elk_'):
+            return None
+        key_hash = hashlib.sha256(key.encode()).hexdigest()
+        key_data = db.get_api_key_by_hash(key_hash)
+        if not key_data:
+            return None
+        if key_data.get('expires_at') and key_data['expires_at'] < time.time():
+            return None
+        return key_data.get('wallet_id')
+
+    def require_api_key(f):
+        @wraps(f)
+        def decorated(*args, **kwargs):
+            wallet_id = verify_api_key()
+            if not wallet_id:
+                if 'user_id' in flask.session:
+                    user = db.get_user_by_email(flask.session['user_id'])
+                    if user:
+                        wallet_id = user['wallet_id']
+            if not wallet_id:
+                return jsonify({'error': 'Unauthorized. Provide X-API-Key or Authorization: Bearer elk_... header.'}), 401
+            request.wallet_id = wallet_id
+            return f(*args, **kwargs)
+        return decorated
+
+    def _get_wallet_id():
+        wallet_id = verify_api_key()
+        if not wallet_id:
+            if 'user_id' not in flask.session:
+                return None
+            user = db.get_user_by_email(flask.session['user_id'])
+            wallet_id = user['wallet_id'] if user else ''
+        return wallet_id
+
+    # --- API KEY MANAGEMENT ---
+
+    @app.route('/api/keys/create', methods=['POST'])
+    def api_keys_create():
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Not authenticated'}), 401
+        user = db.get_user_by_email(flask.session['user_id'])
+        if not user:
+            return jsonify({'error': 'User not found'}), 404
+
+        data = request.json or {}
+        name = data.get('name', 'default')
+        raw_key, prefix = generate_client_api_key(user['wallet_id'], user['email'], name)
+
+        return jsonify({
+            'success': True,
+            'api_key': raw_key,
+            'prefix': prefix,
+            'name': name,
+            'message': 'Store this key securely. It will not be shown again.'
+        })
+
+    @app.route('/api/keys', methods=['GET'])
+    def api_keys_list():
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Not authenticated'}), 401
+        user = db.get_user_by_email(flask.session['user_id'])
+        if not user:
+            return jsonify({'error': 'User not found'}), 404
+        keys = db.get_user_api_keys(user['wallet_id'])
+        return jsonify({'keys': [dict(k) for k in keys]})
+
+    @app.route('/api/keys/<int:key_id>', methods=['DELETE'])
+    def api_keys_delete(key_id):
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Not authenticated'}), 401
+        user = db.get_user_by_email(flask.session['user_id'])
+        if not user:
+            return jsonify({'error': 'User not found'}), 404
+        success = db.delete_api_key(key_id, user['wallet_id'])
+        return jsonify({'success': success})
+
+    # --- PUBLIC STATS ---
+
+    @app.route('/api/public/stats')
+    def api_public_stats():
+        stats = calculate_network_stats_fn()
+        return jsonify(stats)
+
+    # --- DATASETS ---
+
+    @app.route('/api/v1/datasets', methods=['GET'])
+    def api_v1_datasets():
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({'error': 'Unauthorized'}), 401
+
+        user_dir = CLIENT_DATASETS_DIR / wallet_id
+        datasets = []
+        if user_dir.exists():
+            for f in user_dir.iterdir():
+                if f.is_file():
+                    datasets.append({
+                        'name': f.name,
+                        'size': f.stat().st_size,
+                        'created': f.stat().st_mtime
+                    })
+        return jsonify({'datasets': datasets})
+
+    @app.route('/api/v1/datasets/upload', methods=['POST'])
+    def api_v1_upload():
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({'error': 'Unauthorized'}), 401
+
+        if 'file' not in request.files:
+            return jsonify({'error': 'No file provided'}), 400
+
+        f = request.files['file']
+        if not f.filename:
+            return jsonify({'error': 'Empty filename'}), 400
+
+        allowed = {'.json', '.jsonl', '.csv', '.parquet', '.zip'}
+        ext = os.path.splitext(f.filename)[1].lower()
+        if ext not in allowed:
+            return jsonify({'error': f'Invalid file type. Allowed: {list(allowed)}'}), 400
+
+        user_dir = CLIENT_DATASETS_DIR / wallet_id
+        user_dir.mkdir(parents=True, exist_ok=True)
+        save_path = user_dir / secure_filename(f.filename)
+        f.save(save_path)
+
+        log_master(f"API Upload: {f.filename} by {wallet_id[:8]}")
+        return jsonify({'success': True, 'filename': f.filename, 'size': save_path.stat().st_size})
+
+    # --- JOBS ---
+
+    @app.route('/api/v1/jobs', methods=['GET', 'POST'])
+    def api_v1_jobs():
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({'error': 'Unauthorized'}), 401
+
+        CLIENT_JOBS = client_jobs_ref()
+
+        if request.method == 'POST':
+            data = request.json or {}
+            job_id = f"API_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+
+            job = {
+                'job_id': job_id,
+                'wallet_id': wallet_id,
+                'model': data.get('model', 'TinyLlama/TinyLlama-1.1B-Chat-v1.0'),
+                'dataset': data.get('dataset'),
+                'preset': data.get('preset', 'chatbot'),
+                'epochs': data.get('epochs', 1),
+                'batch_size': data.get('batch_size', 2),
+                'learning_rate': data.get('learning_rate', 2e-4),
+                'status': 'QUEUED',
+                'progress': 0,
+                'created': time.time(),
+                'logs': []
+            }
+
+            CLIENT_JOBS[job_id] = job
+            log_master(f"API Job: {job_id} by {wallet_id[:8]}")
+            return jsonify({'success': True, 'job': job})
+
+        user_jobs = [j for j in CLIENT_JOBS.values() if j.get('wallet_id') == wallet_id]
+        return jsonify({'jobs': user_jobs})
+
+    @app.route('/api/v1/jobs/<job_id>', methods=['GET'])
+    def api_v1_job_detail(job_id):
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({'error': 'Unauthorized'}), 401
+
+        CLIENT_JOBS = client_jobs_ref()
+        job = CLIENT_JOBS.get(job_id)
+        if not job:
+            return jsonify({'error': 'Job not found'}), 404
+
+        metrics = training_metrics_ref().get(job_id, [])
+        job_response = job.copy()
+        job_response['metrics'] = metrics[-50:]
+        return jsonify({'job': job_response})
+
+    @app.route('/api/v1/jobs/<job_id>/download', methods=['GET'])
+    def api_v1_download(job_id):
+        CLIENT_JOBS = client_jobs_ref()
+        job = CLIENT_JOBS.get(job_id)
+        if not job:
+            return jsonify({'error': 'Job not found'}), 404
+
+        if job.get('status') != 'COMPLETED':
+            return jsonify({'error': 'Job not completed yet'}), 400
+
+        output_dir = storage_dir / "jobs" / job_id / "output"
+        if output_dir.exists():
+            for f in output_dir.iterdir():
+                if f.is_file():
+                    return flask.send_file(str(f), as_attachment=True)
+        return jsonify({'error': 'Model file not found'}), 404
+
+    @app.route('/api/v1/jobs/<job_id>/cancel', methods=['POST'])
+    def api_v1_cancel_job(job_id):
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({'error': 'Unauthorized'}), 401
+
+        CLIENT_JOBS = client_jobs_ref()
+        job = CLIENT_JOBS.get(job_id)
+        if not job:
+            return jsonify({'error': 'Job not found'}), 404
+        if job.get('wallet_id') != wallet_id:
+            return jsonify({'error': 'Not your job'}), 403
+        if job.get('status') in ('COMPLETED', 'FAILED', 'CANCELLED'):
+            return jsonify({'error': f'Job already {job["status"]}'}), 400
+
+        CLIENT_JOBS[job_id]['status'] = 'CANCELLED'
+        db.update_job_status(job_id, 'CANCELLED')
+        db.add_job_log(job_id, "Job cancelled by user")
+        log_master(f"Job {job_id} cancelled by user")
+        return jsonify({'success': True, 'status': 'CANCELLED'})
+
+    @app.route('/api/v1/auth/apikey', methods=['POST'])
+    def api_v1_get_apikey():
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Login required'}), 401
+        user = db.get_user_by_email(flask.session['user_id'])
+        if not user:
+            return jsonify({'error': 'User not found'}), 404
+        raw_key, prefix = generate_client_api_key(user['wallet_id'], user['email'])
+        return jsonify({'api_key': raw_key, 'prefix': prefix})
+
+    # --- NOTIFICATIONS ---
+
+    @app.route('/api/notifications', methods=['GET'])
+    def api_notifications():
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({'error': 'Unauthorized'}), 401
+
+        unread_only = request.args.get('unread_only', '0') == '1'
+        notifications = db.get_notifications(wallet_id, unread_only=unread_only)
+        unread_count = db.count_unread_notifications(wallet_id)
+        return jsonify({'notifications': [dict(n) for n in notifications], 'unread_count': unread_count})
+
+    @app.route('/api/notifications/<int:notif_id>/read', methods=['POST'])
+    def api_notification_read(notif_id):
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({'error': 'Unauthorized'}), 401
+        db.mark_notification_read(notif_id, wallet_id)
+        return jsonify({'success': True})
+
+    # --- WEBHOOKS ---
+
+    @app.route('/api/webhooks', methods=['GET', 'POST'])
+    def api_webhooks():
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Unauthorized'}), 401
+        user = db.get_user_by_email(flask.session['user_id'])
+        if not user:
+            return jsonify({'error': 'User not found'}), 404
+        wallet_id = user['wallet_id']
+
+        if request.method == 'POST':
+            data = request.json or {}
+            webhook_secret = secrets.token_hex(16)
+            db.create_webhook(
+                wallet_id,
+                data.get('url', ''),
+                data.get('events', 'job.completed,job.failed'),
+                webhook_secret
+            )
+            return jsonify({'success': True, 'secret': webhook_secret})
+
+        webhooks = db.get_webhooks(wallet_id)
+        return jsonify({'webhooks': [dict(w) for w in webhooks]})
+
+    @app.route('/api/webhooks/<int:wh_id>', methods=['DELETE'])
+    def api_webhook_delete(wh_id):
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Unauthorized'}), 401
+        user = db.get_user_by_email(flask.session['user_id'])
+        if not user:
+            return jsonify({'error': 'User not found'}), 404
+        db.delete_webhook(wh_id, user['wallet_id'])
+        return jsonify({'success': True})
+
+    # --- API DOCS ---
+
+    @app.route('/api/docs')
+    def api_docs():
+        return flask.redirect('/api/openapi.json')
+
+    @app.route('/api/openapi.json')
+    def api_openapi():
+        return jsonify(_OPENAPI_SPEC)
+
+    # Store helper functions on app for external use
+    app.verify_api_key = verify_api_key
+    app.require_api_key = require_api_key
+    app.generate_client_api_key = generate_client_api_key
+
+
+def send_job_notification(db, job_id, status, wallet_id, user_email=None, log_fn=None):
+    """Send notification when a job completes or fails. Also fires webhooks."""
+    log_master = log_fn or (lambda msg, **kw: print(f"[NOTIFY] {msg}"))
+
+    title = f"Job {status.lower()}: {job_id[:16]}..."
+    message = f"Your training job {job_id} has {status.lower()}."
+    if status == 'COMPLETED':
+        message += " You can now download your model."
+    elif status == 'FAILED':
+        message += " Check job logs for details."
+    db.add_notification(user_email, wallet_id, f'job.{status.lower()}', title, message, {'job_id': job_id})
+
+    if user_email:
+        try:
+            smtp_host = os.environ.get('SMTP_HOST', 'smtp.gmail.com')
+            smtp_port = int(os.environ.get('SMTP_PORT', 587))
+            smtp_user = os.environ.get('SMTP_USER', '')
+            smtp_pass = os.environ.get('SMTP_PASS', '')
+            if smtp_user and smtp_pass:
+                msg = MIMEMultipart('alternative')
+                msg['Subject'] = f'Elysium: Job {status} - {job_id[:12]}'
+                msg['From'] = smtp_user
+                msg['To'] = user_email
+                html = f"""<div style="font-family:sans-serif;max-width:600px;margin:auto">
+                    <h2>Job {status}</h2><p>{message}</p>
+                    <p><a href="http://localhost:5000/client/jobs/{job_id}">View Job Details</a></p>
+                    <hr><p style="color:#888;font-size:12px">Elysium Platform</p></div>"""
+                msg.attach(MIMEText(html, 'html'))
+                with smtplib.SMTP(smtp_host, smtp_port) as server:
+                    server.starttls()
+                    server.login(smtp_user, smtp_pass)
+                    server.sendmail(smtp_user, user_email, msg.as_string())
+        except Exception as e:
+            log_master(f"Notification email failed: {e}", type="WARN")
+
+    try:
+        webhooks = db.get_webhooks(wallet_id)
+        event_type = f"job.{status.lower()}"
+        for wh in webhooks:
+            events = (wh.get('events') or '').split(',')
+            if event_type in events or '*' in events:
+                try:
+                    payload = json.dumps({
+                        'event': event_type, 'job_id': job_id,
+                        'status': status, 'timestamp': time.time()
+                    })
+                    sig = hmac.new(wh['secret'].encode(), payload.encode(), hashlib.sha256).hexdigest()
+                    http_requests.post(
+                        wh['url'],
+                        data=payload,
+                        headers={'Content-Type': 'application/json', 'X-Elysium-Signature': sig},
+                        timeout=10
+                    )
+                except Exception as e:
+                    log_master(f"Webhook delivery failed: {e}", type="WARN")
+    except Exception:
+        pass
+
+
+# Minimal OpenAPI spec
+_OPENAPI_SPEC = {
+    "openapi": "3.0.0",
+    "info": {"title": "Elysium API", "version": "1.0.0"},
+    "paths": {
+        "/api/v1/jobs": {
+            "get": {"summary": "List jobs", "security": [{"ApiKey": []}]},
+            "post": {"summary": "Create job", "security": [{"ApiKey": []}]}
+        },
+        "/api/v1/datasets": {
+            "get": {"summary": "List datasets", "security": [{"ApiKey": []}]}
+        },
+        "/api/v1/datasets/upload": {
+            "post": {"summary": "Upload dataset", "security": [{"ApiKey": []}]}
+        }
+    },
+    "components": {
+        "securitySchemes": {
+            "ApiKey": {"type": "apiKey", "in": "header", "name": "X-API-Key"}
+        }
+    }
+}

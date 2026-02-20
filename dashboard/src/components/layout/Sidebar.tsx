@@ -1,0 +1,290 @@
+import { NavLink, useNavigate, useLocation } from 'react-router-dom'
+import { motion, AnimatePresence } from 'framer-motion'
+import { useEffect } from 'react'
+import {
+  LayoutDashboard,
+  Sparkles,
+  ListTodo,
+  Box,
+  Database,
+  CreditCard,
+  Settings,
+  LogOut,
+  Crown,
+  ChevronUp,
+  ChevronRight,
+  FlaskConical,
+  SlidersHorizontal,
+  Activity,
+  Workflow,
+  GitMerge,
+  Scale,
+  type LucideIcon,
+} from 'lucide-react'
+import ElysiumLogo from '@/components/ui/ElysiumLogo'
+import { useAuthStore } from '@/store/auth'
+import { useUIStore } from '@/store/ui'
+
+interface NavItem {
+  to: string
+  icon: LucideIcon
+  label: string
+}
+
+interface NavGroup {
+  id: string
+  label?: string
+  items: NavItem[]
+}
+
+const navGroups: NavGroup[] = [
+  {
+    id: 'standalone-top',
+    items: [
+      { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
+    ],
+  },
+  {
+    id: 'develop',
+    label: 'Develop',
+    items: [
+      { to: '/train', icon: Sparkles, label: 'Train' },
+      { to: '/jobs', icon: ListTodo, label: 'Jobs' },
+      { to: '/datasets', icon: Database, label: 'Datasets' },
+      { to: '/models', icon: Box, label: 'Models' },
+    ],
+  },
+  {
+    id: 'optimize',
+    label: 'Optimize',
+    items: [
+      { to: '/experiments', icon: FlaskConical, label: 'Experiments' },
+      { to: '/tuning', icon: SlidersHorizontal, label: 'Tuning' },
+      { to: '/pipelines', icon: Workflow, label: 'Pipelines' },
+    ],
+  },
+  {
+    id: 'operate',
+    label: 'Operate',
+    items: [
+      { to: '/monitoring', icon: Activity, label: 'Monitoring' },
+      { to: '/ab-testing', icon: GitMerge, label: 'A/B Testing' },
+      { to: '/fairness', icon: Scale, label: 'Fairness' },
+    ],
+  },
+  {
+    id: 'standalone-bottom',
+    items: [
+      { to: '/billing', icon: CreditCard, label: 'Billing' },
+    ],
+  },
+]
+
+export default function Sidebar() {
+  const user = useAuthStore((s) => s.user)
+  const logout = useAuthStore((s) => s.logout)
+  const navigate = useNavigate()
+  const location = useLocation()
+  const displayName = user?.email?.split('@')[0] ?? 'User'
+  const initial = displayName.charAt(0).toUpperCase()
+
+  const openSettings = useUIStore((s) => s.openSettings)
+  const userPopoverOpen = useUIStore((s) => s.userPopoverOpen)
+  const toggleUserPopover = useUIStore((s) => s.toggleUserPopover)
+  const closeUserPopover = useUIStore((s) => s.closeUserPopover)
+  const collapsedGroups = useUIStore((s) => s.collapsedGroups)
+  const toggleGroup = useUIStore((s) => s.toggleGroup)
+
+  // Close popover on route change
+  useEffect(() => {
+    closeUserPopover()
+  }, [location.pathname, closeUserPopover])
+
+  const handleLogout = () => {
+    closeUserPopover()
+    logout()
+    navigate('/login')
+  }
+
+  // Auto-expand group containing active route
+  const isGroupActive = (group: NavGroup) =>
+    group.items.some((item) =>
+      item.to === '/'
+        ? location.pathname === '/'
+        : location.pathname.startsWith(item.to),
+    )
+
+  return (
+    <aside className="w-64 h-screen flex flex-col glass border-r border-gray-200/50 shrink-0">
+      {/* Logo */}
+      <div className="h-16 flex items-center px-6 border-b border-gray-200/50">
+        <div className="flex items-center gap-2.5">
+          <ElysiumLogo size={32} />
+          <span className="text-lg font-semibold text-gray-900 tracking-tight">Elysium</span>
+        </div>
+      </div>
+
+      {/* Navigation */}
+      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+        {navGroups.map((group) => {
+          const hasLabel = !!group.label
+          const isCollapsed = hasLabel && collapsedGroups.has(group.id) && !isGroupActive(group)
+
+          return (
+            <div key={group.id}>
+              {/* Section header */}
+              {hasLabel && (
+                <button
+                  onClick={() => toggleGroup(group.id)}
+                  className="w-full flex items-center justify-between px-3 pt-4 pb-1.5 group"
+                >
+                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-[0.08em]">
+                    {group.label}
+                  </span>
+                  <ChevronRight
+                    className={`w-3 h-3 text-gray-300 transition-transform duration-200 group-hover:text-gray-400 ${
+                      isCollapsed ? '' : 'rotate-90'
+                    }`}
+                  />
+                </button>
+              )}
+
+              {/* Items */}
+              <AnimatePresence initial={false}>
+                {!isCollapsed && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.2, ease: [0.25, 0.1, 0.25, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <div className="space-y-0.5">
+                      {group.items.map((item) => (
+                        <NavLink
+                          key={item.to}
+                          to={item.to}
+                          end={item.to === '/'}
+                          className={({ isActive }) =>
+                            `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors relative ${
+                              isActive
+                                ? 'text-brand-600 bg-brand-50'
+                                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                            }`
+                          }
+                        >
+                          {({ isActive }) => (
+                            <>
+                              {isActive && (
+                                <motion.div
+                                  layoutId="sidebar-active"
+                                  className="absolute inset-0 bg-brand-50 rounded-xl"
+                                  transition={{ type: 'spring', stiffness: 350, damping: 30 }}
+                                />
+                              )}
+                              <item.icon className="w-5 h-5 relative z-10" />
+                              <span className="relative z-10">{item.label}</span>
+                            </>
+                          )}
+                        </NavLink>
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )
+        })}
+      </nav>
+
+      {/* Bottom user section — clickable */}
+      <div className="px-4 py-4 border-t border-gray-200/50 relative">
+        <button
+          onClick={toggleUserPopover}
+          className="w-full flex items-center gap-3 px-2 py-1.5 rounded-xl hover:bg-gray-100 transition-colors"
+        >
+          <div className="w-8 h-8 rounded-full bg-brand-100 flex items-center justify-center shrink-0">
+            <span className="text-xs font-semibold text-brand-600">{initial}</span>
+          </div>
+          <div className="flex-1 min-w-0 text-left">
+            <p className="text-sm font-medium text-gray-900 truncate">{displayName}</p>
+            <p className="text-xs text-gray-500 truncate capitalize">{user?.plan ?? 'starter'}</p>
+          </div>
+          <ChevronUp
+            className={`w-4 h-4 text-gray-400 transition-transform duration-200 ${
+              userPopoverOpen ? '' : 'rotate-180'
+            }`}
+          />
+        </button>
+
+        {/* User Popover */}
+        <AnimatePresence>
+          {userPopoverOpen && (
+            <>
+              {/* Invisible backdrop */}
+              <div className="fixed inset-0 z-40" onClick={closeUserPopover} />
+
+              <motion.div
+                initial={{ opacity: 0, y: 8, scale: 0.95 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.95 }}
+                transition={{ duration: 0.15 }}
+                className="absolute bottom-full left-4 right-4 mb-2 z-50 bg-white rounded-xl shadow-elevated border border-gray-100 overflow-hidden"
+              >
+                {/* User info header */}
+                <div className="px-4 py-3 border-b border-gray-100">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-full bg-brand-100 flex items-center justify-center shrink-0">
+                      <span className="text-sm font-semibold text-brand-600">{initial}</span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-gray-900 truncate">{displayName}</p>
+                      <p className="text-xs text-gray-500 truncate">{user?.email}</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Menu items */}
+                <div className="py-1">
+                  <button
+                    onClick={() => {
+                      closeUserPopover()
+                      openSettings('general')
+                    }}
+                    className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
+                  >
+                    <Settings className="w-4 h-4 text-gray-400" />
+                    Configuracoes
+                  </button>
+
+                  {(user?.plan === 'free' || !user?.plan) && (
+                    <button
+                      onClick={() => {
+                        closeUserPopover()
+                        openSettings('billing')
+                      }}
+                      className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-brand-600 hover:bg-brand-50 transition-colors"
+                    >
+                      <Crown className="w-4 h-4" />
+                      Fazer upgrade
+                    </button>
+                  )}
+                </div>
+
+                <div className="border-t border-gray-100">
+                  <button
+                    onClick={handleLogout}
+                    className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Sair
+                  </button>
+                </div>
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>
+      </div>
+    </aside>
+  )
+}

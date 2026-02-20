@@ -1,0 +1,717 @@
+"""
+Elysium Scheduler Service
+Extracted from elysium_master.py - orchestration, task queue, checkpoint management.
+"""
+
+import json
+import math
+import time
+import base64
+import threading
+import logging
+from pathlib import Path
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+
+class TaskQueue:
+    def __init__(self, job_id, total_items, batch_size=1000, redis_client=None, log_fn=None, update_cache_fn=None):
+        self.job_id = job_id
+        self.queue_key = f"job:{job_id}:tasks"
+        self.lease_key_prefix = f"job:{job_id}:lease:"
+        self.total_items = total_items
+        self.batch_size = batch_size
+        self.redis = redis_client
+        self.log_fn = log_fn or (lambda msg, **kw: print(f"[SCHEDULER] {msg}"))
+        self.update_cache_fn = update_cache_fn or (lambda: None)
+
+        # Tracking
+        self.total_tasks = 0
+        self.completed_tasks = 0
+        self.start_time = time.time()
+        self.task_times = []
+
+        # Memory-based lease tracking (when no Redis)
+        self.memory_queue = []
+        self.memory_leases = {}
+        self.worker_tasks = {}
+        self.lock = threading.Lock()
+
+        # Redis reconnection state
+        self._redis_config = None
+        self._redis_reconnecting = False
+        if self.redis:
+            # Store connection info for reconnection
+            try:
+                self._redis_config = self.redis.connection_pool.connection_kwargs.copy()
+            except Exception:
+                self._redis_config = None
+
+        # Populate
+        self._populate()
+
+        # Reaper Thread
+        self._current_mission_ref = None  # Set externally
+        threading.Thread(target=self._lease_reaper, daemon=True).start()
+
+    def set_mission_ref(self, mission_ref):
+        self._current_mission_ref = mission_ref
+
+    def _handle_redis_failure(self, error):
+        """Handle Redis failure: fallback to memory and start reconnection."""
+        if self._redis_reconnecting or not self.redis:
+            return
+        self.log_fn(f"Redis failure: {error}. Falling back to memory mode.", type="ERROR")
+        # Preserve current state in memory
+        with self.lock:
+            if self.redis:
+                try:
+                    # Try to drain remaining tasks from Redis queue
+                    while True:
+                        task_json = self.redis.rpop(self.queue_key)
+                        if not task_json:
+                            break
+                        self.memory_queue.append(task_json if isinstance(task_json, str) else task_json.decode())
+                except Exception:
+                    pass
+                self.redis = None
+                if self._redis_config and not self._redis_reconnecting:
+                    self._redis_reconnecting = True
+                    threading.Thread(target=self._redis_reconnect, daemon=True).start()
+
+    def _redis_reconnect(self):
+        """Background thread: attempt to reconnect to Redis every 30 seconds."""
+        import redis as redis_lib
+        self.log_fn("Redis reconnection thread started.", type="WARN")
+        while self._redis_reconnecting:
+            time.sleep(30)
+            try:
+                new_client = redis_lib.Redis(**self._redis_config)
+                new_client.ping()
+                self.log_fn("Redis reconnected successfully!", type="INFO")
+                with self.lock:
+                    self.redis = new_client
+                    # Re-populate queue from memory state
+                    if self.memory_queue:
+                        try:
+                            self.redis.delete(self.queue_key)
+                            self.redis.lpush(self.queue_key, *self.memory_queue)
+                            self.memory_queue = []
+                        except Exception as e:
+                            self.log_fn(f"Redis re-populate failed: {e}", type="ERROR")
+                            self.redis = None
+                            continue
+                    # Restore worker task tracking
+                    for wid, tasks in self.worker_tasks.items():
+                        if tasks:
+                            try:
+                                key = f"job:{self.job_id}:worker:{wid}:tasks"
+                                self.redis.sadd(key, *tasks)
+                            except Exception:
+                                pass
+                self._redis_reconnecting = False
+                return
+            except Exception as e:
+                self.log_fn(f"Redis reconnect attempt failed: {e}", type="WARN")
+        self.log_fn("Redis reconnection thread stopped.", type="INFO")
+
+    def _populate(self):
+        num_batches = math.ceil(self.total_items / self.batch_size)
+        self.total_tasks = num_batches
+        self.log_fn(f"Creating {num_batches} tasks (Batch Size: {self.batch_size}) for {self.total_items} items.")
+
+        tasks = []
+        for i in range(num_batches):
+            start = i * self.batch_size
+            end = min((i + 1) * self.batch_size, self.total_items)
+            task = json.dumps({"start": start, "count": end - start, "id": i})
+            tasks.append(task)
+
+        if self.redis:
+            try:
+                self.redis.delete(self.queue_key)
+                keys = self.redis.keys(f"{self.lease_key_prefix}*")
+                if keys:
+                    self.redis.delete(*keys)
+                self.redis.lpush(self.queue_key, *tasks)
+                self.redis.set(f"job:{self.job_id}:completed_count", 0)
+            except Exception as e:
+                self.log_fn(f"Redis Error during populate: {e}. Switching to Memory.", type="ERROR")
+                self.memory_queue = tasks
+                self._handle_redis_failure(e)
+        else:
+            self.memory_queue = tasks
+
+    def _lease_reaper(self):
+        LEASE_TIMEOUT = 60
+        while True:
+            if self._current_mission_ref and self._current_mission_ref.get("status") != "ACTIVE":
+                time.sleep(5)
+                continue
+            try:
+                now = time.time()
+                if self.redis:
+                    processing_set = f"job:{self.job_id}:processing"
+                    processing_ids = self.redis.smembers(processing_set)
+                    for tid_bytes in processing_ids:
+                        tid = tid_bytes.decode()
+                        if not self.redis.exists(f"{self.lease_key_prefix}{tid}"):
+                            self.log_fn(f"Task {tid} lease expired. Re-queuing.", type="WARN")
+                            idx = int(tid)
+                            start = idx * self.batch_size
+                            end = min((idx + 1) * self.batch_size, self.total_items)
+                            task_data = json.dumps({"start": start, "count": end - start, "id": idx})
+                            self.redis.lpush(self.queue_key, task_data)
+                            self.redis.srem(processing_set, tid)
+                else:
+                    with self.lock:
+                        expired = []
+                        for tid, lease in list(self.memory_leases.items()):
+                            if now > lease['expires']:
+                                expired.append(tid)
+                        for tid in expired:
+                            lease = self.memory_leases.pop(tid, None)
+                            if lease:
+                                worker_id = lease['worker']
+                                self.log_fn(f"Task {tid} from worker {worker_id[:6]} expired. Re-queuing.", type="WARN")
+                                if worker_id in self.worker_tasks:
+                                    self.worker_tasks[worker_id] = [t for t in self.worker_tasks[worker_id] if t != tid]
+                                idx = int(tid)
+                                start = idx * self.batch_size
+                                end = min((idx + 1) * self.batch_size, self.total_items)
+                                task_data = json.dumps({"start": start, "count": end - start, "id": idx})
+                                self.memory_queue.insert(0, task_data)
+            except Exception:
+                pass
+            time.sleep(5)
+
+    def get_task(self, worker_id):
+        LEASE_TIMEOUT = 60
+        task = None
+
+        if self.redis:
+            try:
+                task_json = self.redis.rpop(self.queue_key)
+                if task_json:
+                    task = json.loads(task_json)
+                    tid = str(task['id'])
+                    self.redis.setex(f"{self.lease_key_prefix}{tid}", LEASE_TIMEOUT, worker_id)
+                    self.redis.sadd(f"job:{self.job_id}:processing", tid)
+                    # Track tasks per worker for work stealing
+                    self.redis.sadd(f"job:{self.job_id}:worker:{worker_id}:tasks", tid)
+            except Exception as e:
+                logger.error(f"Redis get_task error: {e}")
+                self._handle_redis_failure(e)
+        else:
+            with self.lock:
+                if worker_id in self.worker_tasks and len(self.worker_tasks[worker_id]) > 0:
+                    tid = self.worker_tasks[worker_id][0]
+                    if tid in self.memory_leases:
+                        self.memory_leases[tid]['expires'] = time.time() + LEASE_TIMEOUT
+                    idx = int(tid)
+                    start = idx * self.batch_size
+                    end = min((idx + 1) * self.batch_size, self.total_items)
+                    task = {"start": start, "count": end - start, "id": idx}
+                elif self.memory_queue:
+                    task = json.loads(self.memory_queue.pop(0))
+                    tid = str(task['id'])
+                    self.memory_leases[tid] = {
+                        'worker': worker_id,
+                        'expires': time.time() + LEASE_TIMEOUT
+                    }
+                    if worker_id not in self.worker_tasks:
+                        self.worker_tasks[worker_id] = []
+                    self.worker_tasks[worker_id].append(tid)
+
+        if task:
+            task['assigned_at'] = time.time()
+        return task
+
+    def mark_complete(self, task_id, worker_id):
+        tid = str(task_id)
+        if self.redis:
+            try:
+                self.redis.srem(f"job:{self.job_id}:processing", tid)
+                self.redis.delete(f"{self.lease_key_prefix}{tid}")
+                self.redis.incr(f"job:{self.job_id}:completed_count")
+                # Remove from worker task set
+                self.redis.srem(f"job:{self.job_id}:worker:{worker_id}:tasks", tid)
+            except Exception as e:
+                logger.error(f"Redis mark_complete error: {e}")
+                self._handle_redis_failure(e)
+        else:
+            with self.lock:
+                self.memory_leases.pop(tid, None)
+                if worker_id in self.worker_tasks:
+                    self.worker_tasks[worker_id] = [t for t in self.worker_tasks[worker_id] if t != tid]
+        self.completed_tasks += 1
+
+    def remaining(self):
+        if self.redis:
+            try:
+                return self.redis.llen(self.queue_key)
+            except Exception:
+                return 0
+        return len(self.memory_queue)
+
+    def get_stats(self):
+        completed = 0
+        if self.redis:
+            try:
+                completed = int(self.redis.get(f"job:{self.job_id}:completed_count") or 0)
+            except Exception:
+                pass
+        else:
+            completed = self.completed_tasks
+        progress = (completed / self.total_tasks * 100) if self.total_tasks > 0 else 0
+        return {
+            "total": self.total_tasks,
+            "completed": completed,
+            "remaining": self.remaining(),
+            "progress": progress
+        }
+
+    def get_worker_stats(self, exclude_worker=None):
+        if self.redis:
+            try:
+                worker_stats = []
+                # Scan for worker task sets
+                pattern = f"job:{self.job_id}:worker:*:tasks"
+                cursor = 0
+                while True:
+                    cursor, keys = self.redis.scan(cursor, match=pattern, count=100)
+                    for key in keys:
+                        key_str = key.decode() if isinstance(key, bytes) else key
+                        # Extract worker_id from key pattern
+                        parts = key_str.split(':')
+                        # Pattern: job:{job_id}:worker:{worker_id}:tasks
+                        if len(parts) >= 5:
+                            wid = parts[3]
+                            if wid != exclude_worker:
+                                task_ids = self.redis.smembers(key)
+                                task_list = [t.decode() if isinstance(t, bytes) else t for t in task_ids]
+                                if task_list:
+                                    worker_stats.append({
+                                        'worker_id': wid,
+                                        'tasks_remaining': len(task_list),
+                                        'task_ids': task_list
+                                    })
+                    if cursor == 0:
+                        break
+                worker_stats.sort(key=lambda x: x['tasks_remaining'], reverse=True)
+                return worker_stats
+            except Exception as e:
+                logger.error(f"Redis get_worker_stats error: {e}")
+                self._handle_redis_failure(e)
+                return []
+        else:
+            with self.lock:
+                worker_stats = []
+                for wid, tasks in self.worker_tasks.items():
+                    if wid != exclude_worker and len(tasks) > 0:
+                        worker_stats.append({
+                            'worker_id': wid,
+                            'tasks_remaining': len(tasks),
+                            'task_ids': tasks.copy()
+                        })
+                worker_stats.sort(key=lambda x: x['tasks_remaining'], reverse=True)
+                return worker_stats
+
+    def transfer_tasks(self, from_worker, to_worker, task_ids):
+        LEASE_TIMEOUT = 60
+        transferred = []
+        if self.redis:
+            try:
+                pipe = self.redis.pipeline()
+                for tid in task_ids:
+                    tid = str(tid)
+                    # Update lease ownership
+                    pipe.setex(f"{self.lease_key_prefix}{tid}", LEASE_TIMEOUT, to_worker)
+                    # Move between worker task sets
+                    pipe.srem(f"job:{self.job_id}:worker:{from_worker}:tasks", tid)
+                    pipe.sadd(f"job:{self.job_id}:worker:{to_worker}:tasks", tid)
+                pipe.execute()
+                transferred = [str(tid) for tid in task_ids]
+            except Exception as e:
+                logger.error(f"Redis transfer_tasks error: {e}")
+                self._handle_redis_failure(e)
+        else:
+            with self.lock:
+                for tid in task_ids:
+                    tid = str(tid)
+                    if tid in self.memory_leases and self.memory_leases[tid]['worker'] == from_worker:
+                        self.memory_leases[tid] = {
+                            'worker': to_worker,
+                            'expires': time.time() + LEASE_TIMEOUT
+                        }
+                        if from_worker in self.worker_tasks:
+                            self.worker_tasks[from_worker] = [t for t in self.worker_tasks[from_worker] if t != tid]
+                        if to_worker not in self.worker_tasks:
+                            self.worker_tasks[to_worker] = []
+                        self.worker_tasks[to_worker].append(tid)
+                        transferred.append(tid)
+        return transferred
+
+
+class CheckpointManager:
+    def __init__(self, checkpoint_ttl=600, gradient_ttl=300):
+        self.checkpoints = {}
+        self.gradients = {}
+        self.merged_checkpoint = None
+        self.merged_step = 0
+        self.lock = threading.Lock()
+        self.encryption_key = None
+        self._checkpoint_ttl = checkpoint_ttl  # D2: TTL for checkpoint cache
+        self._gradient_ttl = gradient_ttl      # D2: TTL for gradient cache
+        # Start cache cleanup thread
+        threading.Thread(target=self._cache_cleanup, daemon=True).start()
+
+    def init_encryption(self):
+        from elysium_crypto import ElysiumCrypto
+        crypto = ElysiumCrypto()
+        self.encryption_key = crypto.get_key_b64()
+        return self.encryption_key
+
+    def _cache_cleanup(self):
+        """D2: Periodically evict stale checkpoints and gradients."""
+        while True:
+            time.sleep(60)
+            now = time.time()
+            with self.lock:
+                # Evict old checkpoints
+                stale_workers = [
+                    wid for wid, ckpt in self.checkpoints.items()
+                    if now - ckpt.get('timestamp', 0) > self._checkpoint_ttl
+                ]
+                for wid in stale_workers:
+                    del self.checkpoints[wid]
+                if stale_workers:
+                    logger.debug(f"Evicted {len(stale_workers)} stale checkpoints")
+
+                # Evict old gradients (keep only recent steps)
+                stale_steps = [
+                    step for step, grads in self.gradients.items()
+                    if grads and now - grads[-1].get('timestamp', 0) > self._gradient_ttl
+                ]
+                for step in stale_steps:
+                    del self.gradients[step]
+                if stale_steps:
+                    logger.debug(f"Evicted gradients for {len(stale_steps)} stale steps")
+
+    def receive_checkpoint(self, worker_id, weights_b64, step):
+        with self.lock:
+            self.checkpoints[worker_id] = {
+                'weights': weights_b64,
+                'step': step,
+                'timestamp': time.time()
+            }
+            if len(self.checkpoints) >= 2:
+                self._merge_checkpoints()
+
+    def _merge_checkpoints(self):
+        """Merge checkpoints using weighted average by step count."""
+        try:
+            entries = list(self.checkpoints.values())
+            if not entries:
+                return
+
+            if len(entries) == 1:
+                self.merged_checkpoint = entries[0]['weights']
+                self.merged_step = entries[0]['step']
+                return
+
+            # Decode all checkpoint weights to numpy arrays
+            decoded = []
+            steps = []
+            for entry in entries:
+                try:
+                    raw = base64.b64decode(entry['weights'])
+                    arr = np.frombuffer(raw, dtype=np.float32).copy()
+                    decoded.append(arr)
+                    steps.append(max(entry['step'], 1))
+                except Exception:
+                    continue
+
+            if not decoded:
+                latest = max(entries, key=lambda x: x['step'])
+                self.merged_checkpoint = latest['weights']
+                self.merged_step = latest['step']
+                return
+
+            # Ensure all arrays have the same shape; if not, fallback to latest
+            ref_len = len(decoded[0])
+            compatible = [d for d in decoded if len(d) == ref_len]
+            comp_steps = [s for d, s in zip(decoded, steps) if len(d) == ref_len]
+
+            if len(compatible) < 2:
+                latest = max(entries, key=lambda x: x['step'])
+                self.merged_checkpoint = latest['weights']
+                self.merged_step = latest['step']
+                return
+
+            # Weighted average by step count
+            total_steps = sum(comp_steps)
+            weights = [s / total_steps for s in comp_steps]
+            merged_arr = np.zeros_like(compatible[0])
+            for arr, w in zip(compatible, weights):
+                merged_arr += arr * w
+
+            self.merged_checkpoint = base64.b64encode(merged_arr.tobytes()).decode('utf-8')
+            self.merged_step = max(comp_steps)
+        except Exception as e:
+            logger.error(f"Checkpoint merge failed: {e}")
+            latest = max(self.checkpoints.values(), key=lambda x: x['step'])
+            self.merged_checkpoint = latest['weights']
+            self.merged_step = latest['step']
+
+    def get_merged_checkpoint(self):
+        with self.lock:
+            return {
+                'weights': self.merged_checkpoint,
+                'step': self.merged_step
+            }
+
+    def receive_gradient(self, worker_id, gradient_b64, step):
+        with self.lock:
+            if step not in self.gradients:
+                self.gradients[step] = []
+            self.gradients[step].append({
+                'worker_id': worker_id,
+                'gradient': gradient_b64,
+                'timestamp': time.time()
+            })
+
+    def validate_and_aggregate_gradients(self, step, min_workers=2):
+        """Aggregate gradients using coordinate-wise median (Byzantine-tolerant up to 49%)."""
+        with self.lock:
+            if step not in self.gradients or len(self.gradients[step]) < min_workers:
+                return None
+            grads = self.gradients[step]
+
+            # Single gradient — return directly
+            if len(grads) == 1:
+                return grads[0]['gradient']
+
+            # Decode base64 gradients to numpy arrays
+            decoded = []
+            for g in grads:
+                try:
+                    raw = base64.b64decode(g['gradient'])
+                    arr = np.frombuffer(raw, dtype=np.float32).copy()
+                    decoded.append(arr)
+                except Exception:
+                    continue
+
+            if not decoded:
+                return grads[0]['gradient']
+
+            # All arrays must have same length
+            ref_len = len(decoded[0])
+            decoded = [d for d in decoded if len(d) == ref_len]
+
+            if len(decoded) < min_workers:
+                return grads[0]['gradient']
+
+            # Coordinate-wise median (robust aggregation)
+            stacked = np.stack(decoded, axis=0)
+            median_grad = np.median(stacked, axis=0).astype(np.float32)
+
+            return base64.b64encode(median_grad.tobytes()).decode('utf-8')
+
+    def aggregate_batch(self, steps, min_workers=2):
+        """D3: Aggregate gradients across multiple steps in batch."""
+        results = {}
+        for step in steps:
+            aggregated = self.validate_and_aggregate_gradients(step, min_workers)
+            if aggregated:
+                results[step] = aggregated
+        return results
+
+    def detect_outliers(self, step):
+        """Detect outlier gradients using L2 norm deviation (>3 std from median)."""
+        with self.lock:
+            if step not in self.gradients or len(self.gradients[step]) < 3:
+                return []
+
+            grads = self.gradients[step]
+            norms = []
+            worker_ids = []
+
+            for g in grads:
+                try:
+                    raw = base64.b64decode(g['gradient'])
+                    arr = np.frombuffer(raw, dtype=np.float32)
+                    norms.append(np.linalg.norm(arr))
+                    worker_ids.append(g['worker_id'])
+                except Exception:
+                    continue
+
+            if len(norms) < 3:
+                return []
+
+            norms_arr = np.array(norms)
+            median_norm = np.median(norms_arr)
+            std_norm = np.std(norms_arr)
+
+            if std_norm < 1e-8:
+                return []
+
+            outliers = []
+            for i, (norm, wid) in enumerate(zip(norms, worker_ids)):
+                deviation = abs(norm - median_norm) / std_norm
+                if deviation > 3.0:
+                    outliers.append({
+                        'worker_id': wid,
+                        'deviation': float(deviation),
+                        'norm': float(norm),
+                        'median_norm': float(median_norm)
+                    })
+
+            return outliers
+
+
+class JobPriorityQueue:
+    """B4: Priority queue for jobs based on user plan tier."""
+
+    PLAN_PRIORITY = {
+        'enterprise': 0,  # highest
+        'pro': 1,
+        'starter': 2,
+        'free': 3,        # lowest
+    }
+
+    def __init__(self):
+        self._queue = []  # list of (priority, timestamp, job_spec, mission)
+        self._lock = threading.Lock()
+
+    def enqueue(self, job_spec, mission, plan='free'):
+        """Add a job to the priority queue."""
+        priority = self.PLAN_PRIORITY.get(plan, 3)
+        with self._lock:
+            self._queue.append((priority, time.time(), job_spec, mission))
+            self._queue.sort(key=lambda x: (x[0], x[1]))
+
+    def dequeue(self):
+        """Get the highest-priority job."""
+        with self._lock:
+            if self._queue:
+                return self._queue.pop(0)
+        return None
+
+    def peek(self):
+        """Look at the next job without removing it."""
+        with self._lock:
+            if self._queue:
+                return self._queue[0]
+        return None
+
+    def size(self):
+        with self._lock:
+            return len(self._queue)
+
+    def get_all(self):
+        """Get all queued jobs (for inspection)."""
+        with self._lock:
+            return [(p, t, s.get('job_id', ''), m.get('job_id', ''))
+                    for p, t, s, m in self._queue]
+
+
+class Orchestrator:
+    def __init__(self, db, redis_client=None, storage_dir=None, log_fn=None, update_cache_fn=None):
+        self.db = db
+        self.redis_client = redis_client
+        self.storage_dir = storage_dir or Path.home() / ".elysium_storage"
+        self.log_fn = log_fn or (lambda msg, **kw: print(f"[SCHEDULER] {msg}"))
+        self.update_cache_fn = update_cache_fn or (lambda: None)
+        self.topology_map = {}
+        self.lock = threading.Lock()
+        self.active_queues = {}
+        self.checkpoint_mgr = CheckpointManager()
+        self.job_priority_queue = JobPriorityQueue()
+
+    def schedule_job(self, job_spec, current_mission, coordinator_topology, get_dataset_info_fn):
+        import elysium_coordinator
+        import elysium_geo
+
+        self.log_fn("Orchestrator: Initializing Work Stealing Swarm...")
+
+        job_id = current_mission["job_id"]
+        hyperparams = job_spec.get("HyperParameters", {})
+        dataset_name = hyperparams.get("dataset")
+        model_name = hyperparams.get("model") or job_spec.get("model")
+
+        total_rows = 10000
+        if dataset_name:
+            total_rows = get_dataset_info_fn(dataset_name)
+
+        workers = self.db.get_active_workers()
+        num_workers = max(len(workers), 1)
+        adaptive_batch = max(50, min(500, total_rows // (num_workers * 10)))
+        self.log_fn(f"Adaptive sharding: {total_rows} items, {num_workers} workers -> batch_size={adaptive_batch}")
+
+        queue = TaskQueue(
+            job_id, total_rows, batch_size=adaptive_batch,
+            redis_client=self.redis_client, log_fn=self.log_fn
+        )
+        queue.set_mission_ref(current_mission)
+        self.active_queues[job_id] = queue
+
+        # Initialize hierarchical aggregator
+        hierarchical_aggregator = elysium_coordinator.HierarchicalAggregator(
+            region="GLOBAL",
+            level="GLOBAL",
+            parent_url=None,
+            min_workers=max(1, num_workers // 3)
+        )
+
+        # Geo-aware scheduling
+        workers_by_region = self.db.get_active_workers_by_region()
+        for rgn, rworkers in workers_by_region.items():
+            coord = coordinator_topology.get_coordinator(rgn)
+            coord_url = coord['url'] if coord else None
+            self.log_fn(f"Region {rgn}: {len(rworkers)} workers, coordinator: {coord_url or 'MASTER'}")
+
+        # Create JSON Config
+        job_dir = self.storage_dir / "jobs" / job_id
+        job_dir.mkdir(parents=True, exist_ok=True)
+
+        config_path = job_dir / "job_config.json"
+
+        job_credentials = {}
+        for cred_key in ('hf_token', 'credentials'):
+            if hyperparams.get(cred_key):
+                job_credentials[cred_key] = hyperparams.pop(cred_key)
+
+        job_config = {
+            "job_id": job_id,
+            "mode": "work_stealing",
+            "model_id": model_name,
+            "dataset": dataset_name,
+            "hyperparameters": hyperparams,
+            "credentials": job_credentials,
+            "coordinator_url": None
+        }
+
+        if workers_by_region:
+            largest_region = max(workers_by_region, key=lambda r: len(workers_by_region[r]))
+            coord = coordinator_topology.get_coordinator(largest_region)
+            job_config["coordinator_url"] = coord['url'] if coord else None
+
+        with open(config_path, 'w') as f:
+            json.dump(job_config, f, indent=2)
+
+        self.log_fn(f"Saved job configuration to {config_path}")
+
+        with self.lock:
+            for w in workers:
+                worker_spec = job_spec.copy()
+                worker_spec['ConfigUrl'] = f"/api/storage/jobs/{job_id}/job_config.json"
+                worker_spec['HyperParameters']['mode'] = 'work_stealing'
+                self.topology_map[w['worker_id']] = worker_spec
+
+        self.log_fn(f"Job {job_id} ready. {queue.remaining()} tasks queued.")
+        self.update_cache_fn()
+
+        return hierarchical_aggregator

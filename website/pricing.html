@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pricing | Elysium AI Infrastructure</title>
+    <meta name="description"
+        content="Simple, transparent pricing for AI model training. Start free, scale as you grow. No hidden fees.">
+    <meta property="og:title" content="Pricing | Elysium AI Infrastructure - Elysium">
+    <meta property="og:description" content="Simple, transparent pricing for AI model training. Start free, scale as you grow. No hidden fees.">
+    <meta property="og:url" content="https://elysium.ai/pricing.html">
+    <meta property="og:type" content="website">
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" as="style">
+    <link rel="stylesheet" href="css/main.css">
+    <link rel="stylesheet" href="css/pages.css">
+    <link rel="stylesheet" href="css/resources.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap"
+        rel="stylesheet">
+</head>
+
+<body>
+    <!-- Navigation -->
+    <nav class="nav" id="nav">
+        <div class="nav-container">
+            <a href="index.html" class="nav-logo">
+                <img src="assets/favicon.svg" alt="Elysium" class="nav-logo-img">
+                <span class="nav-logo-text">Elysium</span>
+            </a>
+
+            <div class="nav-links hidden md:flex gap-6" id="nav-links">
+                <a href="tcc.html" class="nav-link">Calculator</a>
+                <a href="pricing.html" class="nav-link active">Pricing</a>
+                <a href="download.html" class="nav-link">Downloads</a>
+                <a href="solutions.html" class="nav-link">Solutions</a>
+                <a href="docs.html" class="nav-link open-resources">Resources</a>
+                <a href="aboutels.html" class="nav-link">About</a>
+            </div>
+
+            <div class="nav-actions">
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-ghost">Sign In</a>
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-primary">Start Training</a>
+            </div>
+
+            <button class="nav-toggle" id="nav-toggle" aria-label="Toggle menu">
+                <span></span>
+                <span></span>
+                <span></span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- Pricing Hero -->
+    <section class="pricing-hero">
+        <div class="container">
+            <div style="text-align:center; margin-bottom: 8px;">
+                <span class="pricing-api-badge" id="pricing-status-badge">
+                    <span class="pricing-api-dot"></span>
+                    Live Pricing
+                </span>
+            </div>
+            <h1 class="pricing-title">Simple, Transparent Pricing</h1>
+            <p class="pricing-subtitle">Start free, scale as you grow. No hidden fees, no surprises.<br>
+                Cancel any time — no long-term contracts.</p>
+        </div>
+    </section>
+
+    <!-- Pricing Cards -->
+    <section class="pricing-section">
+        <div class="container">
+
+            <!-- Dynamic plans rendered here -->
+            <div class="pricing-grid" id="pricing-grid">
+                <!-- Free -->
+                <div class="pricing-card">
+                    <div class="pricing-card-header">
+                        <h3 class="plan-name">Free</h3>
+                        <div class="plan-price">
+                            <span class="price-amount">$0</span>
+                            <span class="price-period">/month</span>
+                        </div>
+                        <p class="plan-desc">Perfect for evaluation and prototyping</p>
+                    </div>
+                    <ul class="plan-features">
+                        <li><span class="check">✓</span> 1 GPU hour/month included</li>
+                        <li><span class="check">✓</span> Models up to 1B parameters</li>
+                        <li><span class="check">✓</span> Community support</li>
+                        <li><span class="check">✓</span> Basic monitoring dashboard</li>
+                        <li style="color: var(--color-gray-500); font-size: 0.8rem; padding-left: 20px;">$0.60/hr beyond included hours</li>
+                    </ul>
+                    <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-secondary btn-block">Get Started Free</a>
+                </div>
+
+                <!-- Pro - Popular -->
+                <div class="pricing-card popular" style="transform: scale(1.04); z-index: 10;">
+                    <div class="popular-badge">MOST POPULAR</div>
+                    <div class="pricing-card-header">
+                        <h3 class="plan-name" style="color: var(--color-accent-light);">Pro</h3>
+                        <div class="plan-price">
+                            <span class="price-amount">$29</span>
+                            <span class="price-period">/month</span>
+                        </div>
+                        <p class="plan-desc">For professional teams and serious builders</p>
+                    </div>
+                    <ul class="plan-features">
+                        <li><span class="check" style="color: var(--color-success);">✓</span> $30 in GPU credits included</li>
+                        <li><span class="check" style="color: var(--color-success);">✓</span> 50 GPU hours @ $0.45/hr</li>
+                        <li><span class="check" style="color: var(--color-success);">✓</span> Models up to 8B parameters</li>
+                        <li><span class="check" style="color: var(--color-success);">✓</span> Priority queue &amp; REST API access</li>
+                        <li><span class="check" style="color: var(--color-success);">✓</span> Up to 5 team members</li>
+                        <li><span class="check" style="color: var(--color-success);">✓</span> Unused hours roll over (3 months)</li>
+                    </ul>
+                    <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-primary btn-block" style="font-weight: 700; font-size: 1rem; padding: 14px;">Subscribe Now</a>
+                </div>
+
+                <!-- Enterprise -->
+                <div class="pricing-card">
+                    <div class="pricing-card-header">
+                        <h3 class="plan-name">Enterprise</h3>
+                        <div class="plan-price">
+                            <span class="price-amount">$199</span>
+                            <span class="price-period">/month</span>
+                        </div>
+                        <p class="plan-desc">For organizations with high-volume workloads</p>
+                    </div>
+                    <ul class="plan-features">
+                        <li><span class="check">✓</span> $200 in GPU credits included</li>
+                        <li><span class="check">✓</span> 250 GPU hours @ $0.35/hr</li>
+                        <li><span class="check">✓</span> All model sizes (70B+)</li>
+                        <li><span class="check">✓</span> Priority uptime SLA</li>
+                        <li><span class="check">✓</span> Dedicated support engineer</li>
+                        <li><span class="check">✓</span> Unlimited team members</li>
+                    </ul>
+                    <a href="contact.html" class="btn btn-secondary btn-block">Contact Sales</a>
+                </div>
+            </div>
+
+            <!-- Pay Per Use -->
+            <div class="pay-per-use">
+                <div class="pay-per-use-content">
+                    <div class="pay-per-use-info">
+                        <h3>Pay-Per-Use</h3>
+                        <p>No commitment. Pay only for what you use, charged to the minute.</p>
+                    </div>
+                    <div class="pay-per-use-price">
+                        <span class="ppu-amount">$0.60</span>
+                        <span class="ppu-unit">/GPU hour</span>
+                    </div>
+                </div>
+                <p class="pay-per-use-note">Charged based on actual GPU seconds used. No minimum commitment. Add credits
+                    anytime from your dashboard. Spending limits available.</p>
+            </div>
+
+            <!-- Security trust row -->
+            <div class="security-row">
+                <span class="security-badge">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                    </svg>
+                    End-to-End Encrypted
+                </span>
+                <span class="security-badge">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                    </svg>
+                    Cancel Anytime
+                </span>
+                <span class="security-badge">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    No Hidden Fees
+                </span>
+                <span class="security-badge">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/>
+                    </svg>
+                    Visa · Mastercard · Crypto
+                </span>
+            </div>
+        </div>
+    </section>
+
+    <!-- Comparison Table -->
+    <section class="comparison" style="padding: 80px 0; background: rgba(30,41,59,0.2);">
+        <div class="container">
+            <div class="section-header">
+                <span class="section-badge">PLAN COMPARISON</span>
+                <h2 class="section-title">Everything Included at a Glance</h2>
+            </div>
+            <div class="comparison-table-wrapper">
+                <table class="comparison-table">
+                    <thead>
+                        <tr>
+                            <th style="width: 40%;">Feature</th>
+                            <th>Free</th>
+                            <th class="highlight">Pro</th>
+                            <th>Enterprise</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>Monthly GPU Hours</td>
+                            <td>1 hr</td>
+                            <td class="highlight"><strong>50 hrs</strong></td>
+                            <td>250 hrs</td>
+                        </tr>
+                        <tr>
+                            <td>Overage Rate</td>
+                            <td>$0.60/hr</td>
+                            <td class="highlight"><strong>$0.45/hr</strong></td>
+                            <td>$0.35/hr</td>
+                        </tr>
+                        <tr>
+                            <td>Maximum Model Size</td>
+                            <td>1B params</td>
+                            <td class="highlight"><strong>8B params</strong></td>
+                            <td>70B+ params</td>
+                        </tr>
+                        <tr>
+                            <td>Team Members</td>
+                            <td>1</td>
+                            <td class="highlight"><strong>5</strong></td>
+                            <td>Unlimited</td>
+                        </tr>
+                        <tr>
+                            <td>API Access</td>
+                            <td>—</td>
+                            <td class="highlight"><strong>✓</strong></td>
+                            <td>✓</td>
+                        </tr>
+                        <tr>
+                            <td>Priority Queue</td>
+                            <td>—</td>
+                            <td class="highlight"><strong>✓</strong></td>
+                            <td>✓</td>
+                        </tr>
+                        <tr>
+                            <td>Hour Rollover</td>
+                            <td>—</td>
+                            <td class="highlight"><strong>3 months</strong></td>
+                            <td>6 months</td>
+                        </tr>
+                        <tr>
+                            <td>Uptime SLA</td>
+                            <td>Best effort</td>
+                            <td class="highlight"><strong>Priority</strong></td>
+                            <td>Dedicated</td>
+                        </tr>
+                        <tr>
+                            <td>Support</td>
+                            <td>Community</td>
+                            <td class="highlight"><strong>Priority Email</strong></td>
+                            <td>Dedicated Engineer</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- How We Compare -->
+    <section style="padding: 80px 0; border-top: 1px solid var(--color-gray-800);">
+        <div class="container">
+            <div class="section-header" style="text-align: center; margin-bottom: 48px;">
+                <span class="section-badge">BENCHMARK</span>
+                <h2 class="section-title">How We Compare</h2>
+                <p class="section-subtitle">Transparent pricing vs major cloud providers for equivalent GPU compute.<br><span style="font-size: 0.78rem; color: var(--color-gray-600);">Elysium prices reflect beta pricing and may change.</span></p>
+            </div>
+            <div class="comparison-table-wrapper">
+                <table class="comparison-table">
+                    <thead>
+                        <tr>
+                            <th style="width: 30%;">Metric</th>
+                            <th class="highlight">Elysium</th>
+                            <th>AWS (p4d)</th>
+                            <th>GCP (a2)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>Setup Time</td>
+                            <td class="highlight"><strong>&lt; 5 minutes</strong></td>
+                            <td>30-60 min</td>
+                            <td>20-45 min</td>
+                        </tr>
+                        <tr>
+                            <td>Min Commitment</td>
+                            <td class="highlight"><strong>None (pay-per-second)</strong></td>
+                            <td>1 hour minimum</td>
+                            <td>1 hour minimum</td>
+                        </tr>
+                        <tr>
+                            <td>Egress Fees</td>
+                            <td class="highlight"><strong>$0</strong></td>
+                            <td>$0.09/GB</td>
+                            <td>$0.12/GB</td>
+                        </tr>
+                        <tr>
+                            <td>GPU Availability</td>
+                            <td class="highlight"><strong>Distributed (global pool)</strong></td>
+                            <td>Region-limited</td>
+                            <td>Region-limited</td>
+                        </tr>
+                        <tr>
+                            <td>Cost/hr (RTX 4090 equiv)</td>
+                            <td class="highlight"><strong>$0.45 - $0.70</strong></td>
+                            <td>$1.20 - $1.80</td>
+                            <td>$1.40 - $2.10</td>
+                        </tr>
+                        <tr>
+                            <td>Data Encryption</td>
+                            <td class="highlight"><strong>End-to-end (AES-256)</strong></td>
+                            <td>At rest + transit</td>
+                            <td>At rest + transit</td>
+                        </tr>
+                        <tr>
+                            <td>DevOps Required</td>
+                            <td class="highlight"><strong>None</strong></td>
+                            <td>Moderate</td>
+                            <td>Moderate</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="faq-section">
+        <div class="container">
+            <h2 class="section-title" style="text-align:center; margin-bottom: 48px;">Frequently Asked Questions</h2>
+
+            <div class="faq-grid" style="max-width: 800px; margin: 0 auto;">
+                <div class="faq-item faq-accordion">
+                    <h4 class="faq-question" onclick="this.parentElement.classList.toggle('open')">
+                        What counts as a GPU hour?
+                        <svg class="faq-chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                    </h4>
+                    <div class="faq-answer">
+                        <p>One GPU hour is 60 minutes of active compute time on a high-performance NVIDIA GPU (RTX 3080 or
+                            better). You are only billed for seconds your job is actively running — idle time is free.</p>
+                    </div>
+                </div>
+                <div class="faq-item faq-accordion">
+                    <h4 class="faq-question" onclick="this.parentElement.classList.toggle('open')">
+                        Can I cancel anytime?
+                        <svg class="faq-chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                    </h4>
+                    <div class="faq-answer">
+                        <p>Yes. All subscriptions are month-to-month with no lock-in. Cancel from your dashboard before your
+                            renewal date and you will not be charged again.</p>
+                    </div>
+                </div>
+                <div class="faq-item faq-accordion">
+                    <h4 class="faq-question" onclick="this.parentElement.classList.toggle('open')">
+                        What happens if I exceed my hours?
+                        <svg class="faq-chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                    </h4>
+                    <div class="faq-answer">
+                        <p>You are charged the overage rate for your plan. You can set hard spending limits in the dashboard
+                            to prevent unexpected charges — jobs will pause rather than exceed your budget.</p>
+                    </div>
+                </div>
+                <div class="faq-item faq-accordion">
+                    <h4 class="faq-question" onclick="this.parentElement.classList.toggle('open')">
+                        Do unused hours roll over?
+                        <svg class="faq-chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                    </h4>
+                    <div class="faq-answer">
+                        <p>Yes. Unused GPU hours roll over for up to 3 months on Pro, 6 months on Enterprise. After
+                            expiry they are removed from your balance.</p>
+                    </div>
+                </div>
+                <div class="faq-item faq-accordion">
+                    <h4 class="faq-question" onclick="this.parentElement.classList.toggle('open')">
+                        Is my data secure?
+                        <svg class="faq-chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                    </h4>
+                    <div class="faq-answer">
+                        <p>All data is encrypted end-to-end with AES-256. We use a zero-knowledge architecture — operators
+                            only receive encrypted gradient tensors and never have access to your training data or
+                            model weights.</p>
+                    </div>
+                </div>
+                <div class="faq-item faq-accordion">
+                    <h4 class="faq-question" onclick="this.parentElement.classList.toggle('open')">
+                        What payment methods do you accept?
+                        <svg class="faq-chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                    </h4>
+                    <div class="faq-answer">
+                        <p>We accept all major credit cards (Visa, Mastercard, Amex), PayPal, USDC/USDT stablecoins, and
+                            bank transfers for Enterprise accounts. Invoicing available on Enterprise.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="cta">
+        <div class="container">
+            <div class="cta-content">
+                <h2 class="cta-title">Ready to Start Training?</h2>
+                <p class="cta-subtitle">Get 1 free GPU hour when you sign up today. No card required.</p>
+                <div class="cta-buttons">
+                    <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-white btn-lg">Get Started Free</a>
+                    <a href="contact.html" class="btn btn-ghost-white btn-lg">Talk to Sales</a>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="container">
+            <div class="footer-grid">
+                <div class="footer-brand">
+                    <a href="index.html" class="footer-logo">
+                        <img src="assets/favicon.svg" alt="Elysium">
+                        <span>Elysium</span>
+                    </a>
+                    <p class="footer-tagline">The Universal Compute Layer.<br>Powering the next generation of AI.</p>
+                </div>
+
+                <div class="footer-links">
+                    <div class="footer-col">
+                        <h4 class="footer-title">Platform</h4>
+                        <ul>
+                            <li><a href="index.html#platform">Capabilities</a></li>
+                            <li><a href="index.html#infrastructure">Infrastructure</a></li>
+                            <li><a href="pricing.html">Pricing</a></li>
+                            <li><a href="tcc.html">Cost Calculator</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Developers</h4>
+                        <ul>
+                            <li><a href="docs.html">Documentation</a></li>
+                            <li><a href="docs.html#rest-api">API Reference</a></li>
+                            <li><a href="docs.html#python-sdk">Python SDK</a></li>
+                            <li><a href="javascript:void(0)">Status</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Compute Network</h4>
+                        <p class="footer-text">Contribute GPU resources and earn weekly payouts.</p>
+                        <a href="download.html" class="btn btn-outline btn-sm">Join as Node</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="footer-bottom">
+                <div class="container">
+                    <p>&copy; 2026 Elysium Network. All rights reserved.</p>
+                    <div class="footer-legal">
+                        <a href="privacy.html">Privacy Policy</a>
+                        <a href="terms.html">Terms of Service</a>
+                        <a href="security.html">Security</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <!-- Resources Hub Modal -->
+    <div id="resources-modal" class="modal-overlay">
+        <div class="resource-modal">
+            <div class="modal-header">
+                <div class="modal-title-area">
+                    <div class="modal-icon">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                        </svg>
+                    </div>
+                    <div>
+                        <h2 class="modal-title">Resources Hub</h2>
+                        <p class="modal-subtitle">Documentation, tutorials, and community support</p>
+                    </div>
+                </div>
+                <button class="modal-close" aria-label="Close">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="resources-grid">
+                    <div class="resource-column">
+                        <h3>Getting Started</h3>
+                        <div class="resource-list">
+                            <a href="docs.html#quickstart" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Quick Start Guide</span>
+                                    <span class="resource-desc">Launch your first training job in under 5 minutes</span>
+                                </span>
+                            </a>
+                            <a href="pricing.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Billing & Credits</span>
+                                    <span class="resource-desc">How compute units work</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Documentation</h3>
+                        <div class="resource-list">
+                            <a href="docs.html#python-sdk" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Python SDK</span>
+                                    <span class="resource-desc">Reference for the elysium-sdk library</span>
+                                </span>
+                            </a>
+                            <a href="docs.html#rest-api" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">REST API</span>
+                                    <span class="resource-desc">Programmatic access endpoints</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Tools</h3>
+                        <div class="resource-list">
+                            <a href="tcc.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Cost Calculator</span>
+                                    <span class="resource-desc">Estimate training costs vs AWS</span>
+                                </span>
+                            </a>
+                            <a href="download.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Node Client</span>
+                                    <span class="resource-desc">Earn from your idle GPU</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Community</h3>
+                        <div class="resource-list">
+                            <a href="https://discord.gg/elysium" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Discord Server</span>
+                                    <span class="resource-desc">Join our developer community</span>
+                                </span>
+                            </a>
+                            <a href="contact.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Enterprise Support</span>
+                                    <span class="resource-desc">Contact our engineering team</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/main.js"></script>
+    <script src="js/resources.js"></script>
+    <script>
+        /**
+         * Dynamic Pricing Loader
+         * Fetches live pricing from the billing API and updates the cards.
+         * Falls back to static HTML if the API is unavailable.
+         */
+        (async function loadPricing() {
+            const BILLING_API = Elysium.getApiBase() + '/client/billing';
+            const badge = document.getElementById('pricing-status-badge');
+
+            try {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 5000);
+
+                const res = await fetch(BILLING_API, {
+                    signal: controller.signal,
+                    headers: { 'Accept': 'application/json' }
+                });
+                clearTimeout(timeout);
+
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+
+                // Update badge to show live data loaded
+                if (badge) {
+                    badge.innerHTML = '<span class="pricing-api-dot"></span> Live Pricing · Updated Now';
+                }
+
+                // If API returns plans array, render them dynamically
+                if (data.plans && Array.isArray(data.plans)) {
+                    renderPlans(data.plans);
+                }
+
+                // Update pay-per-use rate if provided
+                if (data.pay_per_use_rate) {
+                    const ppuEl = document.querySelector('.ppu-amount');
+                    if (ppuEl) ppuEl.textContent = `$${data.pay_per_use_rate.toFixed(2)}`;
+                }
+
+            } catch (err) {
+                // Silently fall back to static pricing already in HTML
+                if (badge) {
+                    badge.innerHTML = '<span class="pricing-api-dot" style="background:#64748b;"></span> Pricing';
+                    badge.style.borderColor = 'rgba(100,116,139,0.2)';
+                    badge.style.background = 'rgba(100,116,139,0.05)';
+                    badge.style.color = 'var(--color-gray-400)';
+                }
+            }
+        })();
+
+        /**
+         * Renders plan cards from API data.
+         * Expected format: [{ name, price_monthly, description, features: [], cta_text, cta_href, popular }]
+         */
+        function renderPlans(plans) {
+            const grid = document.getElementById('pricing-grid');
+            if (!grid || !plans.length) return;
+
+            grid.innerHTML = plans.map((plan, i) => {
+                const isPopular = plan.popular || false;
+                const features = (plan.features || []).map(f =>
+                    `<li><span class="check" style="color:var(--color-success);">✓</span> ${f}</li>`
+                ).join('');
+
+                return `
+                    <div class="pricing-card ${isPopular ? 'popular' : ''}" ${isPopular ? 'style="transform:scale(1.04);z-index:10;"' : ''}>
+                        ${isPopular ? '<div class="popular-badge">MOST POPULAR</div>' : ''}
+                        <div class="pricing-card-header">
+                            <h3 class="plan-name" ${isPopular ? 'style="color:var(--color-accent-light);"' : ''}>${plan.name}</h3>
+                            <div class="plan-price">
+                                <span class="price-amount">$${plan.price_monthly ?? plan.price ?? 0}</span>
+                                <span class="price-period">/month</span>
+                            </div>
+                            <p class="plan-desc">${plan.description || ''}</p>
+                        </div>
+                        <ul class="plan-features">${features}</ul>
+                        <a href="${plan.cta_href || '#'}" class="btn ${isPopular ? 'btn-primary' : 'btn-secondary'} btn-block"
+                           ${isPopular ? 'style="font-weight:700;font-size:1rem;padding:14px;"' : ''}>
+                            ${plan.cta_text || (plan.price_monthly === 0 ? 'Get Started Free' : 'Subscribe Now')}
+                        </a>
+                    </div>`;
+            }).join('');
+        }
+    </script>
+</body>
+
+</html>

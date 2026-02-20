@@ -1,0 +1,249 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-gray-50 text-gray-900 font-sans;
+  }
+
+  /* Custom scrollbar — minimal, Apple-like */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-gray-300 rounded-full;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-gray-400;
+  }
+}
+
+@layer components {
+  .glass {
+    @apply bg-white/70 backdrop-blur-xl border border-white/20;
+  }
+}
+
+/* ═══════════════════════════════════════
+   Dark Mode
+   ═══════════════════════════════════════ */
+
+html.dark {
+  color-scheme: dark;
+}
+
+/* ── Body ── */
+html.dark body {
+  background-color: #0c0d14;
+  color: #e5e7eb;
+}
+
+/* ── Surfaces ── */
+html.dark .bg-white {
+  background-color: #16171f;
+}
+html.dark .bg-white\/70 {
+  background-color: rgba(22, 23, 31, 0.8);
+}
+html.dark .bg-white\/80 {
+  background-color: rgba(22, 23, 31, 0.85);
+}
+html.dark .bg-gray-50 {
+  background-color: #111219;
+}
+html.dark .bg-gray-50\/50 {
+  background-color: rgba(17, 18, 25, 0.5);
+}
+html.dark .bg-gray-50\/80 {
+  background-color: rgba(17, 18, 25, 0.8);
+}
+html.dark .bg-gray-100 {
+  background-color: #1e1f2a;
+}
+html.dark .bg-gray-200 {
+  background-color: #2a2c38;
+}
+
+/* ── Text ── */
+html.dark .text-gray-900 {
+  color: #f3f4f6;
+}
+html.dark .text-gray-800 {
+  color: #e5e7eb;
+}
+html.dark .text-gray-700 {
+  color: #d1d5db;
+}
+html.dark .text-gray-600 {
+  color: #9ca3af;
+}
+html.dark .text-gray-500 {
+  color: #7c8293;
+}
+html.dark .text-gray-400 {
+  color: #5e6373;
+}
+html.dark .text-gray-300 {
+  color: #4b5563;
+}
+
+/* ── Borders ── */
+html.dark .border-gray-50 {
+  border-color: #1a1b25;
+}
+html.dark .border-gray-100 {
+  border-color: #22232e;
+}
+html.dark .border-gray-200 {
+  border-color: #2a2c38;
+}
+html.dark .border-gray-200\/50 {
+  border-color: rgba(42, 44, 56, 0.5);
+}
+html.dark .border-white\/20 {
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+/* ── Glass ── */
+html.dark .glass {
+  background-color: rgba(22, 23, 31, 0.8);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+/* ── Form inputs ── */
+html.dark select,
+html.dark input:not([type='checkbox']):not([type='radio']):not([type='range']),
+html.dark textarea {
+  background-color: #16171f;
+  border-color: #2a2c38;
+  color: #e5e7eb;
+}
+html.dark select:focus,
+html.dark input:not([type='checkbox']):not([type='radio']):not([type='range']):focus,
+html.dark textarea:focus {
+  border-color: transparent;
+}
+html.dark select option {
+  background-color: #16171f;
+  color: #e5e7eb;
+}
+
+/* ── Hover states ── */
+html.dark .hover\:bg-gray-100:hover {
+  background-color: #22232e;
+}
+html.dark .hover\:bg-gray-200:hover {
+  background-color: #2a2c38;
+}
+html.dark .hover\:bg-gray-50:hover {
+  background-color: #1a1b25;
+}
+html.dark .hover\:text-gray-900:hover {
+  color: #f3f4f6;
+}
+html.dark .hover\:text-gray-700:hover {
+  color: #d1d5db;
+}
+html.dark .hover\:text-gray-600:hover {
+  color: #9ca3af;
+}
+html.dark .hover\:border-gray-300:hover {
+  border-color: #374151;
+}
+
+/* ── Shadows ── */
+html.dark .shadow-soft,
+html.dark .shadow-card {
+  box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.4), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+}
+html.dark .shadow-elevated {
+  box-shadow: 0 8px 24px -4px rgb(0 0 0 / 0.5), 0 2px 8px -2px rgb(0 0 0 / 0.4);
+}
+
+/* ── Scrollbar (dark) ── */
+html.dark ::-webkit-scrollbar-thumb {
+  background-color: #374151;
+}
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background-color: #4b5563;
+}
+
+/* ── Modal backdrop ── */
+html.dark .bg-black\/20 {
+  background-color: rgba(0, 0, 0, 0.55);
+}
+
+/* ── Brand tints ── */
+html.dark .bg-brand-50 {
+  background-color: rgba(5, 150, 105, 0.1);
+}
+html.dark .bg-brand-50\/50 {
+  background-color: rgba(5, 150, 105, 0.06);
+}
+html.dark .bg-brand-100 {
+  background-color: rgba(5, 150, 105, 0.15);
+}
+
+/* ── Colored tint backgrounds ── */
+html.dark .bg-red-50 {
+  background-color: rgba(239, 68, 68, 0.1);
+}
+html.dark .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.1);
+}
+html.dark .bg-blue-50 {
+  background-color: rgba(59, 130, 246, 0.1);
+}
+html.dark .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.1);
+}
+
+/* ── Colored tint borders ── */
+html.dark .border-red-100 {
+  border-color: rgba(239, 68, 68, 0.15);
+}
+html.dark .border-amber-100 {
+  border-color: rgba(245, 158, 11, 0.15);
+}
+html.dark .border-blue-100 {
+  border-color: rgba(59, 130, 246, 0.15);
+}
+
+/* ── Colored hover tints ── */
+html.dark .hover\:bg-red-50:hover {
+  background-color: rgba(239, 68, 68, 0.15);
+}
+html.dark .hover\:bg-amber-50:hover {
+  background-color: rgba(245, 158, 11, 0.15);
+}
+html.dark .hover\:bg-blue-50:hover {
+  background-color: rgba(59, 130, 246, 0.15);
+}
+html.dark .hover\:bg-brand-50:hover {
+  background-color: rgba(5, 150, 105, 0.15);
+}
+
+/* ── Dividers ── */
+html.dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #22232e;
+}
+
+/* ── Ring ── */
+html.dark .ring-brand-500 {
+  --tw-ring-color: #10b981;
+}
+
+/* ── Gradient cards (login, etc.) ── */
+html.dark .from-gray-700 {
+  --tw-gradient-from: #2a2c38;
+}
+html.dark .to-gray-900 {
+  --tw-gradient-to: #16171f;
+}

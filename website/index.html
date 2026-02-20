@@ -1,0 +1,1163 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Elysium | Distributed AI Infrastructure</title>
+    <meta name="description"
+        content="Enterprise-grade distributed AI training infrastructure. Fine-tune LLMs and vision models on a global GPU network.">
+    <meta name="keywords"
+        content="AI training, distributed computing, GPU infrastructure, LLM fine-tuning, enterprise AI">
+    <meta property="og:title" content="Elysium - Distributed AI Infrastructure">
+    <meta property="og:description" content="Secure, scalable, and efficient AI model training infrastructure.">
+    <meta property="og:url" content="https://elysium.ai">
+    <meta property="og:type" content="website">
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap" as="style">
+    <link rel="stylesheet" href="css/main.css">
+    <link rel="stylesheet" href="css/resources.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap"
+        rel="stylesheet">
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "Organization",
+        "name": "Elysium Network",
+        "url": "https://elysium.ai",
+        "description": "Enterprise-grade distributed AI training infrastructure. Fine-tune LLMs and vision models on a global GPU network.",
+        "foundingDate": "2025",
+        "sameAs": [
+            "https://github.com/elysium-network",
+            "https://discord.gg/elysium"
+        ]
+    }
+    </script>
+    <style>
+        /* ---- Fade-up animation system ---- */
+        .reveal {
+            opacity: 0;
+            transform: translateY(32px);
+            transition: opacity 0.7s cubic-bezier(0.4, 0, 0.2, 1),
+                        transform 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .reveal.visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
+        .reveal-delay-1 { transition-delay: 0.1s; }
+        .reveal-delay-2 { transition-delay: 0.2s; }
+        .reveal-delay-3 { transition-delay: 0.3s; }
+        .reveal-delay-4 { transition-delay: 0.4s; }
+        .reveal-delay-5 { transition-delay: 0.5s; }
+
+        /* ---- Live network bar ---- */
+        .network-bar {
+            background: rgba(16, 185, 129, 0.03);
+            border-top: 1px solid rgba(16, 185, 129, 0.1);
+            border-bottom: 1px solid rgba(16, 185, 129, 0.08);
+            padding: 0.875rem 0;
+        }
+        .network-bar-inner {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 2.5rem;
+            flex-wrap: wrap;
+        }
+        .net-stat {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.8rem;
+            color: var(--color-gray-500);
+        }
+        .net-stat-label {
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            font-size: 0.68rem;
+        }
+        .net-stat-value {
+            font-weight: 700;
+            color: var(--color-accent-light);
+            font-family: 'JetBrains Mono', monospace;
+        }
+        .net-stat-value.loading {
+            color: var(--color-gray-700);
+            animation: flicker 1.5s ease-in-out infinite;
+        }
+        @keyframes flicker {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+        .net-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--color-accent);
+            animation: pulse 2s infinite;
+            flex-shrink: 0;
+        }
+        .beta-pill {
+            font-size: 0.62rem;
+            font-weight: 700;
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--color-accent-light);
+            border: 1px solid rgba(16, 185, 129, 0.18);
+            padding: 2px 9px;
+            border-radius: 100px;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+        }
+        .net-divider {
+            width: 1px;
+            height: 20px;
+            background: var(--color-gray-800);
+        }
+
+        /* ---- Operator earn section ---- */
+        .operator-section {
+            padding: var(--space-32) 0;
+            position: relative;
+            overflow: hidden;
+        }
+        .operator-section::before {
+            content: '';
+            position: absolute;
+            right: -200px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 700px;
+            height: 700px;
+            background: radial-gradient(ellipse, rgba(16, 185, 129, 0.05), transparent 70%);
+            pointer-events: none;
+        }
+        .operator-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: var(--space-16);
+            align-items: center;
+        }
+        .operator-content h2 {
+            font-size: clamp(2rem, 4vw, 2.75rem);
+            font-weight: 900;
+            letter-spacing: -0.03em;
+            margin-bottom: var(--space-5);
+            line-height: 1.15;
+        }
+        .operator-content h2 span {
+            color: var(--color-accent-light);
+        }
+        .operator-content p {
+            font-size: var(--font-size-base);
+            color: var(--color-gray-500);
+            line-height: 1.7;
+            margin-bottom: var(--space-8);
+        }
+        .operator-perks {
+            display: flex;
+            flex-direction: column;
+            gap: var(--space-3);
+            margin-bottom: var(--space-8);
+        }
+        .operator-perk {
+            display: flex;
+            align-items: center;
+            gap: var(--space-3);
+            color: var(--color-gray-400);
+            font-size: var(--font-size-sm);
+        }
+        .operator-perk svg { color: var(--color-accent); flex-shrink: 0; }
+
+        .earn-card {
+            background: var(--color-gray-900);
+            border: 1px solid var(--color-gray-800);
+            border-radius: var(--radius-2xl);
+            padding: var(--space-8);
+            position: relative;
+        }
+        .earn-card::after {
+            content: '';
+            position: absolute;
+            inset: -1px;
+            border-radius: var(--radius-2xl);
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.15), transparent 60%);
+            z-index: -1;
+        }
+        .earn-card-header {
+            display: flex;
+            align-items: center;
+            gap: var(--space-3);
+            margin-bottom: var(--space-6);
+            padding-bottom: var(--space-4);
+            border-bottom: 1px solid var(--color-gray-800);
+        }
+        .earn-icon {
+            width: 40px;
+            height: 40px;
+            background: rgba(16, 185, 129, 0.08);
+            border-radius: var(--radius-lg);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--color-accent);
+        }
+        .earn-title { font-weight: 600; font-size: var(--font-size-sm); }
+        .earn-subtitle { font-size: var(--font-size-xs); color: var(--color-gray-600); margin-top: 1px; }
+        .earn-rows { display: flex; flex-direction: column; gap: var(--space-4); }
+        .earn-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .earn-row-label { font-size: var(--font-size-sm); color: var(--color-gray-500); }
+        .earn-row-value {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: var(--font-size-sm);
+            font-weight: 600;
+            color: var(--color-accent-light);
+        }
+        .earn-row-value.neutral { color: var(--color-gray-300); }
+        .earn-total-row {
+            border-top: 1px solid var(--color-gray-800);
+            padding-top: var(--space-4);
+            margin-top: var(--space-2);
+        }
+        .earn-total-row .earn-row-label { color: var(--color-gray-300); font-weight: 600; }
+        .earn-total-row .earn-row-value { font-size: 1.2rem; }
+        .earn-cta {
+            margin-top: var(--space-5);
+            text-align: center;
+            font-size: var(--font-size-xs);
+            color: var(--color-gray-600);
+        }
+
+        /* ---- Market opportunity ---- */
+        .market-section {
+            padding: var(--space-32) 0;
+            background: var(--color-gray-900);
+            border-top: 1px solid var(--color-gray-800);
+        }
+        .market-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 1.5rem;
+            margin-top: var(--space-12);
+        }
+        .market-card {
+            background: var(--color-gray-800);
+            border: 1px solid var(--color-gray-800);
+            border-radius: var(--radius-xl);
+            padding: var(--space-8);
+        }
+        .market-card-number {
+            font-size: clamp(2.5rem, 5vw, 3.5rem);
+            font-weight: 900;
+            letter-spacing: -0.03em;
+            line-height: 1;
+            margin-bottom: var(--space-2);
+            background: linear-gradient(135deg, var(--color-accent-light), var(--color-cyan));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        .market-card-label {
+            font-size: var(--font-size-sm);
+            font-weight: 600;
+            color: var(--color-gray-300);
+            margin-bottom: var(--space-3);
+        }
+        .market-card-desc {
+            font-size: var(--font-size-sm);
+            color: var(--color-gray-500);
+            line-height: 1.6;
+        }
+        .market-card-source {
+            margin-top: var(--space-3);
+            font-size: 0.7rem;
+            color: var(--color-gray-700);
+        }
+
+        /* ---- Dual CTA ---- */
+        .dual-cta {
+            padding: var(--space-32) 0;
+            border-top: 1px solid var(--color-gray-800);
+        }
+        .dual-cta-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: var(--space-5);
+        }
+        .audience-card {
+            border-radius: var(--radius-2xl);
+            padding: var(--space-10) var(--space-8);
+            position: relative;
+            overflow: hidden;
+        }
+        .audience-card.enterprise {
+            background: var(--color-gray-900);
+            border: 1px solid var(--color-gray-800);
+        }
+        .audience-card.operator {
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.07), rgba(6, 182, 212, 0.03));
+            border: 1px solid rgba(16, 185, 129, 0.18);
+        }
+        .audience-tag {
+            display: inline-block;
+            font-size: 0.65rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            padding: 4px 12px;
+            border-radius: 100px;
+            margin-bottom: var(--space-5);
+        }
+        .enterprise .audience-tag {
+            background: rgba(255,255,255,0.04);
+            color: var(--color-gray-500);
+            border: 1px solid var(--color-gray-800);
+        }
+        .operator .audience-tag {
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--color-accent-light);
+            border: 1px solid rgba(16, 185, 129, 0.2);
+        }
+        .audience-card h3 {
+            font-size: clamp(1.4rem, 3vw, 2rem);
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            margin-bottom: var(--space-4);
+        }
+        .audience-card p {
+            color: var(--color-gray-500);
+            margin-bottom: var(--space-8);
+            line-height: 1.7;
+            font-size: var(--font-size-sm);
+        }
+        .audience-btns {
+            display: flex;
+            gap: var(--space-3);
+            flex-wrap: wrap;
+        }
+
+        @media (max-width: 1024px) {
+            .operator-grid, .dual-cta-grid, .market-grid { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 768px) {
+            .network-bar-inner { gap: 1.25rem; }
+            .net-divider { display: none; }
+        }
+    </style>
+</head>
+
+<body>
+    <!-- Navigation -->
+    <nav class="nav" id="nav">
+        <div class="nav-container">
+            <a href="index.html" class="nav-logo">
+                <img src="assets/favicon.svg" alt="Elysium" class="nav-logo-img">
+                <span class="nav-logo-text">Elysium</span>
+            </a>
+
+            <div class="nav-links" id="nav-links">
+                <a href="tcc.html" class="nav-link">Calculator</a>
+                <a href="pricing.html" class="nav-link">Pricing</a>
+                <a href="download.html" class="nav-link">Downloads</a>
+                <a href="solutions.html" class="nav-link">Solutions</a>
+                <a href="docs.html" class="nav-link open-resources">Resources</a>
+                <a href="aboutels.html" class="nav-link">About</a>
+            </div>
+
+            <div class="nav-actions">
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-ghost">Sign In</a>
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-primary">Join Beta</a>
+            </div>
+
+            <button class="nav-toggle" id="nav-toggle" aria-label="Toggle menu">
+                <span></span><span></span><span></span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- Hero Section -->
+    <section class="hero">
+        <div class="hero-bg">
+            <div class="hero-glow hero-glow-1"></div>
+            <div class="hero-glow hero-glow-2"></div>
+            <div class="hero-grid"></div>
+        </div>
+
+        <div class="container hero-content">
+            <div class="hero-badge">
+                <span class="hero-badge-dot"></span>
+                Beta Network &nbsp;·&nbsp; Pre-Seed 2025
+            </div>
+
+            <h1 class="hero-title">
+                The Compute Layer<br>for
+                <span class="hero-title-gradient">Custom Intelligence</span>
+            </h1>
+
+            <p class="hero-subtitle">
+                Fine-tune LLMs, vision, and audio models on a global GPU network.
+                <strong>No DevOps. No lock-in. Just results.</strong>
+            </p>
+
+            <div class="hero-cta">
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-primary btn-lg">
+                    Join the Beta
+                    <svg class="btn-icon" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd"
+                            d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" />
+                    </svg>
+                </a>
+                <a href="#infrastructure" class="btn btn-secondary btn-lg">
+                    How It Works
+                </a>
+            </div>
+            <p class="hero-note">Free compute for beta testers &nbsp;·&nbsp; No credit card required</p>
+
+        </div>
+    </section>
+
+    <!-- Live Network Bar -->
+    <section class="network-bar">
+        <div class="container">
+            <div class="network-bar-inner">
+                <span class="net-stat">
+                    <span class="net-dot"></span>
+                    <span class="net-stat-label">Network</span>
+                    <span class="beta-pill">Live Beta</span>
+                </span>
+                <div class="net-divider"></div>
+                <span class="net-stat">
+                    <span class="net-stat-label">Active Nodes</span>
+                    <span class="net-stat-value loading" id="stat-nodes">—</span>
+                </span>
+                <div class="net-divider"></div>
+                <span class="net-stat">
+                    <span class="net-stat-label">Jobs Running</span>
+                    <span class="net-stat-value loading" id="stat-jobs">—</span>
+                </span>
+                <div class="net-divider"></div>
+                <span class="net-stat">
+                    <span class="net-stat-label">Compute Available</span>
+                    <span class="net-stat-value loading" id="stat-compute">—</span>
+                </span>
+                <div class="net-divider"></div>
+                <span class="net-stat">
+                    <span class="net-stat-label">vs AWS</span>
+                    <span class="net-stat-value">up to 60% cheaper</span>
+                </span>
+            </div>
+        </div>
+    </section>
+
+    <!-- Trust Badges -->
+    <section class="trust-badges">
+        <div class="container">
+            <div class="trust-badges-inner reveal">
+                <div class="trust-badge">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    End-to-End Encrypted
+                </div>
+                <div class="trust-badge">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                    SOC 2 In Progress
+                </div>
+                <div class="trust-badge">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                    GDPR Compliant (Planned)
+                </div>
+                <div class="trust-badge">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+                    Sandboxed Workloads
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Features -->
+    <section class="features" id="platform">
+        <div class="container">
+            <div class="section-header reveal">
+                <span class="section-badge">Platform</span>
+                <h2 class="section-title">A Unified Training Environment</h2>
+                <p class="section-subtitle">Abstracting infrastructure complexity while retaining full model and data control.</p>
+            </div>
+
+            <div class="features-grid">
+                <div class="feature-card reveal reveal-delay-1">
+                    <div class="feature-icon feature-icon-green">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M13 10V3L4 14h7v7l9-11h-7z" />
+                        </svg>
+                    </div>
+                    <h3 class="feature-title">Elastic GPU Provisioning</h3>
+                    <p class="feature-desc">Scale from 1 to hundreds of GPUs in minutes. The orchestration layer automatically schedules and balances workloads across the network.</p>
+                </div>
+
+                <div class="feature-card reveal reveal-delay-2">
+                    <div class="feature-icon feature-icon-blue">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                    </div>
+                    <h3 class="feature-title">Transparent Cost Model</h3>
+                    <p class="feature-desc">Pay per compute hour — nothing more. No reserved instances, no egress fees, no surprise charges. Full pricing visibility in your dashboard.</p>
+                </div>
+
+                <div class="feature-card reveal reveal-delay-3">
+                    <div class="feature-icon feature-icon-purple">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                        </svg>
+                    </div>
+                    <h3 class="feature-title">Zero-Knowledge Security</h3>
+                    <p class="feature-desc">Data is encrypted before it leaves your machine. Node operators compute gradients — they never see your raw data or model weights.</p>
+                </div>
+
+                <div class="feature-card reveal reveal-delay-1">
+                    <div class="feature-icon feature-icon-orange">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="3" width="18" height="18" rx="2" />
+                            <path d="M3 9h18M9 21V9" />
+                        </svg>
+                    </div>
+                    <h3 class="feature-title">API-First Architecture</h3>
+                    <p class="feature-desc">Every capability is programmable. Integrate training pipelines directly into your CI/CD workflows via REST API or Python SDK.</p>
+                </div>
+
+                <div class="feature-card reveal reveal-delay-2">
+                    <div class="feature-icon feature-icon-cyan">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                        </svg>
+                    </div>
+                    <h3 class="feature-title">Real-Time Observability</h3>
+                    <p class="feature-desc">Live loss curves, throughput, and per-GPU utilization tracking. Complete visibility into every training job from start to completion.</p>
+                </div>
+
+                <div class="feature-card reveal reveal-delay-3">
+                    <div class="feature-icon feature-icon-pink">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                        </svg>
+                    </div>
+                    <h3 class="feature-title">Universal Model Support</h3>
+                    <p class="feature-desc">Native support for LLMs, Vision, Audio, and Multimodal. Fine-tune Llama, Mistral, Whisper, ViT — or bring a custom architecture.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Use Cases -->
+    <section class="use-cases">
+        <div class="container">
+            <div class="section-header reveal">
+                <span class="section-badge">Use Cases</span>
+                <h2 class="section-title">Built for Real Workloads</h2>
+                <p class="section-subtitle">From research to production, the network handles it.</p>
+            </div>
+            <div class="use-cases-grid">
+                <div class="use-case-card reveal reveal-delay-1">
+                    <div class="use-case-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="28" height="28">
+                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                        </svg>
+                    </div>
+                    <h3 class="use-case-title">LLM Fine-Tuning</h3>
+                    <p class="use-case-desc">Fine-tune Llama 3, Mistral, Phi, or custom transformer architectures on your own data. LoRA and full fine-tuning supported with automatic distributed sharding.</p>
+                    <div class="use-case-tags">
+                        <span class="use-case-tag">NLP</span>
+                        <span class="use-case-tag">Transformers</span>
+                        <span class="use-case-tag">LoRA</span>
+                    </div>
+                </div>
+                <div class="use-case-card reveal reveal-delay-2">
+                    <div class="use-case-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="28" height="28">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                            <circle cx="12" cy="12" r="3"/>
+                        </svg>
+                    </div>
+                    <h3 class="use-case-title">Computer Vision</h3>
+                    <p class="use-case-desc">Train and fine-tune ViT, YOLO, and custom vision models. Image classification, object detection, and segmentation pipelines ready out of the box.</p>
+                    <div class="use-case-tags">
+                        <span class="use-case-tag">Vision</span>
+                        <span class="use-case-tag">Detection</span>
+                        <span class="use-case-tag">ViT</span>
+                    </div>
+                </div>
+                <div class="use-case-card reveal reveal-delay-3">
+                    <div class="use-case-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="28" height="28">
+                            <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+                        </svg>
+                    </div>
+                    <h3 class="use-case-title">Audio & Speech Models</h3>
+                    <p class="use-case-desc">Fine-tune Whisper, Bark, and TTS models for custom speech recognition, synthesis, and audio classification. Multi-language support included.</p>
+                    <div class="use-case-tags">
+                        <span class="use-case-tag">Audio</span>
+                        <span class="use-case-tag">Whisper</span>
+                        <span class="use-case-tag">TTS</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Privacy & Security -->
+    <section class="trust-section">
+        <div class="container">
+            <div class="section-header reveal">
+                <span class="section-badge">Security</span>
+                <h2 class="section-title">Privacy by Architecture</h2>
+                <p class="section-subtitle">Security is not an add-on. It is the protocol.</p>
+            </div>
+            <div class="trust-grid">
+                <div class="trust-card reveal reveal-delay-1">
+                    <div class="trust-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="trust-card-title">End-to-End Encryption</div>
+                        <div class="trust-card-desc">AES-256 encryption applied client-side before upload. Your training data never leaves your control — operators only compute gradients.</div>
+                    </div>
+                </div>
+                <div class="trust-card reveal reveal-delay-2">
+                    <div class="trust-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="trust-card-title">Hardware-Isolated Workloads</div>
+                        <div class="trust-card-desc">Every job runs in a hardware-isolated container. No node operator can access another job's data, weights, or intermediate states.</div>
+                    </div>
+                </div>
+                <div class="trust-card reveal reveal-delay-3">
+                    <div class="trust-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                            <circle cx="12" cy="12" r="3" />
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="trust-card-title">Transparent Audit Logs</div>
+                        <div class="trust-card-desc">Every compute event is logged and verifiable. Know exactly which hardware ran your workload, when, and for how long.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- How It Works -->
+    <section class="how-it-works" id="infrastructure">
+        <div class="container">
+            <div class="section-header reveal">
+                <span class="section-badge">Workflow</span>
+                <h2 class="section-title">From Data to Deployed Model</h2>
+                <p class="section-subtitle">Three stages. No infrastructure expertise required.</p>
+            </div>
+
+            <div class="steps">
+                <div class="step reveal reveal-delay-1">
+                    <div class="step-number">01</div>
+                    <div class="step-content">
+                        <h3 class="step-title">Ingest & Prepare</h3>
+                        <p class="step-desc">Securely upload datasets via API or Dashboard. Auto-tokenization and format validation for JSON, Parquet, and CSV. All transfers are AES-256 encrypted in transit.</p>
+                    </div>
+                    <div class="step-visual">
+                        <div class="upload-demo">
+                            <div class="upload-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="28" height="28">
+                                    <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
+                                    <polyline points="17 8 12 3 7 8" />
+                                    <line x1="12" y1="3" x2="12" y2="15" />
+                                </svg>
+                            </div>
+                            <span>dataset.jsonl</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="step-connector"></div>
+
+                <div class="step reveal reveal-delay-2">
+                    <div class="step-number">02</div>
+                    <div class="step-content">
+                        <h3 class="step-title">Configure & Train</h3>
+                        <p class="step-desc">Select architecture (Llama 3, Mistral, ViT) and hyperparameters. The system automatically provisions compute clusters and monitors training health in real time.</p>
+                    </div>
+                    <div class="step-visual">
+                        <div class="template-options">
+                            <div class="template-option active">
+                                <span class="template-dot"></span> Training...
+                            </div>
+                            <div class="template-option">Loss: 0.024</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="step-connector"></div>
+
+                <div class="step reveal reveal-delay-3">
+                    <div class="step-number">03</div>
+                    <div class="step-content">
+                        <h3 class="step-title">Export & Deploy</h3>
+                        <p class="step-desc">Export weights in GGUF or Safetensors format — or deploy directly to Elysium Inference Endpoints for global low-latency serving.</p>
+                    </div>
+                    <div class="step-visual">
+                        <div class="download-demo">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="28" height="28">
+                                <path d="M22 11.08V12a10 10 0 11-5.93-9.14" />
+                                <polyline points="22 4 12 14.01 9 11.01" />
+                            </svg>
+                            <span>Production Ready</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Earn with Your GPU -->
+    <section class="operator-section" id="operators">
+        <div class="container">
+            <div class="operator-grid">
+                <div class="operator-content reveal">
+                    <span class="section-badge">For GPU Owners</span>
+                    <h2 style="margin-top: 1.25rem;">Turn Idle GPU Time Into<br><span>Recurring Income</span></h2>
+                    <p>Install the Elysium Node Client and start earning from compute that would otherwise sit idle. Your GPU contributes to real AI workloads — and you get paid automatically.</p>
+                    <div class="operator-perks">
+                        <div class="operator-perk">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                            </svg>
+                            Compatible with NVIDIA GPUs — RTX 3060 and above
+                        </div>
+                        <div class="operator-perk">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                            </svg>
+                            Hardware-bound jobs — your GPU, your rules
+                        </div>
+                        <div class="operator-perk">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                            </svg>
+                            Transparent dashboard — know exactly what ran
+                        </div>
+                        <div class="operator-perk">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                            </svg>
+                            Schedule participation around your own usage
+                        </div>
+                    </div>
+                    <a href="download.html" class="btn btn-primary btn-lg">
+                        Download Node Client
+                        <svg class="btn-icon" viewBox="0 0 20 20" fill="currentColor">
+                            <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z"/>
+                        </svg>
+                    </a>
+                </div>
+
+                <div class="earn-card reveal reveal-delay-2">
+                    <div class="earn-card-header">
+                        <div class="earn-icon">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect>
+                                <path d="M16 21V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v16"></path>
+                            </svg>
+                        </div>
+                        <div>
+                            <div class="earn-title">Estimated Earnings</div>
+                            <div class="earn-subtitle">Beta network rates · illustrative example</div>
+                        </div>
+                    </div>
+                    <div class="earn-rows">
+                        <div class="earn-row">
+                            <span class="earn-row-label">GPU Model</span>
+                            <span class="earn-row-value neutral">RTX 4090</span>
+                        </div>
+                        <div class="earn-row">
+                            <span class="earn-row-label">Daily availability</span>
+                            <span class="earn-row-value neutral">8 hours</span>
+                        </div>
+                        <div class="earn-row">
+                            <span class="earn-row-label">Network utilization</span>
+                            <span class="earn-row-value neutral">~75%</span>
+                        </div>
+                        <div class="earn-row earn-total-row">
+                            <span class="earn-row-label">Est. Monthly Earnings</span>
+                            <span class="earn-row-value" id="earn-est" style="font-size: 1.25rem;">—</span>
+                        </div>
+                    </div>
+                    <div class="earn-cta">
+                        Use the <a href="tcc.html" style="color: var(--color-accent-light);">full earnings calculator</a> for any GPU model
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Market Opportunity -->
+    <section class="market-section" id="market">
+        <div class="container">
+            <div class="section-header reveal">
+                <span class="section-badge">Market</span>
+                <h2 class="section-title">A Growing Infrastructure Gap</h2>
+                <p class="section-subtitle">AI compute demand is outpacing centralized supply. Elysium provides the decentralized alternative.</p>
+            </div>
+
+            <div class="market-grid">
+                <div class="market-card reveal reveal-delay-1">
+                    <div class="market-card-number">$500B+</div>
+                    <div class="market-card-label">AI infrastructure market by 2030</div>
+                    <div class="market-card-desc">Enterprise AI training and inference spend is growing faster than hyperscalers can build new data centers — creating a structural gap.</div>
+                    <div class="market-card-source">IDC, 2024 AI Infrastructure Report</div>
+                </div>
+                <div class="market-card reveal reveal-delay-2">
+                    <div class="market-card-number">300M+</div>
+                    <div class="market-card-label">Idle gaming GPUs worldwide</div>
+                    <div class="market-card-desc">Consumer-grade hardware sits unused 70%+ of the time — a massive untapped compute resource that Elysium aggregates into a production network.</div>
+                    <div class="market-card-source">GPU shipment data, 2024</div>
+                </div>
+                <div class="market-card reveal reveal-delay-3">
+                    <div class="market-card-number">10×</div>
+                    <div class="market-card-label">Faster iteration for AI teams</div>
+                    <div class="market-card-desc">Eliminating DevOps overhead and infrastructure queues means models reach production faster — a direct competitive advantage for early adopters.</div>
+                    <div class="market-card-source">Based on early beta user feedback</div>
+                </div>
+            </div>
+
+            <div style="text-align: center; margin-top: 3rem;">
+                <a href="aboutels.html" class="btn btn-secondary btn-lg">
+                    Our Vision & Roadmap
+                    <svg class="btn-icon" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z"/>
+                    </svg>
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- Dual CTA -->
+    <section class="dual-cta">
+        <div class="container">
+            <div class="section-header reveal">
+                <span class="section-badge">Get Started</span>
+                <h2 class="section-title">Two Ways to Join Elysium</h2>
+                <p class="section-subtitle">Train models or contribute compute — both sides of the network are open for beta access.</p>
+            </div>
+
+            <div class="dual-cta-grid">
+                <div class="audience-card enterprise reveal reveal-delay-1">
+                    <span class="audience-tag">For AI Teams & Enterprises</span>
+                    <h3>Train Your Models</h3>
+                    <p>Fine-tune LLMs, vision, and audio models on distributed GPU compute. Pay per compute hour — no infrastructure setup, no DevOps, no lock-in.</p>
+                    <div class="audience-btns">
+                        <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-primary">Start Training</a>
+                        <a href="pricing.html" class="btn btn-secondary">View Pricing</a>
+                    </div>
+                </div>
+
+                <div class="audience-card operator reveal reveal-delay-2">
+                    <span class="audience-tag">For GPU Owners</span>
+                    <h3>Earn Passive Income</h3>
+                    <p>Turn your idle GPU into a revenue source. Weekly earnings from real AI workloads, with full transparency on exactly what ran on your hardware.</p>
+                    <div class="audience-btns">
+                        <a href="download.html" class="btn btn-primary">Download Client</a>
+                        <a href="tcc.html" class="btn btn-secondary">Estimate Earnings</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Resources Hub Modal -->
+    <div id="resources-modal" class="modal-overlay">
+        <div class="resource-modal">
+            <div class="modal-header">
+                <div class="modal-title-area">
+                    <div class="modal-icon">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                        </svg>
+                    </div>
+                    <div>
+                        <h2 class="modal-title">Resources Hub</h2>
+                        <p class="modal-subtitle">Documentation, tutorials, and community</p>
+                    </div>
+                </div>
+                <button class="modal-close" aria-label="Close">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="resources-grid">
+                    <div class="resource-column">
+                        <h3>Getting Started</h3>
+                        <div class="resource-list">
+                            <a href="docs.html#quickstart" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Quick Start Guide</span>
+                                    <span class="resource-desc">Launch your first training job in minutes</span>
+                                </span>
+                            </a>
+                            <a href="docs.html#concepts" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Platform Concepts</span>
+                                    <span class="resource-desc">Distributed training & DePIN explained</span>
+                                </span>
+                            </a>
+                            <a href="pricing.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Billing & Credits</span>
+                                    <span class="resource-desc">How compute units work</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Documentation</h3>
+                        <div class="resource-list">
+                            <a href="docs.html#python-sdk" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Python SDK</span>
+                                    <span class="resource-desc">Reference for the els library</span>
+                                </span>
+                            </a>
+                            <a href="docs.html#rest-api" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">REST API</span>
+                                    <span class="resource-desc">Programmatic access endpoints</span>
+                                </span>
+                            </a>
+                            <a href="solutions.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Solutions Catalog</span>
+                                    <span class="resource-desc">Industry use cases & architectures</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Tools</h3>
+                        <div class="resource-list">
+                            <a href="tcc.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Cost Calculator</span>
+                                    <span class="resource-desc">Estimate training costs vs AWS</span>
+                                </span>
+                            </a>
+                            <a href="download.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Node Client</span>
+                                    <span class="resource-desc">Earn from your GPU</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Community</h3>
+                        <div class="resource-list">
+                            <a href="https://discord.gg/elysium" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Discord</span>
+                                    <span class="resource-desc">Beta testers & early adopters</span>
+                                </span>
+                            </a>
+                            <a href="https://github.com/elysium-network" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">GitHub</span>
+                                    <span class="resource-desc">Issues and open discussions</span>
+                                </span>
+                            </a>
+                            <a href="contact.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Enterprise Inquiry</span>
+                                    <span class="resource-desc">Contact the team directly</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pre-Footer Trust Bar -->
+    <section class="pre-footer-trust">
+        <div class="container">
+            <div class="pre-footer-trust-inner">
+                <div class="pre-footer-trust-item">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    Built for Reliability
+                </div>
+                <div class="pre-footer-divider"></div>
+                <div class="pre-footer-trust-item">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    256-bit Encryption
+                </div>
+                <div class="pre-footer-divider"></div>
+                <div class="pre-footer-trust-item">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                    Weekly Payouts
+                </div>
+                <div class="pre-footer-divider"></div>
+                <div class="pre-footer-trust-item">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+                    Sandboxed Workloads
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="container">
+            <div class="footer-grid">
+                <div class="footer-brand">
+                    <a href="index.html" class="footer-logo">
+                        <img src="assets/favicon.svg" alt="Elysium">
+                        <span>Elysium</span>
+                    </a>
+                    <p class="footer-tagline">The Universal Compute Layer.<br>Powering the next generation of AI.</p>
+                    <span style="display:inline-block; margin-top: 0.75rem; font-size: 0.68rem; color: var(--color-gray-600); background: var(--color-gray-800); padding: 2px 10px; border-radius: 100px; border: 1px solid var(--color-gray-700);">Beta · Pre-Seed · Founded 2025</span>
+                </div>
+
+                <div class="footer-links">
+                    <div class="footer-col">
+                        <h4 class="footer-title">Platform</h4>
+                        <ul>
+                            <li><a href="index.html#platform">Capabilities</a></li>
+                            <li><a href="index.html#infrastructure">Workflow</a></li>
+                            <li><a href="pricing.html">Pricing</a></li>
+                            <li><a href="tcc.html">Cost Calculator</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Developers</h4>
+                        <ul>
+                            <li><a href="docs.html">Documentation</a></li>
+                            <li><a href="docs.html#rest-api">API Reference</a></li>
+                            <li><a href="docs.html#python-sdk">Python SDK</a></li>
+                            <li><a href="javascript:void(0)">Network Status</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Compute Network</h4>
+                        <p class="footer-text">Contribute GPU resources and earn weekly payouts.</p>
+                        <a href="download.html" class="btn btn-outline btn-sm">Join as Node Operator</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="footer-bottom">
+                <div class="container">
+                    <p>&copy; 2026 Elysium Network. All rights reserved.</p>
+                    <div class="footer-legal">
+                        <a href="privacy.html">Privacy Policy</a>
+                        <a href="terms.html">Terms of Service</a>
+                        <a href="security.html">Security</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <script src="js/main.js"></script>
+    <script src="js/resources.js"></script>
+    <script>
+        // ---- Intersection Observer for reveal animations ----
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(e => {
+                if (e.isIntersecting) {
+                    e.target.classList.add('visible');
+                    observer.unobserve(e.target);
+                }
+            });
+        }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+
+        document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+
+        // Make hero terminal visible immediately
+        document.querySelectorAll('.hero .reveal').forEach(el => el.classList.add('visible'));
+
+        // ---- Load real network stats ----
+        async function loadNetworkStats() {
+            const apiBase = Elysium.getApiBase();
+            const TIMEOUT_MS = 10000;
+
+            try {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+                const res = await fetch(`${apiBase}/api/public/stats`, { signal: controller.signal });
+                clearTimeout(timeout);
+                const data = await res.json();
+
+                const setVal = (id, val) => {
+                    const el = document.getElementById(id);
+                    if (el && val !== undefined && val !== null) {
+                        el.textContent = val;
+                        el.classList.remove('loading');
+                    }
+                };
+
+                if (data.nodes_online !== undefined) setVal('stat-nodes', data.nodes_online.toLocaleString());
+                if (data.jobs_running !== undefined)  setVal('stat-jobs',  data.jobs_running.toLocaleString());
+                if (data.compute_available !== undefined) setVal('stat-compute', data.compute_available);
+
+                // Earnings estimate from billing API
+                try {
+                    const bRes = await fetch(`${apiBase}/client/billing`, {
+                        signal: AbortSignal.timeout(TIMEOUT_MS)
+                    });
+                    const billing = await bRes.json();
+                    if (billing && billing.pay_per_use_rate) {
+                        const rate = parseFloat(billing.pay_per_use_rate);
+                        const monthly = Math.round(rate * 8 * 0.75 * 30);
+                        const earnEl = document.getElementById('earn-est');
+                        if (earnEl) {
+                            earnEl.textContent = '$' + monthly.toLocaleString() + '/mo';
+                        }
+                    }
+                } catch (e) { /* billing API unavailable — leave —  */ }
+
+            } catch (e) {
+                // API unavailable after timeout — show fallback message
+                ['stat-nodes', 'stat-jobs', 'stat-compute'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el && el.textContent === '—') {
+                        el.classList.remove('loading');
+                        el.textContent = '—';
+                        el.title = 'Network data unavailable';
+                    }
+                });
+                const bar = document.querySelector('.network-bar');
+                if (bar) {
+                    const note = document.createElement('div');
+                    note.style.cssText = 'text-align:center;font-size:0.68rem;color:var(--color-gray-600);margin-top:0.5rem;';
+                    note.textContent = 'Live network data temporarily unavailable';
+                    bar.querySelector('.container').appendChild(note);
+                }
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', loadNetworkStats);
+    </script>
+</body>
+
+</html>

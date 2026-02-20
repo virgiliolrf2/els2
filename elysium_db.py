@@ -1,0 +1,1787 @@
+import os
+import time
+import threading
+from contextlib import contextmanager
+from typing import Optional, List, Dict, Any
+import json
+
+# Fallback mechanism
+MAX_RETRIES = 3
+
+class ElysiumDB:
+    def __init__(self):
+        self.type = "POSTGRES"
+        self.pool = None
+        self.conn = None # For SQLite
+        
+        # Try Postgres first
+        try:
+            import psycopg2
+            from psycopg2 import pool
+            from psycopg2.extras import RealDictCursor
+
+            default_url = os.environ.get("DATABASE_URL")
+            if not default_url:
+                print("[DB] ⚠️ DATABASE_URL not set. Set it to connect to PostgreSQL.")
+                raise ValueError("DATABASE_URL environment variable is required for PostgreSQL")
+            if "db" in default_url:
+                import socket
+                try:
+                    socket.gethostbyname("db")
+                except Exception:
+                    print("[DB] ⚠️ Host 'db' not found. Falling back to 'localhost'.")
+                    default_url = default_url.replace("@db:", "@localhost:")
+
+            # Phase 9: Configurable pool sizing via environment variables
+            pool_min = int(os.environ.get("ELYSIUM_DB_POOL_MIN", "5"))
+            pool_max = int(os.environ.get("ELYSIUM_DB_POOL_MAX", "50"))
+
+            # Use ThreadedConnectionPool for thread safety
+            self.pool = psycopg2.pool.ThreadedConnectionPool(pool_min, pool_max, dsn=default_url)
+            print(f"[DB] 🚀 PostgreSQL Connected (ThreadedPool: {pool_min}-{pool_max}).")
+            
+        except Exception as e:
+            print(f"[DB] ⚠️ PostgreSQL failed ({e}). Switching to SQLite.")
+            self.type = "SQLITE"
+            import sqlite3
+            self.db_path = "elysium_local.db"
+            
+            # Simple dict factory for SQLite
+            def dict_factory(cursor, row):
+                d = {}
+                for idx, col in enumerate(cursor.description):
+                    d[col[0]] = row[idx]
+                return d
+                
+            self.db_path = os.path.abspath(self.db_path)
+            self._sqlite_lock = threading.RLock()
+            self._dict_factory = dict_factory
+            self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            self.conn.row_factory = dict_factory
+            print(f"[DB] 📂 SQLite Connected ({self.db_path}).")
+
+    @contextmanager
+    def get_cursor(self, commit=False):
+        if self.type == "POSTGRES":
+            conn = self.pool.getconn()
+            try:
+                # Health check: verify connection is alive
+                try:
+                    with conn.cursor() as test_cur:
+                        test_cur.execute("SELECT 1")
+                except Exception:
+                    # Connection is dead, close and get a new one
+                    try:
+                        self.pool.putconn(conn, close=True)
+                    except Exception:
+                        pass
+                    conn = self.pool.getconn()
+
+                from psycopg2.extras import RealDictCursor
+                yield conn.cursor(cursor_factory=RealDictCursor)
+                if commit: conn.commit()
+            except Exception as e:
+                conn.rollback()
+                print(f"[DB] Query Error: {e}")
+                raise e
+            finally:
+                self.pool.putconn(conn)
+        else:
+            # SQLite - use lock for thread safety
+            self._sqlite_lock.acquire()
+            cursor = self.conn.cursor()
+            try:
+                yield cursor
+                if commit: self.conn.commit()
+            except Exception as e:
+                self.conn.rollback()
+                print(f"[DB] Query Error (SQLite): {e}")
+                raise e
+            finally:
+                self._sqlite_lock.release()
+
+    def _fix_query(self, query):
+        if self.type == "SQLITE":
+            # Replace %s with ?
+            query = query.replace("%s", "?")
+            # Replace SERIAL with INTEGER PRIMARY KEY AUTOINCREMENT
+            query = query.replace("SERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
+            # Replace REAL (Postgres) with REAL (SQLite is fine, but typically we want to be safe)
+            return query
+        return query
+
+    def init_db(self):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                # Workers
+                q1 = """
+                    CREATE TABLE IF NOT EXISTS workers (
+                        worker_id TEXT PRIMARY KEY,
+                        last_seen REAL,
+                        balance REAL DEFAULT 0.0,
+                        total_steps INTEGER DEFAULT 0,
+                        public_key TEXT,
+                        hardware_specs TEXT,
+                        region TEXT,
+                        owner_wallet_id TEXT
+                    )
+                """
+                cur.execute(self._fix_query(q1))
+                
+                # Users
+                q2 = """
+                    CREATE TABLE IF NOT EXISTS users (
+                        email TEXT PRIMARY KEY,
+                        password_hash TEXT,
+                        wallet_id TEXT UNIQUE,
+                        balance REAL DEFAULT 0.0,
+                        created_at REAL,
+                        email_verified INTEGER DEFAULT 0,
+                        verification_token TEXT
+                    )
+                """
+                cur.execute(self._fix_query(q2))
+                
+                # Withdrawals
+                q3 = """
+                    CREATE TABLE IF NOT EXISTS withdrawals (
+                        id SERIAL PRIMARY KEY,
+                        wallet_id TEXT,
+                        address TEXT,
+                        amount REAL,
+                        status TEXT,
+                        timestamp REAL,
+                        tx_hash TEXT
+                    )
+                """
+                cur.execute(self._fix_query(q3))
+                
+                # Transactions
+                q4 = """
+                    CREATE TABLE IF NOT EXISTS transactions (
+                        id SERIAL PRIMARY KEY,
+                        wallet_id TEXT,
+                        amount REAL,
+                        timestamp REAL,
+                        description TEXT
+                    )
+                """
+                cur.execute(self._fix_query(q4))
+                
+                # Billing Plans
+                q5 = """
+                    CREATE TABLE IF NOT EXISTS billing_plans (
+                        id SERIAL PRIMARY KEY,
+                        name TEXT UNIQUE,
+                        price_monthly REAL,
+                        gpu_hours_included INTEGER,
+                        price_per_extra_hour REAL,
+                        max_model_size TEXT,
+                        features TEXT,
+                        active INTEGER DEFAULT 1
+                    )
+                """
+                cur.execute(self._fix_query(q5))
+                
+                # User Subscriptions
+                q6 = """
+                    CREATE TABLE IF NOT EXISTS user_subscriptions (
+                        id SERIAL PRIMARY KEY,
+                        wallet_id TEXT,
+                        plan_id INTEGER,
+                        stripe_customer_id TEXT,
+                        stripe_subscription_id TEXT,
+                        status TEXT DEFAULT 'active',
+                        gpu_hours_used REAL DEFAULT 0,
+                        current_period_start REAL,
+                        current_period_end REAL,
+                        created_at REAL
+                    )
+                """
+                cur.execute(self._fix_query(q6))
+                
+                # Client Jobs (persistent)
+                q7 = """
+                    CREATE TABLE IF NOT EXISTS client_jobs (
+                        job_id TEXT PRIMARY KEY,
+                        wallet_id TEXT,
+                        model TEXT,
+                        dataset TEXT,
+                        preset TEXT,
+                        epochs INTEGER,
+                        batch_size INTEGER,
+                        learning_rate REAL,
+                        status TEXT DEFAULT 'PENDING',
+                        progress INTEGER DEFAULT 0,
+                        current_loss REAL,
+                        gpu_hours_used REAL DEFAULT 0,
+                        output_path TEXT,
+                        created_at REAL,
+                        started_at REAL,
+                        completed_at REAL,
+                        error_message TEXT,
+                        training_params TEXT
+                    )
+                """
+                cur.execute(self._fix_query(q7))
+                
+                # Job Logs
+                q8 = """
+                    CREATE TABLE IF NOT EXISTS job_logs (
+                        id SERIAL PRIMARY KEY,
+                        job_id TEXT,
+                        timestamp REAL,
+                        message TEXT
+                    )
+                """
+                cur.execute(self._fix_query(q8))
+                
+                # API Keys
+                q_api_keys = """
+                    CREATE TABLE IF NOT EXISTS api_keys (
+                        id SERIAL PRIMARY KEY,
+                        key_hash TEXT UNIQUE,
+                        key_prefix TEXT,
+                        user_email TEXT,
+                        wallet_id TEXT,
+                        name TEXT,
+                        permissions TEXT DEFAULT 'read,write',
+                        created_at REAL,
+                        expires_at REAL,
+                        last_used REAL,
+                        is_active INTEGER DEFAULT 1
+                    )
+                """
+                cur.execute(self._fix_query(q_api_keys))
+
+                # Notifications
+                q_notifications = """
+                    CREATE TABLE IF NOT EXISTS notifications (
+                        id SERIAL PRIMARY KEY,
+                        user_email TEXT,
+                        wallet_id TEXT,
+                        type TEXT,
+                        title TEXT,
+                        message TEXT,
+                        read INTEGER DEFAULT 0,
+                        created_at REAL,
+                        metadata TEXT
+                    )
+                """
+                cur.execute(self._fix_query(q_notifications))
+
+                # Webhooks
+                q_webhooks = """
+                    CREATE TABLE IF NOT EXISTS webhooks (
+                        id SERIAL PRIMARY KEY,
+                        wallet_id TEXT,
+                        url TEXT,
+                        events TEXT,
+                        secret TEXT,
+                        is_active INTEGER DEFAULT 1,
+                        created_at REAL
+                    )
+                """
+                cur.execute(self._fix_query(q_webhooks))
+
+                # ─── Phase 2: Competitive Features ───────────────────
+
+                # Experiments
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS experiments (
+                        id SERIAL PRIMARY KEY,
+                        wallet_id TEXT,
+                        job_id TEXT,
+                        name TEXT,
+                        description TEXT,
+                        tags TEXT,
+                        status TEXT DEFAULT 'running',
+                        config TEXT,
+                        metrics TEXT,
+                        created_at REAL,
+                        updated_at REAL
+                    )
+                """))
+
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS experiment_metrics (
+                        id SERIAL PRIMARY KEY,
+                        experiment_id INTEGER,
+                        step INTEGER,
+                        metrics TEXT,
+                        created_at REAL
+                    )
+                """))
+
+                # Hyperparameter Tuning
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS tuning_jobs (
+                        id SERIAL PRIMARY KEY,
+                        wallet_id TEXT,
+                        name TEXT,
+                        base_model TEXT,
+                        dataset TEXT,
+                        search_space TEXT,
+                        strategy TEXT DEFAULT 'bayesian',
+                        max_trials INTEGER DEFAULT 20,
+                        status TEXT DEFAULT 'running',
+                        best_trial TEXT,
+                        created_at REAL,
+                        completed_at REAL
+                    )
+                """))
+
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS tuning_trials (
+                        id SERIAL PRIMARY KEY,
+                        tuning_job_id INTEGER,
+                        trial_number INTEGER,
+                        params TEXT,
+                        metrics TEXT,
+                        status TEXT DEFAULT 'running',
+                        duration REAL,
+                        created_at REAL
+                    )
+                """))
+
+                # Model Registry
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS model_registry (
+                        id SERIAL PRIMARY KEY,
+                        wallet_id TEXT,
+                        name TEXT,
+                        version INTEGER DEFAULT 1,
+                        description TEXT,
+                        job_id TEXT,
+                        model_path TEXT,
+                        metrics TEXT,
+                        tags TEXT,
+                        stage TEXT DEFAULT 'draft',
+                        config TEXT,
+                        created_at REAL,
+                        updated_at REAL
+                    )
+                """))
+
+                # Model Monitoring
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS model_monitors (
+                        id SERIAL PRIMARY KEY,
+                        model_id INTEGER,
+                        wallet_id TEXT,
+                        baseline TEXT,
+                        status TEXT DEFAULT 'active',
+                        alert_threshold REAL DEFAULT 0.1,
+                        check_interval INTEGER DEFAULT 3600,
+                        last_check REAL,
+                        created_at REAL
+                    )
+                """))
+
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS monitor_alerts (
+                        id SERIAL PRIMARY KEY,
+                        monitor_id INTEGER,
+                        alert_type TEXT,
+                        severity TEXT DEFAULT 'warning',
+                        message TEXT,
+                        details TEXT,
+                        acknowledged INTEGER DEFAULT 0,
+                        created_at REAL
+                    )
+                """))
+
+                # A/B Testing
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS ab_tests (
+                        id SERIAL PRIMARY KEY,
+                        wallet_id TEXT,
+                        name TEXT,
+                        model_a_id INTEGER,
+                        model_b_id INTEGER,
+                        traffic_split REAL DEFAULT 0.5,
+                        status TEXT DEFAULT 'running',
+                        metrics TEXT,
+                        winner TEXT,
+                        created_at REAL,
+                        completed_at REAL
+                    )
+                """))
+
+                # ML Pipelines
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS pipelines (
+                        id SERIAL PRIMARY KEY,
+                        wallet_id TEXT,
+                        name TEXT,
+                        description TEXT,
+                        template TEXT,
+                        steps TEXT,
+                        schedule TEXT,
+                        status TEXT DEFAULT 'draft',
+                        last_run REAL,
+                        created_at REAL
+                    )
+                """))
+
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS pipeline_runs (
+                        id SERIAL PRIMARY KEY,
+                        pipeline_id INTEGER,
+                        status TEXT DEFAULT 'running',
+                        step_results TEXT,
+                        started_at REAL,
+                        completed_at REAL
+                    )
+                """))
+
+                # Fairness / Bias Reports
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS fairness_reports (
+                        id SERIAL PRIMARY KEY,
+                        model_id INTEGER,
+                        wallet_id TEXT,
+                        report_data TEXT,
+                        feature_importance TEXT,
+                        created_at REAL
+                    )
+                """))
+
+                # Seed default billing plans
+                self._seed_billing_plans(cur)
+
+                # Run migrations for new columns on existing tables
+                self._run_migrations(cur)
+
+                # D4: Create performance indexes
+                self._create_indexes(cur)
+                
+            print(f"[DB] ✅ Schema initialized ({self.type}).")
+        except Exception as e:
+            print(f"[DB] ❌ Init DB Error: {e}")
+
+    def _seed_billing_plans(self, cur):
+        """Seed or update billing plans to match current pricing."""
+        try:
+            plans = [
+                # (name, price_monthly, gpu_hours_included, price_per_extra_hour, max_model_size, features)
+                ('free', 0, 5, 0.60, '1B', '["5 GPU hours/month", "Models up to 1B params", "Community support", "$0.60/hr overage"]'),
+                ('starter', 49, 25, 0.50, '3B', '["25 GPU hours/month", "Models up to 3B params", "Email support", "$0.50/hr overage", "API access"]'),
+                ('pro', 149, 100, 0.40, '8B', '["100 GPU hours/month", "Models up to 8B params", "Priority queue", "Priority support", "API access", "$0.40/hr overage"]'),
+                ('enterprise', 499, 500, 0.30, '70B', '["500 GPU hours/month", "All model sizes (70B+)", "Dedicated support", "SLA 99.9%", "Custom integrations", "$0.30/hr overage"]')
+            ]
+            for name, price, hours, extra, size, features in plans:
+                # Check if plan exists
+                cur.execute(self._fix_query("SELECT id FROM billing_plans WHERE name=%s"), (name,))
+                existing = cur.fetchone()
+                if existing:
+                    # Update existing plan to current pricing
+                    cur.execute(self._fix_query(
+                        "UPDATE billing_plans SET price_monthly=%s, gpu_hours_included=%s, price_per_extra_hour=%s, max_model_size=%s, features=%s WHERE name=%s"
+                    ), (price, hours, extra, size, features, name))
+                else:
+                    # Insert new plan
+                    cur.execute(self._fix_query(
+                        "INSERT INTO billing_plans (name, price_monthly, gpu_hours_included, price_per_extra_hour, max_model_size, features) VALUES (%s, %s, %s, %s, %s, %s)"
+                    ), (name, price, hours, extra, size, features))
+                    print(f"[DB] ➕ Added billing plan: {name}")
+        except Exception as e:
+            print(f"[DB] Seed Plans Error: {e}")
+
+    def _create_indexes(self, cur):
+        """D4: Create performance indexes for frequent queries."""
+        indexes = [
+            "CREATE INDEX IF NOT EXISTS idx_workers_last_seen ON workers (last_seen)",
+            "CREATE INDEX IF NOT EXISTS idx_workers_owner_wallet ON workers (owner_wallet_id)",
+            "CREATE INDEX IF NOT EXISTS idx_client_jobs_wallet ON client_jobs (wallet_id)",
+            "CREATE INDEX IF NOT EXISTS idx_client_jobs_status ON client_jobs (status)",
+            "CREATE INDEX IF NOT EXISTS idx_job_logs_job_id ON job_logs (job_id)",
+            "CREATE INDEX IF NOT EXISTS idx_transactions_wallet ON transactions (wallet_id)",
+            "CREATE INDEX IF NOT EXISTS idx_withdrawals_wallet ON withdrawals (wallet_id)",
+            "CREATE INDEX IF NOT EXISTS idx_withdrawals_status ON withdrawals (status)",
+            "CREATE INDEX IF NOT EXISTS idx_notifications_wallet ON notifications (wallet_id)",
+            "CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys (key_hash)",
+            "CREATE INDEX IF NOT EXISTS idx_api_keys_wallet ON api_keys (wallet_id)",
+        ]
+        for idx_sql in indexes:
+            try:
+                cur.execute(idx_sql)
+            except Exception:
+                pass  # Index may already exist or table missing
+
+    def _run_migrations(self, cur):
+        """Run schema migrations to add missing columns to existing tables."""
+        migrations = [
+            # (table, column, definition)
+            ("users", "email_verified", "INTEGER DEFAULT 0"),
+            ("users", "verification_token", "TEXT"),
+            ("users", "plan", "TEXT DEFAULT 'free'"),
+            ("users", "spending_limit", "REAL DEFAULT NULL"),
+            ("users", "is_admin", "INTEGER DEFAULT 0"),
+            ("api_keys", "key_value", "TEXT"),
+        ]
+        
+        for table, column, definition in migrations:
+            try:
+                cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                print(f"[DB] ➕ Added column {table}.{column}")
+            except Exception as e:
+                # Column already exists - this is expected
+                pass
+
+    def register_user(self, email: str, password_hash: str, wallet_id: str, created_at: float, verification_token: Optional[str] = None) -> Optional[str]:
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query("SELECT email FROM users WHERE email=%s"), (email,))
+                if cur.fetchone(): return None
+                cur.execute(self._fix_query("INSERT INTO users (email, password_hash, wallet_id, created_at, email_verified, verification_token) VALUES (%s, %s, %s, %s, 0, %s)"), 
+                           (email, password_hash, wallet_id, created_at, verification_token))
+            return wallet_id
+        except Exception as e:
+            print(f"[DB] Register Error: {e}")
+            return None
+
+    def verify_user_email(self, token):
+        """Verify user email by token. Returns email if successful, None otherwise."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query("SELECT email FROM users WHERE verification_token=%s"), (token,))
+                user = cur.fetchone()
+                if user:
+                    cur.execute(self._fix_query("UPDATE users SET email_verified=1, verification_token=NULL WHERE verification_token=%s"), (token,))
+                    return user['email']
+            return None
+        except Exception as e:
+            print(f"[DB] Verify Email Error: {e}")
+            return None
+
+    def get_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM users WHERE email=%s"), (email,))
+            return cur.fetchone()
+
+    def get_user_balance(self, wallet_id: str) -> Optional[float]:
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT balance FROM users WHERE wallet_id=%s"), (wallet_id,))
+            res = cur.fetchone()
+            return res['balance'] if res else None
+
+    def update_user_balance(self, email: str, amount: float) -> None:
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query("UPDATE users SET balance = balance + %s WHERE email=%s"), (amount, email))
+
+    def update_user_balance_by_wallet(self, wallet_id: str, amount: float) -> None:
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query("UPDATE users SET balance = balance + %s WHERE wallet_id=%s"), (amount, wallet_id))
+
+    def create_or_update_user(self, email, wallet_id, password_hash=None):
+        """
+        Create a new user or update existing one.
+        Used by auto-register for simplified signup flow.
+        """
+        try:
+            with self.get_cursor(commit=True) as cur:
+                # Check if exists
+                cur.execute(self._fix_query("SELECT email FROM users WHERE email=%s"), (email,))
+                existing = cur.fetchone()
+                
+                if existing:
+                    # Update wallet if needed
+                    cur.execute(self._fix_query("UPDATE users SET wallet_id=%s WHERE email=%s"), (wallet_id, email))
+                else:
+                    # Create new user with 5 FREE GPU HOURS ($3.75 credit)
+                    FREE_SIGNUP_CREDIT = 3.75  # 5 GPU hours at $0.75/hour
+                    cur.execute(self._fix_query(
+                        "INSERT INTO users (email, password_hash, wallet_id, balance, plan, created_at) VALUES (%s, %s, %s, %s, %s, %s)"
+                    ), (email, password_hash or '', wallet_id, FREE_SIGNUP_CREDIT, 'free', time.time()))
+                    print(f"[DB] 🎁 New user {email} created with ${FREE_SIGNUP_CREDIT} free credit")
+                
+                return True
+        except Exception as e:
+            print(f"[DB] Create/Update User Error: {e}")
+            return False
+
+    def update_user_plan(self, wallet_id, plan):
+        """Update user's subscription plan."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                # Try to add plan column if it doesn't exist
+                try:
+                    cur.execute(self._fix_query("ALTER TABLE users ADD COLUMN plan TEXT DEFAULT 'free'"))
+                except Exception:
+                    pass  # Column already exists
+                
+                cur.execute(self._fix_query("UPDATE users SET plan=%s WHERE wallet_id=%s"), (plan, wallet_id))
+                return True
+        except Exception as e:
+            print(f"[DB] Update Plan Error: {e}")
+            return False
+
+    def get_user_by_wallet(self, wallet_id):
+        """Get user by wallet_id."""
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM users WHERE wallet_id=%s"), (wallet_id,))
+            return cur.fetchone()
+
+    def update_spending_limit(self, wallet_id, limit):
+        """Update user's spending limit per job. None = no limit."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                # Try to add spending_limit column if it doesn't exist
+                try:
+                    cur.execute(self._fix_query("ALTER TABLE users ADD COLUMN spending_limit REAL DEFAULT NULL"))
+                except Exception:
+                    pass  # Column already exists
+                
+                cur.execute(self._fix_query("UPDATE users SET spending_limit=%s WHERE wallet_id=%s"), (limit, wallet_id))
+                return True
+        except Exception as e:
+            print(f"[DB] Update Spending Limit Error: {e}")
+            return False
+
+    # --- Worker Operations ---
+    def update_worker_credit(self, wid, steps_inc, amount, public_key=None, hardware_specs=None, region=None, owner_wallet_id=None):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                if public_key:
+                    # UPSERT
+                    params = [wid, time.time(), public_key, hardware_specs, region, owner_wallet_id] if owner_wallet_id else [wid, time.time(), public_key, hardware_specs, region]
+                    
+                    if self.type == "POSTGRES":
+                        if owner_wallet_id:
+                            query = """
+                                INSERT INTO workers (worker_id, last_seen, balance, total_steps, public_key, hardware_specs, region, owner_wallet_id)
+                                VALUES (%s, %s, 0, 0, %s, %s, %s, %s)
+                                ON CONFLICT (worker_id) 
+                                DO UPDATE SET last_seen=EXCLUDED.last_seen, public_key=EXCLUDED.public_key, hardware_specs=EXCLUDED.hardware_specs, region=EXCLUDED.region, owner_wallet_id=EXCLUDED.owner_wallet_id
+                            """
+                        else:
+                            query = """
+                                INSERT INTO workers (worker_id, last_seen, balance, total_steps, public_key, hardware_specs, region)
+                                VALUES (%s, %s, 0, 0, %s, %s, %s)
+                                ON CONFLICT (worker_id) 
+                                DO UPDATE SET last_seen=EXCLUDED.last_seen, public_key=EXCLUDED.public_key, hardware_specs=EXCLUDED.hardware_specs, region=EXCLUDED.region
+                            """
+                        cur.execute(query, params)
+                    else:
+                        # SQLite UPSERT (syntax: INSERT OR REPLACE... or ON CONFLICT - support depends on version, standardizing on DELETE+INSERT or ON CONFLICT if newer)
+                        # Safest cross-version SQLite: INSERT OR REPLACE
+                        # But we want to PRESERVE balance/total_steps if exists.
+                        # SQLite 3.24+ supports ON CONFLICT. Python's bundled sqlite3 usually is new enough.
+                        if owner_wallet_id:
+                             query = """
+                                INSERT INTO workers (worker_id, last_seen, balance, total_steps, public_key, hardware_specs, region, owner_wallet_id)
+                                VALUES (?, ?, 0, 0, ?, ?, ?, ?)
+                                ON CONFLICT(worker_id) DO UPDATE SET
+                                last_seen=excluded.last_seen,
+                                public_key=excluded.public_key,
+                                hardware_specs=excluded.hardware_specs,
+                                region=excluded.region,
+                                owner_wallet_id=excluded.owner_wallet_id
+                            """
+                        else:
+                            query = """
+                                INSERT INTO workers (worker_id, last_seen, balance, total_steps, public_key, hardware_specs, region)
+                                VALUES (?, ?, 0, 0, ?, ?, ?)
+                                ON CONFLICT(worker_id) DO UPDATE SET
+                                last_seen=excluded.last_seen,
+                                public_key=excluded.public_key,
+                                hardware_specs=excluded.hardware_specs,
+                                region=excluded.region
+                            """
+                        cur.execute(query, params)
+
+                # Always update credit/activity if amount/steps are provided, 
+                # OR if no public_key was provided (simple heartbeat)
+                if amount > 0 or steps_inc > 0 or not public_key:
+                    cur.execute(self._fix_query("UPDATE workers SET last_seen=%s, balance=balance+%s, total_steps=total_steps+%s WHERE worker_id=%s"),
+                                (time.time(), amount, steps_inc, wid))
+                    
+                    if amount > 0:
+                        cur.execute(self._fix_query("SELECT owner_wallet_id FROM workers WHERE worker_id=%s"), (wid,))
+                        res = cur.fetchone()
+                        if res and res['owner_wallet_id']:
+                            owner_wallet = res['owner_wallet_id']
+                            cur.execute(self._fix_query("UPDATE users SET balance=balance+%s WHERE wallet_id=%s"), (amount, owner_wallet))
+                            # Record transaction for audit trail
+                            cur.execute(self._fix_query(
+                                "INSERT INTO transactions (wallet_id, amount, timestamp, description) VALUES (%s, %s, %s, %s)"
+                            ), (owner_wallet, amount, time.time(), f"Worker earnings (worker: {wid[:12]})"))
+        except Exception as e:
+            print(f"[DB] Update Worker Error: {e}")
+
+    def get_active_workers(self, timeout: int = 300) -> List[Dict[str, Any]]:
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM workers WHERE last_seen > %s"), (time.time() - timeout,))
+            return cur.fetchall()
+
+    def get_worker(self, worker_id: str) -> Optional[Dict[str, Any]]:
+        """Get a single worker by ID."""
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM workers WHERE worker_id=%s"), (worker_id,))
+            return cur.fetchone()
+
+    def get_all_workers(self):
+        with self.get_cursor() as cur:
+            cur.execute("SELECT * FROM workers ORDER BY last_seen DESC")
+            return cur.fetchall()
+
+    def get_active_workers_by_region(self, timeout=300):
+        """Get active workers grouped by region."""
+        workers = self.get_active_workers(timeout)
+        by_region = {}
+        for w in workers:
+            r = w.get('region', 'GLOBAL') or 'GLOBAL'
+            by_region.setdefault(r, []).append(w)
+        return by_region
+
+    def get_worker_balance_sum(self, owner_wallet_id):
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT SUM(balance) as total FROM workers WHERE owner_wallet_id=%s"), (owner_wallet_id,))
+            res = cur.fetchone()
+            if self.type == "SQLITE" and res and 'total' in res and res['total'] is None: return 0.0 # SQLite SUM returns None for empty
+            return res['total'] if res and res['total'] else 0.0
+
+    def reset_worker_balance(self, owner_wallet_id):
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query("UPDATE workers SET balance = 0 WHERE owner_wallet_id=%s"), (owner_wallet_id,))
+
+    def create_withdrawal(self, wallet_id: str, address: str, amount: float, status: str = 'PENDING') -> None:
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query("INSERT INTO withdrawals (wallet_id, address, amount, status, timestamp) VALUES (%s, %s, %s, %s, %s)"),
+                       (wallet_id, address, amount, status, time.time()))
+
+    def get_user_withdrawals(self, wallet_id):
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM withdrawals WHERE wallet_id=%s ORDER BY timestamp DESC"), (wallet_id,))
+            return cur.fetchall()
+            
+    def get_pending_withdrawals(self) -> List[Dict[str, Any]]:
+        with self.get_cursor() as cur:
+            cur.execute("SELECT * FROM withdrawals WHERE status='PENDING'")
+            return cur.fetchall()
+            
+    def update_withdrawal_status(self, id: int, status: str, tx_hash: Optional[str] = None) -> None:
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query("UPDATE withdrawals SET status=%s, tx_hash=%s WHERE id=%s"), (status, tx_hash, id))
+
+    # --- Billing Plans ---
+    def get_all_plans(self):
+        with self.get_cursor() as cur:
+            cur.execute("SELECT * FROM billing_plans WHERE active=1 ORDER BY price_monthly ASC")
+            return cur.fetchall()
+    
+    def get_plan_by_id(self, plan_id):
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM billing_plans WHERE id=%s"), (plan_id,))
+            return cur.fetchone()
+    
+    def get_plan_by_name(self, name):
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM billing_plans WHERE name=%s"), (name,))
+            return cur.fetchone()
+
+    # --- User Subscriptions ---
+    def get_user_subscription(self, wallet_id):
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("""
+                SELECT s.*, p.name as plan_name, p.gpu_hours_included, p.price_per_extra_hour 
+                FROM user_subscriptions s 
+                JOIN billing_plans p ON s.plan_id = p.id 
+                WHERE s.wallet_id=%s AND s.status='active'
+            """), (wallet_id,))
+            return cur.fetchone()
+    
+    def create_subscription(self, wallet_id, plan_id, stripe_customer_id=None, stripe_subscription_id=None):
+        with self.get_cursor(commit=True) as cur:
+            now = time.time()
+            # Period end = 30 days from now
+            period_end = now + (30 * 24 * 60 * 60)
+            cur.execute(self._fix_query("""
+                INSERT INTO user_subscriptions 
+                (wallet_id, plan_id, stripe_customer_id, stripe_subscription_id, status, current_period_start, current_period_end, created_at)
+                VALUES (%s, %s, %s, %s, 'active', %s, %s, %s)
+            """), (wallet_id, plan_id, stripe_customer_id, stripe_subscription_id, now, period_end, now))
+    
+    def update_subscription_usage(self, wallet_id, gpu_hours_delta):
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query("UPDATE user_subscriptions SET gpu_hours_used = gpu_hours_used + %s WHERE wallet_id=%s AND status='active'"), 
+                       (gpu_hours_delta, wallet_id))
+    
+    def cancel_subscription(self, wallet_id):
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query("UPDATE user_subscriptions SET status='canceled' WHERE wallet_id=%s"), (wallet_id,))
+
+    def get_user_plan(self, wallet_id):
+        """Get the billing plan details for a user's active subscription."""
+        sub = self.get_user_subscription(wallet_id)
+        if sub:
+            plan_id = sub.get('plan_id')
+            if plan_id:
+                return self.get_plan_by_id(plan_id)
+        return None
+
+    def get_user_transactions(self, wallet_id, limit=50):
+        """Get recent transactions for a user."""
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM transactions WHERE wallet_id=%s ORDER BY timestamp DESC LIMIT %s"
+                ), (wallet_id, limit))
+                rows = cur.fetchall()
+                result = []
+                for row in rows:
+                    d = dict(row)
+                    d['created_at'] = d.get('timestamp')
+                    d['status'] = d.get('status', 'completed')
+                    d['type'] = d.get('type', d.get('description', 'transaction'))
+                    result.append(d)
+                return result
+        except Exception:
+            return []
+
+    def set_spending_limit(self, email, limit):
+        """Set a user's spending limit by email."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                try:
+                    cur.execute(self._fix_query("ALTER TABLE users ADD COLUMN spending_limit REAL DEFAULT NULL"))
+                except Exception:
+                    pass
+                cur.execute(self._fix_query("UPDATE users SET spending_limit=%s WHERE email=%s"), (limit, email))
+                return True
+        except Exception as e:
+            print(f"[DB] Set Spending Limit Error: {e}")
+            return False
+
+    def get_subscription_by_stripe_id(self, stripe_subscription_id):
+        """Get subscription by Stripe subscription ID."""
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query(
+                "SELECT * FROM user_subscriptions WHERE stripe_subscription_id=%s"
+            ), (stripe_subscription_id,))
+            row = cur.fetchone()
+            return dict(row) if row else None
+
+    def reset_gpu_hours(self, wallet_id):
+        """Reset GPU hours used to 0 for new billing period."""
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query(
+                "UPDATE user_subscriptions SET gpu_hours_used=0 WHERE wallet_id=%s AND status='active'"
+            ), (wallet_id,))
+
+    # --- Stripe Payment Method Storage ---
+
+    def _ensure_payment_columns(self, cur):
+        """Ensure stripe columns exist on users table."""
+        for col, default in [
+            ('stripe_customer_id', 'NULL'),
+            ('payment_method_id', 'NULL'),
+            ('card_brand', 'NULL'),
+            ('card_last4', 'NULL'),
+            ('card_exp_month', '0'),
+            ('card_exp_year', '0'),
+        ]:
+            try:
+                cur.execute(self._fix_query(f"ALTER TABLE users ADD COLUMN {col} TEXT DEFAULT {default}"))
+            except Exception:
+                pass
+
+    def get_stripe_customer_id(self, wallet_id):
+        """Get the Stripe customer_id for a user."""
+        try:
+            with self.get_cursor() as cur:
+                self._ensure_payment_columns(cur)
+                cur.execute(self._fix_query(
+                    "SELECT stripe_customer_id FROM users WHERE wallet_id=%s"
+                ), (wallet_id,))
+                row = cur.fetchone()
+                if row:
+                    return row.get('stripe_customer_id') or row.get(0)
+        except Exception:
+            pass
+        return None
+
+    def set_stripe_customer_id(self, wallet_id, customer_id):
+        """Set the Stripe customer_id for a user."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                self._ensure_payment_columns(cur)
+                cur.execute(self._fix_query(
+                    "UPDATE users SET stripe_customer_id=%s WHERE wallet_id=%s"
+                ), (customer_id, wallet_id))
+        except Exception as e:
+            print(f"[DB] Set Stripe Customer Error: {e}")
+
+    def save_payment_method(self, wallet_id, pm_data):
+        """Save card payment method details for a user."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                self._ensure_payment_columns(cur)
+                cur.execute(self._fix_query("""
+                    UPDATE users SET
+                        payment_method_id=%s,
+                        card_brand=%s,
+                        card_last4=%s,
+                        card_exp_month=%s,
+                        card_exp_year=%s
+                    WHERE wallet_id=%s
+                """), (
+                    pm_data['payment_method_id'],
+                    pm_data['brand'],
+                    pm_data['last4'],
+                    str(pm_data['exp_month']),
+                    str(pm_data['exp_year']),
+                    wallet_id,
+                ))
+        except Exception as e:
+            print(f"[DB] Save Payment Method Error: {e}")
+
+    def get_payment_method(self, wallet_id):
+        """Get the saved payment method for a user."""
+        try:
+            with self.get_cursor() as cur:
+                self._ensure_payment_columns(cur)
+                cur.execute(self._fix_query(
+                    "SELECT payment_method_id, card_brand, card_last4, card_exp_month, card_exp_year FROM users WHERE wallet_id=%s"
+                ), (wallet_id,))
+                row = cur.fetchone()
+                if row and row.get('payment_method_id'):
+                    return {
+                        'payment_method_id': row['payment_method_id'],
+                        'brand': row.get('card_brand', ''),
+                        'last4': row.get('card_last4', ''),
+                        'exp_month': int(row.get('card_exp_month', 0) or 0),
+                        'exp_year': int(row.get('card_exp_year', 0) or 0),
+                    }
+        except Exception:
+            pass
+        return None
+
+    def delete_payment_method(self, wallet_id):
+        """Remove saved payment method."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query("""
+                    UPDATE users SET payment_method_id=NULL, card_brand=NULL,
+                    card_last4=NULL, card_exp_month=NULL, card_exp_year=NULL
+                    WHERE wallet_id=%s
+                """), (wallet_id,))
+        except Exception as e:
+            print(f"[DB] Delete Payment Method Error: {e}")
+
+    def add_user_balance(self, wallet_id, amount):
+        """Add credits to user balance."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "UPDATE users SET balance = balance + %s WHERE wallet_id=%s"
+                ), (amount, wallet_id))
+        except Exception as e:
+            print(f"[DB] Add Balance Error: {e}")
+
+    def record_transaction(self, wallet_id, amount, description, status='completed'):
+        """Record a transaction in the transactions table."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO transactions (wallet_id, amount, timestamp, description) VALUES (%s, %s, %s, %s)"
+                ), (wallet_id, amount, time.time(), description))
+        except Exception as e:
+            print(f"[DB] Record Transaction Error: {e}")
+
+    def create_notification(self, user_id, title, message, type="info"):
+        """Create a notification for a user."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO notifications (user_id, title, message, type, created_at, is_read) VALUES (%s, %s, %s, %s, %s, 0)"
+                ), (user_id, title, message, type, time.time()))
+        except Exception:
+            pass  # Notifications table may not exist yet
+
+    # --- Client Jobs ---
+    def create_client_job(self, job_id: str, wallet_id: str, model: str, dataset: str, preset: str, epochs: int, batch_size: int, learning_rate: float, training_params: Optional[Dict] = None) -> None:
+        with self.get_cursor(commit=True) as cur:
+            # Store training_params as JSON string if provided
+            params_json = json.dumps(training_params) if training_params else None
+            
+            cur.execute(self._fix_query("""
+                INSERT INTO client_jobs 
+                (job_id, wallet_id, model, dataset, preset, epochs, batch_size, learning_rate, training_params, status, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDING', %s)
+            """), (job_id, wallet_id, model, dataset, preset, epochs, batch_size, learning_rate, params_json, time.time()))
+    
+    def get_client_job(self, job_id: str) -> Optional[Dict[str, Any]]:
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM client_jobs WHERE job_id=%s"), (job_id,))
+            job = cur.fetchone()
+            if job and job.get('training_params') and isinstance(job['training_params'], str):
+                try:
+                    job['training_params'] = json.loads(job['training_params'])
+                except Exception:
+                    pass
+            return job
+    
+    def get_user_jobs(self, wallet_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM client_jobs WHERE wallet_id=%s ORDER BY created_at DESC LIMIT %s"), (wallet_id, limit))
+            return cur.fetchall()
+
+    def get_active_client_jobs(self):
+        """Get all non-terminal client jobs for restoration on startup."""
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM client_jobs WHERE status IN ('PENDING', 'QUEUED', 'ACTIVE', 'RUNNING') ORDER BY created_at ASC"))
+            jobs = cur.fetchall()
+            for job in jobs:
+                if job.get('training_params') and isinstance(job['training_params'], str):
+                    try:
+                        job['training_params'] = json.loads(job['training_params'])
+                    except Exception:
+                        pass
+            return jobs
+    
+    def update_job_status(self, job_id: str, status: str, progress: Optional[int] = None, current_loss: Optional[float] = None, error_message: Optional[str] = None) -> None:
+        with self.get_cursor(commit=True) as cur:
+            updates = ["status=%s"]
+            params = [status]
+            
+            if progress is not None:
+                updates.append("progress=%s")
+                params.append(progress)
+            if current_loss is not None:
+                updates.append("current_loss=%s")
+                params.append(current_loss)
+            if error_message is not None:
+                updates.append("error_message=%s")
+                params.append(error_message)
+            if status == 'ACTIVE':
+                updates.append("started_at=%s")
+                params.append(time.time())
+            if status == 'COMPLETED' or status == 'FAILED':
+                updates.append("completed_at=%s")
+                params.append(time.time())
+            
+            params.append(job_id)
+            query = f"UPDATE client_jobs SET {', '.join(updates)} WHERE job_id=%s"
+            cur.execute(self._fix_query(query), tuple(params))
+    
+    def update_job_output(self, job_id, output_path, gpu_hours_used):
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query("UPDATE client_jobs SET output_path=%s, gpu_hours_used=%s WHERE job_id=%s"), 
+                       (output_path, gpu_hours_used, job_id))
+
+    # --- Job Logs ---
+    def add_job_log(self, job_id, message):
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query("INSERT INTO job_logs (job_id, timestamp, message) VALUES (%s, %s, %s)"),
+                       (job_id, time.time(), message))
+    
+    def get_job_logs(self, job_id, limit=100):
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM job_logs WHERE job_id=%s ORDER BY timestamp DESC LIMIT %s"), (job_id, limit))
+            return cur.fetchall()
+
+    # --- User Management ---
+    def delete_all_users(self):
+        """Delete all users from the database. Use with caution!"""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute("DELETE FROM users")
+                cur.execute("DELETE FROM user_subscriptions")
+                print("[DB] 🗑️ All users deleted.")
+                return True
+        except Exception as e:
+            print(f"[DB] Delete Users Error: {e}")
+            return False
+
+    def verify_user_by_code(self, email, code):
+        """Verify user email by 6-digit code. Returns True if successful."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query("SELECT email FROM users WHERE email=%s AND verification_token=%s"), (email, code))
+                user = cur.fetchone()
+                if user:
+                    cur.execute(self._fix_query("UPDATE users SET email_verified=1, verification_token=NULL WHERE email=%s"), (email,))
+                    return True
+            return False
+        except Exception as e:
+            print(f"[DB] Verify Code Error: {e}")
+            return False
+
+    # ==================== API KEYS ====================
+
+    def create_api_key(self, key_hash: str, key_prefix: str, user_email: str, wallet_id: str, name: str, permissions: str = 'read,write', expires_at: Optional[float] = None, key_value: Optional[str] = None) -> bool:
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO api_keys (key_hash, key_prefix, user_email, wallet_id, name, permissions, created_at, expires_at, key_value) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                ), (key_hash, key_prefix, user_email, wallet_id, name, permissions, time.time(), expires_at, key_value))
+            return True
+        except Exception as e:
+            print(f"[DB] Create API Key Error: {e}")
+            return False
+
+    def get_api_key_by_hash(self, key_hash: str) -> Optional[Dict[str, Any]]:
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM api_keys WHERE key_hash=%s AND is_active=1"
+                ), (key_hash,))
+                key = cur.fetchone()
+            if key:
+                # Update last_used in a separate cursor context
+                with self.get_cursor(commit=True) as cur2:
+                    cur2.execute(self._fix_query(
+                        "UPDATE api_keys SET last_used=%s WHERE key_hash=%s"
+                    ), (time.time(), key_hash))
+            return key
+        except Exception as e:
+            print(f"[DB] Get API Key Error: {e}")
+            return None
+
+    def get_user_api_keys(self, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT id, key_prefix, key_value, name, permissions, created_at, expires_at, last_used, is_active FROM api_keys WHERE wallet_id=%s ORDER BY created_at DESC"
+                ), (wallet_id,))
+                return cur.fetchall() or []
+        except Exception as e:
+            print(f"[DB] Get User API Keys Error: {e}")
+            return []
+
+    def delete_api_key(self, key_id: int, wallet_id: str) -> bool:
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "UPDATE api_keys SET is_active=0 WHERE id=%s AND wallet_id=%s"
+                ), (key_id, wallet_id))
+            return True
+        except Exception as e:
+            print(f"[DB] Delete API Key Error: {e}")
+            return False
+
+    # ==================== NOTIFICATIONS ====================
+
+    def add_notification(self, user_email, wallet_id, ntype, title, message, metadata=None):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO notifications (user_email, wallet_id, type, title, message, created_at, metadata) VALUES (%s, %s, %s, %s, %s, %s, %s)"
+                ), (user_email, wallet_id, ntype, title, message, time.time(), json.dumps(metadata) if metadata else None))
+            return True
+        except Exception as e:
+            print(f"[DB] Add Notification Error: {e}")
+            return False
+
+    def get_notifications(self, wallet_id, unread_only=False, limit=50):
+        try:
+            with self.get_cursor() as cur:
+                if unread_only:
+                    cur.execute(self._fix_query(
+                        "SELECT * FROM notifications WHERE wallet_id=%s AND read=0 ORDER BY created_at DESC LIMIT %s"
+                    ), (wallet_id, limit))
+                else:
+                    cur.execute(self._fix_query(
+                        "SELECT * FROM notifications WHERE wallet_id=%s ORDER BY created_at DESC LIMIT %s"
+                    ), (wallet_id, limit))
+                return cur.fetchall() or []
+        except Exception as e:
+            print(f"[DB] Get Notifications Error: {e}")
+            return []
+
+    def mark_notification_read(self, notification_id, wallet_id):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "UPDATE notifications SET read=1 WHERE id=%s AND wallet_id=%s"
+                ), (notification_id, wallet_id))
+            return True
+        except Exception as e:
+            return False
+
+    def count_unread_notifications(self, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT COUNT(*) as cnt FROM notifications WHERE wallet_id=%s AND read=0"
+                ), (wallet_id,))
+                res = cur.fetchone()
+                return res['cnt'] if res else 0
+        except Exception:
+            return 0
+
+    # ==================== WEBHOOKS ====================
+
+    def create_webhook(self, wallet_id, url, events, secret):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO webhooks (wallet_id, url, events, secret, created_at) VALUES (%s, %s, %s, %s, %s)"
+                ), (wallet_id, url, events, secret, time.time()))
+            return True
+        except Exception as e:
+            print(f"[DB] Create Webhook Error: {e}")
+            return False
+
+    def get_webhooks(self, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM webhooks WHERE wallet_id=%s AND is_active=1"
+                ), (wallet_id,))
+                return cur.fetchall() or []
+        except Exception:
+            return []
+
+    def delete_webhook(self, webhook_id, wallet_id):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "UPDATE webhooks SET is_active=0 WHERE id=%s AND wallet_id=%s"
+                ), (webhook_id, wallet_id))
+            return True
+        except Exception:
+            return False
+
+    # ─── Experiments ─────────────────────────────────────────────
+
+    def create_experiment(self, wallet_id, name, description='', tags='[]', config='{}', job_id=None):
+        try:
+            now = time.time()
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO experiments (wallet_id, job_id, name, description, tags, config, status, created_at, updated_at) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,'running',%s,%s)"
+                ), (wallet_id, job_id, name, description, tags, config, now, now))
+                cur.execute(self._fix_query("SELECT MAX(id) as id FROM experiments WHERE wallet_id=%s"), (wallet_id,))
+                row = cur.fetchone()
+                return row['id'] if row else None
+        except Exception as e:
+            print(f"[DB] create_experiment error: {e}")
+            return None
+
+    def get_experiments(self, wallet_id, limit=50):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM experiments WHERE wallet_id=%s ORDER BY created_at DESC LIMIT %s"
+                ), (wallet_id, limit))
+                return cur.fetchall()
+        except Exception:
+            return []
+
+    def get_experiment(self, experiment_id, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM experiments WHERE id=%s AND wallet_id=%s"
+                ), (experiment_id, wallet_id))
+                return cur.fetchone()
+        except Exception:
+            return None
+
+    def update_experiment(self, experiment_id, wallet_id, **kwargs):
+        try:
+            sets = []
+            vals = []
+            for k, v in kwargs.items():
+                if k in ('name', 'description', 'tags', 'status', 'metrics', 'config'):
+                    sets.append(f"{k}=%s")
+                    vals.append(v)
+            if not sets:
+                return False
+            sets.append("updated_at=%s")
+            vals.append(time.time())
+            vals.extend([experiment_id, wallet_id])
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    f"UPDATE experiments SET {','.join(sets)} WHERE id=%s AND wallet_id=%s"
+                ), vals)
+            return True
+        except Exception:
+            return False
+
+    def log_experiment_metrics(self, experiment_id, step, metrics_json):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO experiment_metrics (experiment_id, step, metrics, created_at) VALUES (%s,%s,%s,%s)"
+                ), (experiment_id, step, metrics_json, time.time()))
+            return True
+        except Exception:
+            return False
+
+    def get_experiment_metrics(self, experiment_id, limit=1000):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM experiment_metrics WHERE experiment_id=%s ORDER BY step ASC LIMIT %s"
+                ), (experiment_id, limit))
+                return cur.fetchall()
+        except Exception:
+            return []
+
+    # ─── Hyperparameter Tuning ───────────────────────────────────
+
+    def create_tuning_job(self, wallet_id, name, base_model, dataset, search_space, strategy='bayesian', max_trials=20):
+        try:
+            now = time.time()
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO tuning_jobs (wallet_id, name, base_model, dataset, search_space, strategy, max_trials, status, created_at) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,'running',%s)"
+                ), (wallet_id, name, base_model, dataset, search_space, strategy, max_trials, now))
+                cur.execute(self._fix_query("SELECT MAX(id) as id FROM tuning_jobs WHERE wallet_id=%s"), (wallet_id,))
+                row = cur.fetchone()
+                return row['id'] if row else None
+        except Exception as e:
+            print(f"[DB] create_tuning_job error: {e}")
+            return None
+
+    def get_tuning_jobs(self, wallet_id, limit=50):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM tuning_jobs WHERE wallet_id=%s ORDER BY created_at DESC LIMIT %s"
+                ), (wallet_id, limit))
+                return cur.fetchall()
+        except Exception:
+            return []
+
+    def get_tuning_job(self, job_id, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM tuning_jobs WHERE id=%s AND wallet_id=%s"
+                ), (job_id, wallet_id))
+                return cur.fetchone()
+        except Exception:
+            return None
+
+    def update_tuning_job(self, job_id, wallet_id, **kwargs):
+        try:
+            sets, vals = [], []
+            for k, v in kwargs.items():
+                if k in ('status', 'best_trial', 'completed_at'):
+                    sets.append(f"{k}=%s")
+                    vals.append(v)
+            if not sets:
+                return False
+            vals.extend([job_id, wallet_id])
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    f"UPDATE tuning_jobs SET {','.join(sets)} WHERE id=%s AND wallet_id=%s"
+                ), vals)
+            return True
+        except Exception:
+            return False
+
+    def create_tuning_trial(self, tuning_job_id, trial_number, params):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO tuning_trials (tuning_job_id, trial_number, params, status, created_at) "
+                    "VALUES (%s,%s,%s,'running',%s)"
+                ), (tuning_job_id, trial_number, params, time.time()))
+                cur.execute(self._fix_query("SELECT MAX(id) as id FROM tuning_trials WHERE tuning_job_id=%s"), (tuning_job_id,))
+                row = cur.fetchone()
+                return row['id'] if row else None
+        except Exception:
+            return None
+
+    def update_tuning_trial(self, trial_id, **kwargs):
+        try:
+            sets, vals = [], []
+            for k, v in kwargs.items():
+                if k in ('metrics', 'status', 'duration'):
+                    sets.append(f"{k}=%s")
+                    vals.append(v)
+            if not sets:
+                return False
+            vals.append(trial_id)
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    f"UPDATE tuning_trials SET {','.join(sets)} WHERE id=%s"
+                ), vals)
+            return True
+        except Exception:
+            return False
+
+    def get_tuning_trials(self, tuning_job_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM tuning_trials WHERE tuning_job_id=%s ORDER BY trial_number ASC"
+                ), (tuning_job_id,))
+                return cur.fetchall()
+        except Exception:
+            return []
+
+    # ─── Model Registry ──────────────────────────────────────────
+
+    def register_model(self, wallet_id, name, version=1, description='', job_id=None, model_path=None, metrics='{}', tags='[]', config='{}'):
+        try:
+            now = time.time()
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO model_registry (wallet_id, name, version, description, job_id, model_path, metrics, tags, stage, config, created_at, updated_at) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'draft',%s,%s,%s)"
+                ), (wallet_id, name, version, description, job_id, model_path, metrics, tags, config, now, now))
+                cur.execute(self._fix_query("SELECT MAX(id) as id FROM model_registry WHERE wallet_id=%s"), (wallet_id,))
+                row = cur.fetchone()
+                return row['id'] if row else None
+        except Exception as e:
+            print(f"[DB] register_model error: {e}")
+            return None
+
+    def get_registry_models(self, wallet_id, limit=50):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM model_registry WHERE wallet_id=%s ORDER BY created_at DESC LIMIT %s"
+                ), (wallet_id, limit))
+                return cur.fetchall()
+        except Exception:
+            return []
+
+    def get_registry_model(self, model_id, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM model_registry WHERE id=%s AND wallet_id=%s"
+                ), (model_id, wallet_id))
+                return cur.fetchone()
+        except Exception:
+            return None
+
+    def update_registry_model(self, model_id, wallet_id, **kwargs):
+        try:
+            sets, vals = [], []
+            for k, v in kwargs.items():
+                if k in ('name', 'description', 'tags', 'stage', 'metrics', 'config', 'model_path'):
+                    sets.append(f"{k}=%s")
+                    vals.append(v)
+            if not sets:
+                return False
+            sets.append("updated_at=%s")
+            vals.append(time.time())
+            vals.extend([model_id, wallet_id])
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    f"UPDATE model_registry SET {','.join(sets)} WHERE id=%s AND wallet_id=%s"
+                ), vals)
+            return True
+        except Exception:
+            return False
+
+    def delete_registry_model(self, model_id, wallet_id):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "DELETE FROM model_registry WHERE id=%s AND wallet_id=%s"
+                ), (model_id, wallet_id))
+            return True
+        except Exception:
+            return False
+
+    def get_next_model_version(self, wallet_id, name):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT MAX(version) as v FROM model_registry WHERE wallet_id=%s AND name=%s"
+                ), (wallet_id, name))
+                row = cur.fetchone()
+                return (row['v'] or 0) + 1 if row else 1
+        except Exception:
+            return 1
+
+    # ─── Model Monitoring ────────────────────────────────────────
+
+    def create_monitor(self, model_id, wallet_id, baseline='{}', alert_threshold=0.1, check_interval=3600):
+        try:
+            now = time.time()
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO model_monitors (model_id, wallet_id, baseline, alert_threshold, check_interval, status, last_check, created_at) "
+                    "VALUES (%s,%s,%s,%s,%s,'active',%s,%s)"
+                ), (model_id, wallet_id, baseline, alert_threshold, check_interval, now, now))
+                cur.execute(self._fix_query("SELECT MAX(id) as id FROM model_monitors WHERE wallet_id=%s"), (wallet_id,))
+                row = cur.fetchone()
+                return row['id'] if row else None
+        except Exception:
+            return None
+
+    def get_monitors(self, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT mm.*, mr.name as model_name FROM model_monitors mm "
+                    "LEFT JOIN model_registry mr ON mm.model_id = mr.id "
+                    "WHERE mm.wallet_id=%s ORDER BY mm.created_at DESC"
+                ), (wallet_id,))
+                return cur.fetchall()
+        except Exception:
+            return []
+
+    def get_monitor(self, monitor_id, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM model_monitors WHERE id=%s AND wallet_id=%s"
+                ), (monitor_id, wallet_id))
+                return cur.fetchone()
+        except Exception:
+            return None
+
+    def update_monitor(self, monitor_id, wallet_id, **kwargs):
+        try:
+            sets, vals = [], []
+            for k, v in kwargs.items():
+                if k in ('status', 'baseline', 'alert_threshold', 'check_interval', 'last_check'):
+                    sets.append(f"{k}=%s")
+                    vals.append(v)
+            if not sets:
+                return False
+            vals.extend([monitor_id, wallet_id])
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    f"UPDATE model_monitors SET {','.join(sets)} WHERE id=%s AND wallet_id=%s"
+                ), vals)
+            return True
+        except Exception:
+            return False
+
+    def create_monitor_alert(self, monitor_id, alert_type, severity, message, details='{}'):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO monitor_alerts (monitor_id, alert_type, severity, message, details, created_at) "
+                    "VALUES (%s,%s,%s,%s,%s,%s)"
+                ), (monitor_id, alert_type, severity, message, details, time.time()))
+            return True
+        except Exception:
+            return False
+
+    def get_monitor_alerts(self, wallet_id, limit=100):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT ma.* FROM monitor_alerts ma "
+                    "JOIN model_monitors mm ON ma.monitor_id = mm.id "
+                    "WHERE mm.wallet_id=%s ORDER BY ma.created_at DESC LIMIT %s"
+                ), (wallet_id, limit))
+                return cur.fetchall()
+        except Exception:
+            return []
+
+    def acknowledge_alert(self, alert_id, wallet_id):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "UPDATE monitor_alerts SET acknowledged=1 WHERE id=%s AND monitor_id IN "
+                    "(SELECT id FROM model_monitors WHERE wallet_id=%s)"
+                ), (alert_id, wallet_id))
+            return True
+        except Exception:
+            return False
+
+    # ─── A/B Testing ─────────────────────────────────────────────
+
+    def create_ab_test(self, wallet_id, name, model_a_id, model_b_id, traffic_split=0.5):
+        try:
+            now = time.time()
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO ab_tests (wallet_id, name, model_a_id, model_b_id, traffic_split, status, metrics, created_at) "
+                    "VALUES (%s,%s,%s,%s,%s,'running','{}', %s)"
+                ), (wallet_id, name, model_a_id, model_b_id, traffic_split, now))
+                cur.execute(self._fix_query("SELECT MAX(id) as id FROM ab_tests WHERE wallet_id=%s"), (wallet_id,))
+                row = cur.fetchone()
+                return row['id'] if row else None
+        except Exception:
+            return None
+
+    def get_ab_tests(self, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM ab_tests WHERE wallet_id=%s ORDER BY created_at DESC"
+                ), (wallet_id,))
+                return cur.fetchall()
+        except Exception:
+            return []
+
+    def get_ab_test(self, test_id, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM ab_tests WHERE id=%s AND wallet_id=%s"
+                ), (test_id, wallet_id))
+                return cur.fetchone()
+        except Exception:
+            return None
+
+    def update_ab_test(self, test_id, wallet_id, **kwargs):
+        try:
+            sets, vals = [], []
+            for k, v in kwargs.items():
+                if k in ('status', 'metrics', 'traffic_split', 'winner', 'completed_at'):
+                    sets.append(f"{k}=%s")
+                    vals.append(v)
+            if not sets:
+                return False
+            vals.extend([test_id, wallet_id])
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    f"UPDATE ab_tests SET {','.join(sets)} WHERE id=%s AND wallet_id=%s"
+                ), vals)
+            return True
+        except Exception:
+            return False
+
+    # ─── Pipelines ───────────────────────────────────────────────
+
+    def create_pipeline(self, wallet_id, name, description='', template='custom', steps='[]', schedule=None):
+        try:
+            now = time.time()
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO pipelines (wallet_id, name, description, template, steps, schedule, status, created_at) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,'draft',%s)"
+                ), (wallet_id, name, description, template, steps, schedule, now))
+                cur.execute(self._fix_query("SELECT MAX(id) as id FROM pipelines WHERE wallet_id=%s"), (wallet_id,))
+                row = cur.fetchone()
+                return row['id'] if row else None
+        except Exception:
+            return None
+
+    def get_pipelines(self, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM pipelines WHERE wallet_id=%s ORDER BY created_at DESC"
+                ), (wallet_id,))
+                return cur.fetchall()
+        except Exception:
+            return []
+
+    def get_pipeline(self, pipeline_id, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM pipelines WHERE id=%s AND wallet_id=%s"
+                ), (pipeline_id, wallet_id))
+                return cur.fetchone()
+        except Exception:
+            return None
+
+    def update_pipeline(self, pipeline_id, wallet_id, **kwargs):
+        try:
+            sets, vals = [], []
+            for k, v in kwargs.items():
+                if k in ('name', 'description', 'steps', 'schedule', 'status', 'last_run'):
+                    sets.append(f"{k}=%s")
+                    vals.append(v)
+            if not sets:
+                return False
+            vals.extend([pipeline_id, wallet_id])
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    f"UPDATE pipelines SET {','.join(sets)} WHERE id=%s AND wallet_id=%s"
+                ), vals)
+            return True
+        except Exception:
+            return False
+
+    def delete_pipeline(self, pipeline_id, wallet_id):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "DELETE FROM pipelines WHERE id=%s AND wallet_id=%s"
+                ), (pipeline_id, wallet_id))
+            return True
+        except Exception:
+            return False
+
+    def create_pipeline_run(self, pipeline_id):
+        try:
+            now = time.time()
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO pipeline_runs (pipeline_id, status, step_results, started_at) VALUES (%s,'running','{}', %s)"
+                ), (pipeline_id, now))
+                cur.execute(self._fix_query("SELECT MAX(id) as id FROM pipeline_runs WHERE pipeline_id=%s"), (pipeline_id,))
+                row = cur.fetchone()
+                return row['id'] if row else None
+        except Exception:
+            return None
+
+    def get_pipeline_runs(self, pipeline_id, limit=20):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM pipeline_runs WHERE pipeline_id=%s ORDER BY started_at DESC LIMIT %s"
+                ), (pipeline_id, limit))
+                return cur.fetchall()
+        except Exception:
+            return []
+
+    def update_pipeline_run(self, run_id, **kwargs):
+        try:
+            sets, vals = [], []
+            for k, v in kwargs.items():
+                if k in ('status', 'step_results', 'completed_at'):
+                    sets.append(f"{k}=%s")
+                    vals.append(v)
+            if not sets:
+                return False
+            vals.append(run_id)
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    f"UPDATE pipeline_runs SET {','.join(sets)} WHERE id=%s"
+                ), vals)
+            return True
+        except Exception:
+            return False
+
+    # ─── Fairness Reports ────────────────────────────────────────
+
+    def create_fairness_report(self, model_id, wallet_id, report_data='{}', feature_importance='{}'):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO fairness_reports (model_id, wallet_id, report_data, feature_importance, created_at) "
+                    "VALUES (%s,%s,%s,%s,%s)"
+                ), (model_id, wallet_id, report_data, feature_importance, time.time()))
+                cur.execute(self._fix_query("SELECT MAX(id) as id FROM fairness_reports WHERE wallet_id=%s"), (wallet_id,))
+                row = cur.fetchone()
+                return row['id'] if row else None
+        except Exception:
+            return None
+
+    def get_fairness_reports(self, wallet_id, model_id=None):
+        try:
+            with self.get_cursor() as cur:
+                if model_id:
+                    cur.execute(self._fix_query(
+                        "SELECT * FROM fairness_reports WHERE wallet_id=%s AND model_id=%s ORDER BY created_at DESC"
+                    ), (wallet_id, model_id))
+                else:
+                    cur.execute(self._fix_query(
+                        "SELECT * FROM fairness_reports WHERE wallet_id=%s ORDER BY created_at DESC"
+                    ), (wallet_id,))
+                return cur.fetchall()
+        except Exception:
+            return []
+
+    def get_fairness_report(self, report_id, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM fairness_reports WHERE id=%s AND wallet_id=%s"
+                ), (report_id, wallet_id))
+                return cur.fetchone()
+        except Exception:
+            return None

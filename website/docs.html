@@ -1,0 +1,1380 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Documentation | Elysium AI Training</title>
+    <meta name="description"
+        content="Complete documentation for Elysium AI training platform. Quick start guides, API reference, and tutorials.">
+    <meta property="og:title" content="Documentation | Elysium AI Training - Elysium">
+    <meta property="og:description" content="Complete documentation for Elysium AI training platform. Quick start guides, API reference, and tutorials.">
+    <meta property="og:url" content="https://elysium.ai/docs.html">
+    <meta property="og:type" content="website">
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap" as="style">
+    <link rel="stylesheet" href="css/main.css">
+    <link rel="stylesheet" href="css/pages.css">
+    <link rel="stylesheet" href="css/docs.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap"
+        rel="stylesheet">
+    <script src="js/i18n.js" defer></script>
+    <script type="module">
+        import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
+        mermaid.initialize({ startOnLoad: true, theme: 'dark', securityLevel: 'loose' });
+    </script>
+</head>
+
+<body>
+    <!-- Navigation -->
+    <nav class="nav" id="nav">
+        <div class="nav-container">
+            <a href="index.html" class="nav-logo">
+                <img src="assets/favicon.svg" alt="Elysium" class="nav-logo-img">
+                <span class="nav-logo-text">Elysium</span>
+            </a>
+
+            <div class="nav-links hidden md:flex gap-6">
+                <a href="tcc.html" class="nav-link">Calculator</a>
+                <a href="pricing.html" class="nav-link">Pricing</a>
+                <a href="download.html" class="nav-link">Downloads</a>
+                <a href="solutions.html" class="nav-link">Solutions</a>
+                <a href="docs.html" class="nav-link active open-resources">Resources</a>
+                <a href="aboutels.html" class="nav-link">About</a>
+            </div>
+
+            <div class="nav-actions">
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-ghost">Sign In</a>
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-primary">Start Training</a>
+            </div>
+
+            <button class="nav-toggle" id="nav-toggle" aria-label="Toggle menu">
+                <span></span>
+                <span></span>
+                <span></span>
+            </button>
+        </div>
+    </nav>
+
+    <div class="docs-layout">
+        <!-- Sidebar -->
+        <aside class="docs-sidebar">
+            <div class="docs-sidebar-content">
+                <div class="docs-section">
+                    <h4 class="docs-section-title">Getting Started</h4>
+                    <ul class="docs-menu">
+                        <li><a href="#" class="tab-link active" data-tab="quickstart">Quick Start</a></li>
+                        <li><a href="#" class="tab-link" data-tab="architecture">Architecture</a></li>
+                        <li><a href="#" class="tab-link" data-tab="concepts">Key Concepts</a></li>
+                    </ul>
+                </div>
+
+                <div class="docs-section">
+                    <h4 class="docs-section-title">Guides</h4>
+                    <ul class="docs-menu">
+                        <li><a href="#" class="tab-link" data-tab="dashboard">Dashboard Guide</a></li>
+                        <li><a href="#" class="tab-link" data-tab="upload">Datasets</a></li>
+                        <li><a href="#" class="tab-link" data-tab="billing">Billing & Credits</a></li>
+                    </ul>
+                </div>
+
+                <div class="docs-section">
+                    <h4 class="docs-section-title">Security</h4>
+                    <ul class="docs-menu">
+                        <li><a href="#" class="tab-link" data-tab="data-security">Data Protection</a></li>
+                    </ul>
+                </div>
+
+                <div class="docs-section">
+                    <h4 class="docs-section-title">Developers</h4>
+                    <ul class="docs-menu">
+                        <li><a href="#" class="tab-link" data-tab="api-keys">API Keys</a></li>
+                        <li><a href="#" class="tab-link" data-tab="python-sdk">Python SDK</a></li>
+                        <li><a href="#" class="tab-link" data-tab="rest-api">REST API Reference</a></li>
+                    </ul>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="docs-main">
+            <div class="docs-content">
+
+                <!-- Quick Start Tab -->
+                <div id="quickstart" class="tab-content active">
+                    <h1>Quick Start</h1>
+                    <p class="docs-lead">Get your first AI model training in minutes using our distributed cloud.</p>
+
+                    <div class="docs-steps">
+                        <div class="docs-step">
+                            <div class="docs-step-number">1</div>
+                            <div>
+                                <h3>Create Your Workspace</h3>
+                                <p>Sign up at <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'"
+                                        target="_blank">app.elysium.ai</a>. New accounts receive complimentary credits
+                                    for testing.</p>
+                            </div>
+                        </div>
+
+                        <div class="docs-step">
+                            <div class="docs-step-number">2</div>
+                            <div>
+                                <h3>Prepare Your Data</h3>
+                                <p>We support standard JSONL formats for chat and classification. See the <a href="#"
+                                        onclick="switchTab('upload'); return false;">Datasets</a> guide for details.</p>
+                            </div>
+                        </div>
+
+                        <div class="docs-step">
+                            <div class="docs-step-number">3</div>
+                            <div>
+                                <h3>Launch a Job</h3>
+                                <p>Use the Web Dashboard OR the Python SDK to start training. The system automatically
+                                    provisions GPU workers.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Architecture Tab -->
+                <div id="architecture" class="tab-content" style="display: none;">
+                    <h1>System Architecture</h1>
+                    <p class="docs-lead">Understanding how Elysium distributes your training workload.</p>
+
+                    <div class="architecture-diagram" style="text-align: center; margin: 2rem 0;">
+                        <img src="https://mermaid.ink/img/pako:eNqFkt1LwzAQwP-VcE8KdS5J7deDIBsIij44paD1IVtubbFtJEuduu5_N039GIqal9wdv98lObKBhZIICSwrtV4UQhtyPc0aYtekKrExdxkMAdmbTc8PU5zvZ3BPDg6Ou1k7r0tDztS8IxdiZVBbeAjIDPUTaksOvd6rzloUKNsKOzJbC11bxe3kEs1a6YdPZag6w15LEtqRlFo6tZBtdWmvTeivNLM0-0azX2luaf6N5p90Sh16qoXsB7HqyEQpLctGGNU_-QrzUjWi2i1_yewP-R3h_yI7Bcee5LnGXBiUZEcbpvxj4jeP0pEplnnRc-754EGuSwmJ0S16UKOuRZ_Cpm-QgSmwxgwSG0pcirYyGWTN1mqPorlVqv4wtWrzApKlqFY2a91h01LkWnwh2EjUE9U2BhIexq4HJBt4tilnozAOosiPWODHlB958AIJ5eMRj_xxFMT-mMZhxLYevLpjx6OAHfmMRjRkQeiHfuABytLO5mL4y-5Lb98AjLfrHQ?type=png"
+                            alt="Elysium System Architecture"
+                            style="max-width: 100%; border-radius: 8px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);">
+                    </div>
+
+                    <h3>Components</h3>
+                    <ul class="docs-list">
+                        <li><strong>Master Server:</strong> Orchestrates jobs, manages billing, and aggregates final
+                            gradients.</li>
+                        <li><strong>Swarm Network:</strong> A decentralized network of consumer GPUs (RTX 3090/4090)
+                            that execute the training.</li>
+                        <li><strong>Coordinators:</strong> Regional nodes that aggregate gradients to reduce bandwidth
+                            load on the Master.</li>
+                    </ul>
+                </div>
+
+                <!-- Concepts Tab -->
+                <div id="concepts" class="tab-content" style="display: none;">
+                    <h1>Key Concepts</h1>
+                    <div class="concept-grid">
+                        <div class="concept-card">
+                            <h4>Swarm Training</h4>
+                            <p>Instead of one massive GPU, we split your model and data across hundreds of smaller
+                                consumer GPUs. This lowers cost by 80% while maintaining speed.</p>
+                        </div>
+                        <div class="concept-card">
+                            <h4>Checkpoints</h4>
+                            <p>Snapshots of your model saved periodically. If a node fails, we resume from the last
+                                checkpoint automatically.</p>
+                        </div>
+                        <div class="concept-card">
+                            <h4>Compute Units</h4>
+                            <p>Our billing metric. 1 Compute Unit ≈ 1 Hour on an RTX 4070. Pricing scales based on the
+                                complexity of your model.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Dashboard Tab -->
+                <div id="dashboard" class="tab-content" style="display: none;">
+                    <h1>Dashboard Guide</h1>
+                    <p>The <a href="/client/dashboard" target="_blank">Client Portal</a> provides real-time telemetry.
+                    </p>
+                    <!-- Dashboard Preview -->
+                    <div style="background: #1f2937; border-radius: 8px; padding: 24px; border: 1px solid #374151;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+                            <div style="display: flex; gap: 8px; align-items: center;">
+                                <div style="width: 10px; height: 10px; border-radius: 50%; background: #10b981;"></div>
+                                <span style="color: #d1d5db; font-size: 0.9rem; font-weight: 600;">Dashboard Overview</span>
+                            </div>
+                            <span style="color: #6b7280; font-size: 0.75rem;">Live data from your account</span>
+                        </div>
+                        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px;">
+                            <div style="background: #111827; border-radius: 6px; padding: 16px; border: 1px solid #1f2937;">
+                                <div style="color: #6b7280; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em;">Active Jobs</div>
+                                <div style="color: #10b981; font-size: 1.5rem; font-weight: 800; margin-top: 4px;">—</div>
+                            </div>
+                            <div style="background: #111827; border-radius: 6px; padding: 16px; border: 1px solid #1f2937;">
+                                <div style="color: #6b7280; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em;">GPU Hours Used</div>
+                                <div style="color: #d1d5db; font-size: 1.5rem; font-weight: 800; margin-top: 4px;">—</div>
+                            </div>
+                            <div style="background: #111827; border-radius: 6px; padding: 16px; border: 1px solid #1f2937;">
+                                <div style="color: #6b7280; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em;">Credits Left</div>
+                                <div style="color: #d1d5db; font-size: 1.5rem; font-weight: 800; margin-top: 4px;">—</div>
+                            </div>
+                        </div>
+                        <div style="background: #111827; border-radius: 6px; padding: 16px; height: 120px; border: 1px solid #1f2937; display: flex; align-items: center; justify-content: center;">
+                            <span style="color: #4b5563; font-size: 0.8rem;">Loss curve chart renders here with live data</span>
+                        </div>
+                    </div>
+                    <br>
+                    <p>Use the dashboard to:</p>
+                    <ul>
+                        <li>Monitor real-time loss curves and learning rates.</li>
+                        <li>View active worker nodes contributing to your job.</li>
+                        <li>Manage your billing and top-up credits.</li>
+                        <li>Deploy completed models to inference endpoints.</li>
+                    </ul>
+                </div>
+
+                <!-- Datasets Tab -->
+                <div id="upload" class="tab-content" style="display: none;">
+                    <h1>Preparing Datasets</h1>
+                    <p>Elysium supports <strong>HuggingFace Datasets</strong> directly, or you can upload custom files.
+                    </p>
+
+                    <h3>Supported Formats</h3>
+                    <table class="docs-table">
+                        <tr>
+                            <th>Format</th>
+                            <th>Description</th>
+                        </tr>
+                        <tr>
+                            <td><code>.jsonl</code></td>
+                            <td>Recommended. One JSON object per line.</td>
+                        </tr>
+                        <tr>
+                            <td><code>.csv</code></td>
+                            <td>Standard comma-separated values.</td>
+                        </tr>
+                        <tr>
+                            <td><code>.parquet</code></td>
+                            <td>Efficient binary format for large datasets.</td>
+                        </tr>
+                    </table>
+
+                    <h3>Chat Format (JSONL)</h3>
+                    <pre><code class="language-json">{"instruction": "User query here", "response": "Assistant response here"}
+{"instruction": "Another query", "response": "Another response"}</code></pre>
+                </div>
+
+                <!-- REST API Tab -->
+                <div id="rest-api" class="tab-content" style="display: none;">
+                    <h1>REST API Reference</h1>
+                    <p class="docs-lead">Programmatic access to the Elysium Cloud.</p>
+
+                    <h2>Authentication</h2>
+                    <p>Pass your API key in the <code>Authorization</code> header on every request.
+                       Generate one from the <a href="#" class="tab-link" data-tab="api-keys">API Keys</a> section.</p>
+                    <pre><code class="language-bash">curl https://api.elysium.ai/api/job/current \
+  -H "Authorization: Bearer els-your-key-here"</code></pre>
+
+                    <h2>Endpoints</h2>
+                    <div class="api-endpoint">
+                        <span class="method post">POST</span> <span class="url">/api/job/start</span>
+                    </div>
+                    <p>Launches a new training mission. Requires a pickled payload or JSON spec.</p>
+
+                    <h3>Job Management</h3>
+                    <table class="docs-table">
+                        <thead>
+                            <tr>
+                                <th>Method</th>
+                                <th>Endpoint</th>
+                                <th>Description</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/job/current</code></td>
+                                <td>Get the currently active global mission status.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/job/heartbeat</code></td>
+                                <td>Worker keep-alive. Updates hardware stats and wallet balance.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/job/task_complete</code></td>
+                                <td>Report task completion to receive credits.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>Work Stealing & Sync</h3>
+                    <table class="docs-table">
+                        <thead>
+                            <tr>
+                                <th>Method</th>
+                                <th>Endpoint</th>
+                                <th>Description</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/job/get_task/{worker_id}</code></td>
+                                <td>Request the next data shard/task.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/job/checkpoint</code></td>
+                                <td>Upload model weights (File upload or JSON).</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/job/latest_checkpoint</code></td>
+                                <td>Download the most recent merged global checkpoint.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>Example Request (Job Launch)</h3>
+                    <pre><code class="language-bash">curl -X POST https://api.elysium.ai/api/job/start \
+  -H "Authorization: Bearer els-your-key-here" \
+  -H "Content-Type: multipart/form-data" \
+  -F "payload=@job.pkl" \
+  -F "spec={\"TrainingJobName\": \"my-job\"}"</code></pre>
+                </div>
+
+                <!-- API Keys Tab -->
+                <div id="api-keys" class="tab-content" style="display: none;">
+                    <h1>API Keys</h1>
+                    <p class="docs-lead">API keys authenticate your requests to the Elysium SDK and REST API.
+                        Keys are managed from the <strong>master dashboard</strong> — you must be logged in to
+                        create or revoke them.</p>
+
+                    <div class="alert alert-info" style="display:flex; align-items:flex-start; gap:0.875rem;">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0; margin-top:1px; color:var(--color-accent);"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+                        <span>
+                            API keys can only be created inside the dashboard, where your session is already
+                            authenticated. Go to
+                            <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/settings'" style="color:var(--color-accent); font-weight:500;">
+                                Dashboard → Settings → API Keys
+                            </a>
+                            to generate a new key.
+                        </span>
+                    </div>
+
+                    <h2>Using your API key</h2>
+                    <p>Once you have a key, pass it to the SDK or include it in your request headers. Using an
+                        environment variable is recommended — it keeps the key out of source code and version
+                        control.</p>
+
+                    <h3>Python SDK</h3>
+                    <pre><code class="language-python">import elysium_sdk as elysium
+
+# Option 1 — pass directly
+elysium.configure(api_key="elk_...")
+
+# Option 2 — environment variable (recommended)
+elysium.configure()   # reads ELYSIUM_API_KEY automatically</code></pre>
+
+                    <h3>Environment variable</h3>
+                    <pre><code class="language-bash"># Add to ~/.bashrc or ~/.zshrc so it persists
+export ELYSIUM_API_KEY="elk_your-key-here"
+
+# Or pass inline for a single script
+ELYSIUM_API_KEY="elk_your-key-here" python train.py</code></pre>
+
+                    <h3>REST API (curl)</h3>
+                    <pre><code class="language-bash">curl https://api.elysium.ai/api/v1/jobs \
+  -H "Authorization: Bearer elk_your-key-here" \
+  -H "Content-Type: application/json"</code></pre>
+
+                    <h2>Security best practices</h2>
+                    <ul class="docs-list">
+                        <li>Never commit API keys to source control — use environment variables or a
+                            <code>.env</code> file (add it to <code>.gitignore</code>).</li>
+                        <li>Don't embed keys in client-side JavaScript or mobile apps.</li>
+                        <li>Rotate keys periodically, and immediately if you suspect a leak.</li>
+                        <li>Use separate keys for development and production.</li>
+                    </ul>
+                </div>
+
+                <!-- Python SDK Tab -->
+                <div id="python-sdk" class="tab-content" style="display: none;">
+                    <h1>Python SDK</h1>
+                    <p class="docs-lead">Submit training jobs to the Elysium distributed network from Python. Jobs
+                        appear live in your <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/jobs'">Active Jobs dashboard</a> while
+                        metrics stream directly to your terminal.</p>
+
+                    <h2>Installation</h2>
+                    <pre><code class="language-bash">pip install elysium-sdk</code></pre>
+
+                    <h2>Authentication</h2>
+                    <p>Generate an API key from the <a href="#" class="tab-link" data-tab="api-keys">API Keys</a> section, then configure the SDK:</p>
+                    <pre><code class="language-python">import elysium_sdk as elysium
+
+# Option 1 — pass the key directly
+elysium.configure(api_key="elk_...")
+
+# Option 2 — environment variable (recommended)
+# export ELYSIUM_API_KEY="elk_..."
+elysium.configure()   # reads ELYSIUM_API_KEY automatically</code></pre>
+
+                    <div class="alert alert-info">
+                        <strong>Tip:</strong> Store your key in an environment variable or a <code>.env</code> file —
+                        never commit API keys to source control.
+                    </div>
+
+                    <h2>Quick Start — Fine-tune Llama 3</h2>
+                    <pre><code class="language-python">import elysium_sdk as elysium
+
+elysium.configure()   # uses ELYSIUM_API_KEY env var
+
+job = elysium.train(
+    model_id      = "meta-llama/Meta-Llama-3-8B",
+    dataset       = "tatsu-lab/alpaca",
+    lora          = elysium.LoRAConfig(r=16, alpha=32, dropout=0.05),
+    epochs        = 3,
+    batch_size    = 4,
+    learning_rate = 2e-4,
+)
+
+print(job)        # &lt;Job id='j_...' status='PENDING' model='meta-llama/...'&gt;
+print(job.url)    # dashboard URL — track progress in browser
+
+job.stream()      # live metrics in terminal (blocks until done)
+job.download("./llama3-finetuned")   # download model files</code></pre>
+
+                    <h2>Training Methods</h2>
+
+                    <h3>LLM Fine-Tuning (LoRA / QLoRA)</h3>
+                    <pre><code class="language-python">job = elysium.train(
+    model_id  = "mistralai/Mistral-7B-v0.1",
+    dataset   = elysium.DatasetConfig(
+        path               = "databricks/databricks-dolly-15k",
+        split              = "train",
+        instruction_column = "instruction",
+        response_column    = "response",
+    ),
+    lora = elysium.LoRAConfig(
+        r          = 64,
+        alpha      = 128,
+        dropout    = 0.1,
+        use_rslora = True,   # Rank-Stabilized LoRA
+    ),
+    scheduler = elysium.SchedulerConfig(
+        type         = "cosine",
+        warmup_steps = 100,
+        min_lr_ratio = 0.1,
+    ),
+    model_type            = "llm",
+    quantization          = "4bit",
+    max_seq_length        = 4096,
+    gradient_accumulation = 8,
+    epochs                = 2,
+    learning_rate         = 1e-4,
+)
+
+job.wait()   # blocks and shows rich progress bar</code></pre>
+
+                    <h3>Continual Pre-Training</h3>
+                    <p>Continue training a base model on a large unlabelled corpus. Unlike fine-tuning, this operates
+                        on full model weights (no LoRA) and benefits from sequence packing for maximum throughput.</p>
+                    <pre><code class="language-python">job = elysium.train(
+    model_id = "meta-llama/Meta-Llama-3-8B",
+    pretrain = elysium.PreTrainingConfig(
+        dataset_id      = "HuggingFaceFW/fineweb-edu",
+        dataset_config  = "sample-10BT",    # 10B token subset
+        sequence_length = 4096,
+        packing         = True,   # pack multiple docs per context window
+        eval_steps      = 500,
+        save_steps      = 1000,
+    ),
+    max_steps     = 5000,
+    learning_rate = 1e-5,
+    optimizer     = "adamw_8bit",
+    precision     = "bf16",
+)
+
+job.stream()</code></pre>
+
+                    <h3>DPO / RLHF Alignment</h3>
+                    <pre><code class="language-python">job = elysium.train(
+    model_id          = "unsloth/llama-3-8b-bnb-4bit",
+    dataset           = "trl-lib/ultrafeedback_binarized",
+    training_method   = "dpo",
+    dpo_beta          = 0.1,    # KL penalty weight
+    max_seq_length    = 2048,
+    max_prompt_length = 512,
+    learning_rate     = 5e-5,
+    epochs            = 1,
+)</code></pre>
+
+                    <h3>Computer Vision (VLM Fine-Tuning)</h3>
+                    <pre><code class="language-python">job = elysium.train(
+    model_id        = "llava-hf/llava-1.5-7b-hf",
+    dataset         = "HuggingFaceM4/the_cauldron",
+    model_type      = "vision",
+    training_method = "lora",
+    lora            = elysium.LoRAConfig(r=16, alpha=32),
+    max_seq_length  = 1024,
+    learning_rate   = 2e-4,
+    epochs          = 2,
+)</code></pre>
+
+                    <h3>Audio — Whisper Fine-Tuning</h3>
+                    <pre><code class="language-python">job = elysium.train(
+    model_id      = "openai/whisper-large-v3",
+    dataset       = elysium.DatasetConfig(
+        path        = "mozilla-foundation/common_voice_13_0",
+        name        = "pt",          # Portuguese subset
+        text_column = "sentence",
+    ),
+    model_type    = "audio",
+    epochs        = 5,
+    learning_rate = 1e-5,
+)</code></pre>
+
+                    <h3>Text Classification</h3>
+                    <pre><code class="language-python">job = elysium.train(
+    model_id        = "google-bert/bert-base-uncased",
+    dataset         = "stanfordnlp/sst2",
+    model_type      = "classification",
+    training_method = "full",
+    epochs          = 3,
+    batch_size      = 32,
+    learning_rate   = 2e-5,
+)</code></pre>
+
+                    <h2>Monitoring &amp; Metrics</h2>
+                    <pre><code class="language-python">import elysium_sdk as elysium
+
+elysium.configure()
+
+job = elysium.train(model_id="...", dataset="...")
+
+# Option 1 — rich streaming output (progress bar + live metrics)
+job.stream()
+
+# Option 2 — block silently until done
+job.wait(verbose=False)
+
+# Option 3 — custom polling loop
+client = elysium.Client()
+for event in client.stream_progress(job.id):
+    print(f"Step {event['step']} | loss={event['loss']:.4f} | lr={event['lr']:.2e}")
+
+# Fetch full metrics history
+metrics = job.metrics()
+# → {"metrics": [{"step": 1, "loss": 2.31, "lr": 2e-4}, ...]}
+
+# List active jobs
+client.list_jobs(status="ACTIVE")</code></pre>
+
+                    <h2>Terminal Output</h2>
+                    <p>Calling <code>job.stream()</code> renders a live display in your terminal:</p>
+                    <pre style="background:#0d0d14;border:1px solid #1e1e2e;border-radius:10px;padding:1.5rem;font-size:0.775rem;line-height:1.75;overflow-x:auto;"><code style="font-family:'JetBrains Mono',monospace;color:#64748b;">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  <span style="color:#22c55e;font-weight:700;">ELYSIUM</span>  <span style="font-weight:600;color:#f1f5f9;">Training Started</span>
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  <span style="color:#475569;">Job ID</span>    <span style="color:#22d3ee;">j_a8f3c2d1e9b7</span>
+  <span style="color:#475569;">Model</span>     <span style="color:#60a5fa;">meta-llama/Meta-Llama-3-8B</span>
+  <span style="color:#475569;">Method</span>    <span style="color:#60a5fa;">lora</span>
+  <span style="color:#475569;">Dashboard</span> http://localhost:5000/client/jobs/j_a8f3...
+  <span style="color:#475569;">Est. Cost</span> <span style="color:#facc15;">$0.0842</span>
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  <span style="color:#22c55e;">████████████░░░░░░░░░░░░░░░░░░</span> <span style="color:#f1f5f9;font-weight:700;"> 42.0%</span>  step <span style="color:#22d3ee;">420</span>  ·  loss <span style="color:#facc15;">1.2341</span>  ·  lr <span style="color:#475569;">1.83e-04</span>  ·  3m 12s  <span style="color:#22c55e;">[ACTIVE]</span>
+  <span style="color:#22c55e;">█████████████░░░░░░░░░░░░░░░░░</span> <span style="color:#f1f5f9;font-weight:700;"> 44.0%</span>  step <span style="color:#22d3ee;">440</span>  ·  loss <span style="color:#facc15;">1.1897</span>  ·  lr <span style="color:#475569;">1.79e-04</span>  ·  3m 28s  <span style="color:#22c55e;">[ACTIVE]</span>
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  <span style="color:#22c55e;font-weight:700;">✓ Training Complete</span>  (7m 44s)
+  <span style="color:#475569;">Best loss</span>  <span style="color:#facc15;">0.8912</span>
+  <span style="color:#475569;">To download:</span> <span style="color:#22d3ee;">job.download("./my_model")</span>
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</code></pre>
+
+                    <h2>API Reference</h2>
+
+                    <h3><code>elysium.configure()</code></h3>
+                    <pre><code class="language-python">elysium.configure(api_key=None, base_url=None, timeout=30) → Client</code></pre>
+                    <p>Configure the module-level default client. Falls back to <code>ELYSIUM_API_KEY</code> and
+                        <code>ELYSIUM_MASTER_URL</code> environment variables.</p>
+
+                    <h3><code>elysium.train()</code></h3>
+                    <pre><code class="language-python">job = elysium.train(
+    model_id,
+    dataset         = None,    # str or DatasetConfig
+    lora            = None,    # LoRAConfig
+    scheduler       = None,    # SchedulerConfig
+    pretrain        = None,    # PreTrainingConfig (enables pre-training)
+    model_type      = "llm",   # llm | vision | audio | classification
+    training_method = "lora",  # lora | full | dpo | pretrain
+    epochs          = 1,
+    batch_size      = 4,
+    learning_rate   = 2e-4,
+    max_steps       = None,
+    max_seq_length  = 2048,
+    quantization    = "4bit",  # 4bit | 8bit | none
+    precision       = "auto",  # auto | bf16 | fp16 | fp32
+    optimizer       = "adamw_8bit",
+    gradient_accumulation = 4,
+    seed            = 42,
+    dpo_beta        = None,    # DPO only
+    max_prompt_length = None,  # DPO only
+) → Job</code></pre>
+
+                    <h3><code>LoRAConfig</code></h3>
+                    <pre><code class="language-python">elysium.LoRAConfig(
+    r              = 16,     # LoRA rank — higher = more capacity, more VRAM
+    alpha          = 32,     # scaling factor = alpha / r
+    dropout        = 0.05,
+    target_modules = None,   # auto-detected from architecture if None
+    bias           = "none", # "none" | "all" | "lora_only"
+    use_rslora     = False,  # Rank-Stabilized LoRA (better at high r)
+    use_dora       = False,  # Weight-Decomposed LoRA
+)</code></pre>
+
+                    <h3><code>DatasetConfig</code></h3>
+                    <pre><code class="language-python">elysium.DatasetConfig(
+    path               = "tatsu-lab/alpaca",  # HuggingFace ID or local path
+    name               = None,    # dataset config/subset name
+    split              = "train",
+    text_column        = "text",
+    instruction_column = None,
+    response_column    = None,
+    max_samples        = None,    # cap number of training examples
+    streaming          = False,   # streaming mode for very large datasets
+)</code></pre>
+
+                    <h3><code>SchedulerConfig</code></h3>
+                    <pre><code class="language-python">elysium.SchedulerConfig(
+    type         = "cosine",  # cosine | linear | constant | polynomial | onecycle
+    warmup_steps = 0,
+    warmup_ratio = 0.0,       # fraction of total steps for warmup
+    min_lr_ratio = 0.0,       # minimum LR as a fraction of peak LR
+)</code></pre>
+
+                    <h3><code>PreTrainingConfig</code></h3>
+                    <pre><code class="language-python">elysium.PreTrainingConfig(
+    dataset_id      = "HuggingFaceFW/fineweb-edu",
+    dataset_config  = None,    # dataset subset/config name
+    sequence_length = 2048,
+    packing         = True,    # pack multiple docs per context window
+    eval_dataset_id = None,
+    eval_steps      = 500,
+    save_steps      = 1000,
+    min_doc_length  = 64,      # skip documents shorter than this
+    dedup           = True,    # deduplicate corpus
+    seed            = 42,
+)</code></pre>
+
+                    <h3>Job Methods</h3>
+                    <table class="docs-table">
+                        <tr>
+                            <th>Method / Property</th>
+                            <th>Description</th>
+                        </tr>
+                        <tr>
+                            <td><code>job.stream(interval=3)</code></td>
+                            <td>Rich live terminal output — blocks until job finishes</td>
+                        </tr>
+                        <tr>
+                            <td><code>job.wait(verbose=True)</code></td>
+                            <td>Block until terminal state; verbose=True uses stream()</td>
+                        </tr>
+                        <tr>
+                            <td><code>job.cancel()</code></td>
+                            <td>Cancel job; unused credits refunded proportionally</td>
+                        </tr>
+                        <tr>
+                            <td><code>job.download("./out")</code></td>
+                            <td>Download trained model files to local directory</td>
+                        </tr>
+                        <tr>
+                            <td><code>job.metrics()</code></td>
+                            <td>Fetch full metrics history (loss, lr, grad_norm …)</td>
+                        </tr>
+                        <tr>
+                            <td><code>job.refresh()</code></td>
+                            <td>Fetch latest job status from server</td>
+                        </tr>
+                        <tr>
+                            <td><code>job.url</code></td>
+                            <td>Dashboard URL for this job</td>
+                        </tr>
+                        <tr>
+                            <td><code>job.id</code></td>
+                            <td>Job ID string</td>
+                        </tr>
+                        <tr>
+                            <td><code>job.status</code></td>
+                            <td>PENDING | ACTIVE | COMPLETED | FAILED | CANCELLED</td>
+                        </tr>
+                        <tr>
+                            <td><code>job.estimated_cost</code></td>
+                            <td>Estimated cost in USD (billing preview)</td>
+                        </tr>
+                    </table>
+                </div>
+
+            </div>
+
+                <!-- Data Security Tab -->
+                <div id="data-security" class="tab-content" style="display: none;">
+
+                    <!-- Hero Banner -->
+                    <div class="security-hero">
+                        <svg class="shield-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                            <path d="M9 12l2 2 4-4"/>
+                        </svg>
+                        <h1>Data Protection & Privacy</h1>
+                        <p class="docs-lead">Enterprise-grade security for sensitive training data. Your proprietary data never leaves your control — mathematically guaranteed.</p>
+                        <div class="hero-badges">
+                            <span class="security-badge security-badge--green">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                                E2E Encrypted
+                            </span>
+                            <span class="security-badge security-badge--blue">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+                                Differential Privacy
+                            </span>
+                            <span class="security-badge security-badge--purple">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+                                Zero-Knowledge
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="alert alert-security">
+                        <strong>Key principle:</strong> In distributed training, your data is split across third-party GPU workers. Elysium's privacy pipeline ensures that even if a worker is compromised, your raw data, credentials, and model IP remain protected.
+                    </div>
+
+                    <!-- Privacy Levels -->
+                    <div class="sec-section-header">
+                        <div class="sec-section-icon sec-section-icon--green">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                        </div>
+                        <h2>Privacy Levels</h2>
+                    </div>
+                    <p>Choose a privacy level when submitting a job. Each level builds cumulatively on the previous one.</p>
+
+                    <div class="tier-cards">
+                        <div class="tier-card tier-card--standard">
+                            <div class="tier-label">Standard</div>
+                            <h3>Base Protection</h3>
+                            <ul class="tier-features">
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    HTTPS transport encryption
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    Dataset encrypted in transit
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    Credentials isolated from worker
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    Standard checkpoint uploads
+                                </li>
+                            </ul>
+                        </div>
+                        <div class="tier-card tier-card--high">
+                            <div class="tier-label">High</div>
+                            <h3>Enterprise Privacy</h3>
+                            <ul class="tier-features">
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    E2E encrypted (X25519 + ChaCha20)
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    Tokenized on master + encrypted
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    Credentials never leave master
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    Gradients encrypted + DP noise
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    AES-256 encrypted worker disk
+                                </li>
+                            </ul>
+                        </div>
+                        <div class="tier-card tier-card--maximum">
+                            <div class="tier-label">Maximum</div>
+                            <h3>Full Isolation</h3>
+                            <ul class="tier-features">
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    E2E + mutual TLS (mTLS)
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    Individual shard encryption
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    Credentials in vault only
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    DP + secure aggregation
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    Secure memory + auto-wipe
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                    Integrity-verified checkpoints
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+
+                    <!-- Credential Isolation -->
+                    <div class="sec-section-header">
+                        <div class="sec-section-icon sec-section-icon--amber">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+                        </div>
+                        <h2>Credential Isolation</h2>
+                    </div>
+                    <p>With <strong>High</strong> or <strong>Maximum</strong> privacy, your HuggingFace tokens, API keys, and other credentials <strong>never leave the master server</strong>.</p>
+
+                    <div class="security-features">
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                            </div>
+                            <h4>Standard Mode</h4>
+                            <p>Worker receives the dataset name and optionally your HF token to download data directly. Best for public datasets.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+                            </div>
+                            <h4>High / Maximum Mode</h4>
+                            <p>Master downloads the dataset, tokenizes it, and sends <strong>only numeric token IDs</strong> to workers. Raw text is never transmitted. Credentials are stripped before dispatch.</p>
+                        </div>
+                    </div>
+
+                    <!-- E2E Encryption -->
+                    <div class="sec-section-header">
+                        <div class="sec-section-icon sec-section-icon--blue">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+                        </div>
+                        <h2>End-to-End Encryption</h2>
+                    </div>
+                    <p>All master-worker communication is encrypted with modern cryptographic primitives.</p>
+
+                    <div class="security-features">
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                            </div>
+                            <h4>X25519 Key Exchange</h4>
+                            <p>Each worker generates an ephemeral X25519 keypair and performs a Diffie-Hellman exchange with the master. Shared secret established without transmitting private keys.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+                            </div>
+                            <h4>ChaCha20-Poly1305 AEAD</h4>
+                            <p>Shared secret derives separate send/receive keys via HKDF. All payloads (datasets, gradients, checkpoints) get confidentiality and integrity protection.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                            </div>
+                            <h4>Replay Protection</h4>
+                            <p>Every encrypted message includes a monotonic sequence counter. Out-of-order or duplicate messages are rejected, preventing replay attacks.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                            </div>
+                            <h4>HKDF Key Derivation</h4>
+                            <p>Each direction (send/receive) uses independently derived keys from the shared secret, preventing key reuse vulnerabilities across channels.</p>
+                        </div>
+                    </div>
+
+                    <h3>Key Exchange Flow</h3>
+                    <div class="key-exchange-diagram">
+                        <pre><code><span style="color:#34D399;font-weight:600;">Worker</span>                                       <span style="color:#60A5FA;font-weight:600;">Master</span>
+  <span style="color:#64748B;">|</span>                                            <span style="color:#64748B;">|</span>
+  <span style="color:#64748B;">|</span>  <span style="color:#94A3B8;">Generate X25519 keypair</span>                  <span style="color:#64748B;">|</span>
+  <span style="color:#64748B;">|</span>  <span style="color:#A78BFA;">POST /api/job/key_exchange</span>               <span style="color:#64748B;">|</span>
+  <span style="color:#64748B;">|</span>  <span style="color:#FBBF24;">{ worker_id, public_key }</span>  <span style="color:#34D399;">-----&gt;</span> <span style="color:#64748B;">|</span>
+  <span style="color:#64748B;">|</span>                                            <span style="color:#64748B;">|</span>  <span style="color:#94A3B8;">Derive shared secret</span>
+  <span style="color:#64748B;">|</span>                                            <span style="color:#64748B;">|</span>  <span style="color:#94A3B8;">Create E2EChannel</span>
+  <span style="color:#64748B;">|</span>  <span style="color:#34D399;">&lt;-----</span>                                   <span style="color:#64748B;">|</span>
+  <span style="color:#64748B;">|</span>  <span style="color:#FBBF24;">{ master_public_key }</span>                    <span style="color:#64748B;">|</span>
+  <span style="color:#64748B;">|</span>                                            <span style="color:#64748B;">|</span>
+  <span style="color:#64748B;">|</span>  <span style="color:#94A3B8;">Derive shared secret</span>                     <span style="color:#64748B;">|</span>
+  <span style="color:#64748B;">|</span>  <span style="color:#94A3B8;">Create E2EChannel</span>                        <span style="color:#64748B;">|</span>
+  <span style="color:#64748B;">|</span>                                            <span style="color:#64748B;">|</span>
+  <span style="color:#64748B;">|</span>  <span style="color:#34D399;">====== All subsequent data ==========</span>  <span style="color:#64748B;">|</span>
+  <span style="color:#64748B;">|</span>  <span style="color:#34D399;">====== encrypted via E2E  ===========</span>  <span style="color:#64748B;">|</span></code></pre>
+                    </div>
+
+                    <!-- Differential Privacy -->
+                    <div class="sec-section-header">
+                        <div class="sec-section-icon sec-section-icon--purple">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+                        </div>
+                        <h2>Differential Privacy (DP-SGD)</h2>
+                    </div>
+                    <p>For <strong>High</strong> and <strong>Maximum</strong> privacy, Elysium applies Differential Privacy to training gradients — a <strong>mathematical guarantee</strong> that no individual data point can be reconstructed.</p>
+
+                    <h3>How It Works</h3>
+                    <div class="docs-steps">
+                        <div class="docs-step">
+                            <div class="docs-step-number">1</div>
+                            <div>
+                                <h3>Gradient Clipping</h3>
+                                <p>Each gradient update is clipped to a maximum L2 norm (default: 1.0). This bounds the sensitivity of any single data point's contribution to the model.</p>
+                            </div>
+                        </div>
+                        <div class="docs-step">
+                            <div class="docs-step-number">2</div>
+                            <div>
+                                <h3>Calibrated Noise Injection</h3>
+                                <p>Gaussian noise is added to clipped gradients. The noise scale is calibrated: <code>sigma = sensitivity * sqrt(2 * ln(1.25/delta)) / epsilon</code>, ensuring each step satisfies (epsilon, delta)-DP.</p>
+                            </div>
+                        </div>
+                        <div class="docs-step">
+                            <div class="docs-step-number">3</div>
+                            <div>
+                                <h3>Privacy Accounting</h3>
+                                <p>A Renyi Differential Privacy (RDP) accountant tracks cumulative privacy budget across all training steps. Training auto-stops if budget is exhausted.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <h3>DP Configuration</h3>
+                    <div class="param-cards">
+                        <div class="param-card">
+                            <div class="param-name">dp_epsilon</div>
+                            <div class="param-default">Default: 8.0</div>
+                            <p>Total privacy budget. Lower = more private, but slower convergence. Values 1-10 are typical for production.</p>
+                        </div>
+                        <div class="param-card">
+                            <div class="param-name">dp_delta</div>
+                            <div class="param-default">Default: 1e-5</div>
+                            <p>Failure probability. Should be smaller than 1/N where N is the dataset size.</p>
+                        </div>
+                        <div class="param-card">
+                            <div class="param-name">dp_max_grad_norm</div>
+                            <div class="param-default">Default: 1.0</div>
+                            <p>Maximum L2 norm for gradient clipping. Higher values preserve more signal but require more noise.</p>
+                        </div>
+                    </div>
+
+                    <div class="alert alert-security">
+                        <strong>Trade-off:</strong> Differential privacy introduces a slight accuracy cost. With epsilon=8.0, expect 1-3% accuracy degradation compared to non-private training. This is the price of mathematically provable privacy.
+                    </div>
+
+                    <!-- Secure Aggregation -->
+                    <div class="sec-section-header">
+                        <div class="sec-section-icon sec-section-icon--red">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                        </div>
+                        <h2>Secure Aggregation</h2>
+                    </div>
+                    <p>In <strong>Maximum</strong> privacy mode, the master uses <strong>Byzantine-robust trimmed mean</strong> aggregation instead of simple averaging.</p>
+
+                    <div class="security-features">
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                            </div>
+                            <h4>Poison Resistance</h4>
+                            <p>Sorts gradients by L2 norm, discards top and bottom 10% (outliers), then averages the trimmed set. Malicious gradients are automatically filtered.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4"/><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+                            </div>
+                            <h4>HMAC Integrity</h4>
+                            <p>Every gradient payload includes an HMAC-SHA256 tag. The master verifies each tag before aggregation, detecting any tampering in transit.</p>
+                        </div>
+                    </div>
+
+                    <!-- Encrypted Storage -->
+                    <div class="sec-section-header">
+                        <div class="sec-section-icon sec-section-icon--green">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/></svg>
+                        </div>
+                        <h2>Encrypted Storage on Workers</h2>
+                    </div>
+                    <p>With <strong>High</strong> or <strong>Maximum</strong> privacy, all data stored on worker disks is encrypted at rest.</p>
+
+                    <div class="security-features">
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+                            </div>
+                            <h4>Per-Job Encryption</h4>
+                            <p>ChaCha20-Poly1305 encryption with per-job derived keys from the HKDF key derivation tree. Each job is cryptographically isolated.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+                            </div>
+                            <h4>Hardware-Bound Keys</h4>
+                            <p>Storage key derived from hardware fingerprint (CPU, GPU UUID, MAC). Encrypted data is unreadable if the disk is moved to another machine.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+                            </div>
+                            <h4>Auto-Wipe</h4>
+                            <p>On job completion or worker disconnect, all data is securely erased: 3-pass overwrite (zeros, ones, random) followed by file deletion.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                            </div>
+                            <h4>Secure Memory (Maximum)</h4>
+                            <p>Cryptographic keys stored in mlock'd pages. <code>VirtualLock</code> (Windows) or <code>mlock</code> + <code>MADV_DONTDUMP</code> (Linux). Keys zeroed immediately after use.</p>
+                        </div>
+                    </div>
+
+                    <!-- Key Management -->
+                    <div class="sec-section-header">
+                        <div class="sec-section-icon sec-section-icon--amber">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                        </div>
+                        <h2>Key Management</h2>
+                    </div>
+                    <p>Hierarchical key derivation tree ensures cryptographic isolation between jobs, workers, and key purposes.</p>
+
+                    <div class="key-tree">
+                        <span class="key-tree-label">Key Hierarchy</span>
+                        <pre><code><span style="color:#FBBF24;font-weight:600;">Master Key</span> <span style="color:#64748B;">(Argon2id derived, hardware-bound)</span>
+<span style="color:#64748B;">|--</span> <span style="color:#34D399;">Identity Key</span> <span style="color:#64748B;">(Ed25519 signing, rotated every 24h)</span>
+<span style="color:#64748B;">|--</span> <span style="color:#60A5FA;">Exchange Key</span> <span style="color:#64748B;">(X25519, rotated per-session)</span>
+<span style="color:#64748B;">`--</span> <span style="color:#A78BFA;">Job Key</span> <span style="color:#64748B;">(derived per job via HKDF)</span>
+    <span style="color:#64748B;">|--</span> <span style="color:#F87171;">Gradient Key</span> <span style="color:#64748B;">(rotated every 1000 steps or 1h)</span>
+    <span style="color:#64748B;">|--</span> <span style="color:#F87171;">Checkpoint Key</span> <span style="color:#64748B;">(per job)</span>
+    <span style="color:#64748B;">`--</span> <span style="color:#F87171;">Storage Key</span> <span style="color:#64748B;">(per job, hardware-bound)</span></code></pre>
+                    </div>
+
+                    <div class="security-features">
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+                            </div>
+                            <h4>Key Isolation</h4>
+                            <p>Each job gets its own derived key. Compromising one job's key does not expose any other job's data.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                            </div>
+                            <h4>Automatic Rotation</h4>
+                            <p>Background thread rotates keys by policy: gradient keys every 1000 uses, identity keys every 24h, master key every 30 days.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M16 16s-1.5-2-4-2-4 2-4 2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+                            </div>
+                            <h4>Zero-Knowledge</h4>
+                            <p>Master derives worker-specific keys from stable paths (not timestamps), so both sides independently compute the same key without transmitting it.</p>
+                        </div>
+                    </div>
+
+                    <!-- Cryptographic Primitives -->
+                    <div class="sec-section-header">
+                        <div class="sec-section-icon sec-section-icon--blue">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                        </div>
+                        <h2>Cryptographic Primitives</h2>
+                    </div>
+
+                    <table class="crypto-table">
+                        <thead>
+                            <tr>
+                                <th>Purpose</th>
+                                <th>Algorithm</th>
+                                <th>Why This Choice</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Signing</td>
+                                <td><span class="algo-name">Ed25519</span></td>
+                                <td>Faster than ECDSA, constant-time, no timing attacks</td>
+                            </tr>
+                            <tr>
+                                <td>Key exchange</td>
+                                <td><span class="algo-name">X25519</span></td>
+                                <td>Modern ECDH, safe curve, 32-byte keys</td>
+                            </tr>
+                            <tr>
+                                <td>Encryption</td>
+                                <td><span class="algo-name">ChaCha20-Poly1305</span></td>
+                                <td>AEAD, faster than AES on consumer CPUs without AES-NI</td>
+                            </tr>
+                            <tr>
+                                <td>Hashing</td>
+                                <td><span class="algo-name">BLAKE3</span></td>
+                                <td>4x faster than SHA-256, with BLAKE2b fallback</td>
+                            </tr>
+                            <tr>
+                                <td>Key derivation</td>
+                                <td><span class="algo-name">HKDF-SHA256 / Argon2id</span></td>
+                                <td>HKDF for fast derivation, Argon2id for GPU-resistant hashing</td>
+                            </tr>
+                            <tr>
+                                <td>Integrity</td>
+                                <td><span class="algo-name">HMAC-SHA256</span></td>
+                                <td>Gradient tampering detection</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <!-- API Reference -->
+                    <div class="sec-section-header">
+                        <div class="sec-section-icon sec-section-icon--green">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                        </div>
+                        <h2>API Reference</h2>
+                    </div>
+
+                    <div class="api-endpoint">
+                        <span class="method post">POST</span>
+                        <span class="url">/api/job/key_exchange</span>
+                    </div>
+                    <p>X25519 key exchange to establish E2E channel. Send <code>worker_id</code> and <code>public_key</code> (hex). Returns <code>master_public_key</code>.</p>
+
+                    <div class="api-endpoint">
+                        <span class="method get">GET</span>
+                        <span class="url">/api/job/privacy_info</span>
+                    </div>
+                    <p>Get the privacy configuration for the current job (level, DP params, encryption status).</p>
+
+                    <div class="api-endpoint">
+                        <span class="method get">GET</span>
+                        <span class="url">/api/job/encryption_key</span>
+                    </div>
+                    <p>Get symmetric encryption key for the current job (legacy endpoint, requires worker auth).</p>
+
+                    <!-- Usage -->
+                    <div class="sec-section-header">
+                        <div class="sec-section-icon sec-section-icon--green">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                        </div>
+                        <h2>Selecting Privacy Level</h2>
+                    </div>
+                    <p>Set the <code>privacy_level</code> parameter when creating a training job via the dashboard or API:</p>
+
+                    <pre><code class="language-python">import els
+
+els.configure(api_key="els-your-key")
+
+# Via SDK
+job = els.create_job(
+    model="meta-llama/Meta-Llama-3-8B",
+    dataset="my-private-dataset",
+    privacy_level="high",      # "standard", "high", or "maximum"
+    dp_epsilon=8.0,             # Optional: privacy budget
+    dp_delta=1e-5,              # Optional: failure probability
+    dp_max_grad_norm=1.0        # Optional: gradient clipping norm
+)</code></pre>
+
+                    <pre><code class="language-bash"># Via REST API
+curl -X POST https://api.elysium.ai/api/client/jobs \
+  -H "Authorization: Bearer els-your-key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "meta-llama/Meta-Llama-3-8B",
+    "dataset": "my-private-dataset",
+    "privacy_level": "maximum",
+    "dp_epsilon": 4.0,
+    "dp_delta": 1e-6
+  }'</code></pre>
+
+                    <!-- Compliance -->
+                    <div class="sec-section-header">
+                        <div class="sec-section-icon sec-section-icon--blue">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12l2 2 4-4"/><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+                        </div>
+                        <h2>Compliance & Certifications</h2>
+                    </div>
+
+                    <!-- Privacy Controls Summary -->
+                    <div class="sec-section-header" style="margin-top: 2rem;">
+                        <div class="sec-section-icon sec-section-icon--green">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                        </div>
+                        <h2>Privacy Controls Overview</h2>
+                    </div>
+
+                    <div class="security-features" style="margin-bottom: 2rem;">
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+                            </div>
+                            <h4>AES-256 Client-Side Encryption</h4>
+                            <p>All training data is encrypted on your machine before upload using AES-256. Encryption keys are generated and stored locally — Elysium servers never see your raw data.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+                            </div>
+                            <h4>Auto-Wipe After Job Completion</h4>
+                            <p>When a training job completes or a worker disconnects, all data is irreversibly wiped from participating nodes: 3-pass overwrite (zeros, ones, random) followed by file deletion. No residual data persists.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                            </div>
+                            <h4>Data Residency</h4>
+                            <p>Select which geographic regions can process your training jobs. Jobs are only dispatched to nodes in your approved regions, giving you control over data sovereignty. EU-only option on the roadmap.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                            </div>
+                            <h4>Audit Logs</h4>
+                            <p>Every compute event is logged with timestamps, hardware IDs, and job metadata. Full audit trail accessible from your dashboard — know exactly which hardware processed your workload, when, and for how long.</p>
+                        </div>
+                    </div>
+
+                    <div class="compliance-grid">
+                        <div class="compliance-card">
+                            <div class="compliance-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                            </div>
+                            <span class="compliance-status compliance-status--progress">In Progress</span>
+                            <h4>SOC 2 Type II</h4>
+                            <p>All security controls documented and auditable. Certification underway.</p>
+                        </div>
+                        <div class="compliance-card">
+                            <div class="compliance-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                            </div>
+                            <span class="compliance-status compliance-status--progress">Planned</span>
+                            <h4>GDPR</h4>
+                            <p>Data minimization by design. Workers never access raw PII with High/Maximum privacy. Auto-wipe ensures no retention.</p>
+                        </div>
+                        <div class="compliance-card">
+                            <div class="compliance-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                            </div>
+                            <span class="compliance-status compliance-status--ready">Compatible</span>
+                            <h4>HIPAA</h4>
+                            <p>Maximum privacy with E2E encryption + DP meets technical safeguards for protected health information (PHI).</p>
+                        </div>
+                    </div>
+
+                </div>
+
+            <!-- Billing Tab -->
+            <div id="billing" class="tab-content" style="display: none;">
+                <h1>Billing & Credits</h1>
+                <p>Elysium uses a transparent "Pay-for-Compute" model.</p>
+
+                <h3>Pricing Tiers</h3>
+                <table class="docs-table">
+                    <tr>
+                        <th>Plan</th>
+                        <th>Rate / GPU-Hour</th>
+                        <th>Features</th>
+                    </tr>
+                    <tr>
+                        <td>Free</td>
+                        <td>$0.75</td>
+                        <td>Standard Queue</td>
+                    </tr>
+                    <tr>
+                        <td>Pro</td>
+                        <td>$0.50</td>
+                        <td>Priority Queue, 8-bit Quantization</td>
+                    </tr>
+                    <tr>
+                        <td>Enterprise</td>
+                        <td>$0.40</td>
+                        <td>Dedicated Coordinators, SLA</td>
+                    </tr>
+                </table>
+            </div>
+
+    </div>
+    </main>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer docs-footer">
+        <div class="container">
+            <div class="footer-bottom" style="border-top: none; padding-top: 0;">
+                <p>© 2026 Elysium Network. All rights reserved.</p>
+                <div class="footer-legal">
+                    <a href="privacy.html">Privacy Policy</a>
+                    <a href="terms.html">Terms of Service</a>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <link rel="stylesheet" href="css/resources.css">
+    <script src="js/main.js"></script>
+    <script>
+        <!-- ... (script content) ... -->
+    </script>
+
+    <!-- Resources Hub Modal -->
+    <div id="resources-modal" class="modal-overlay">
+        <!-- ... (full resources modal HTML) ... -->
+    </div>
+
+    <!-- Solutions Modal -->
+    <div id="solutions-modal" class="modal-overlay">
+        <!-- ... (full solutions modal HTML) ... -->
+    </div>
+    <script src="js/resources.js"></script>
+</body>
+<script>
+    // Tab Switching Logic
+    function switchTab(tabId) {
+        // Hide all tabs
+        document.querySelectorAll('.tab-content').forEach(el => el.style.display = 'none');
+        document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+
+        // Show target tab
+        const target = document.getElementById(tabId);
+        if (target) {
+            target.style.display = 'block';
+            target.classList.add('active');
+        }
+
+        // Update Sidebar
+        document.querySelectorAll('.tab-link').forEach(el => el.classList.remove('active'));
+        const link = document.querySelector(`.tab-link[data-tab="${tabId}"]`);
+        if (link) link.classList.add('active');
+
+        // Scroll to top
+        window.scrollTo(0, 0);
+    }
+
+    // Event Listeners
+    document.querySelectorAll('.tab-link').forEach(link => {
+        link.addEventListener('click', (e) => {
+            e.preventDefault();
+            const tabId = link.getAttribute('data-tab');
+            switchTab(tabId);
+        });
+    });
+
+    // Deep linking (e.g. docs.html#python-sdk)
+    window.addEventListener('load', () => {
+        const hash = window.location.hash.substring(1);
+        if (hash && document.getElementById(hash)) {
+            switchTab(hash);
+        }
+    });
+</script>
+</body>
+
+</html>

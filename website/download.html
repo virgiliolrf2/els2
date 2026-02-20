@@ -1,0 +1,1498 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Download Elysium Node | Earn from Your GPU</title>
+    <meta name="description" content="Monetize your idle GPU compute by joining the Elysium network. Secure, sandboxed, and verified. Automatic payouts every week.">
+    <meta property="og:title" content="Download Elysium Node - Earn from Your GPU">
+    <meta property="og:description" content="Monetize your idle GPU compute by joining the Elysium network.">
+    <meta property="og:url" content="https://elysium.ai/download.html">
+    <meta property="og:type" content="website">
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap" as="style">
+    <link rel="stylesheet" href="css/main.css">
+    <link rel="stylesheet" href="css/pages.css">
+    <link rel="stylesheet" href="css/resources.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Elysium Node Client",
+        "operatingSystem": "Windows, macOS, Linux",
+        "applicationCategory": "DeveloperApplication",
+        "description": "Monetize your idle GPU compute by joining the Elysium distributed AI training network.",
+        "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "USD"
+        }
+    }
+    </script>
+    <style>
+        /* ── Animations ───────────────────────────────────── */
+        .reveal {
+            opacity: 0;
+            transform: translateY(24px);
+            transition: opacity 0.65s cubic-bezier(0.4,0,0.2,1), transform 0.65s cubic-bezier(0.4,0,0.2,1);
+        }
+        .reveal.visible { opacity: 1; transform: translateY(0); }
+        .reveal-delay-1 { transition-delay: 0.1s; }
+        .reveal-delay-2 { transition-delay: 0.2s; }
+        .reveal-delay-3 { transition-delay: 0.3s; }
+
+        /* ── Hero ─────────────────────────────────────────── */
+        .dl-hero {
+            padding: 140px 0 80px;
+            background:
+                radial-gradient(ellipse 70% 40% at 50% -5%, rgba(16, 185, 129, 0.07), transparent),
+                var(--color-gray-900);
+            text-align: center;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .dl-hero::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background-image:
+                linear-gradient(rgba(255,255,255,0.016) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255,255,255,0.016) 1px, transparent 1px);
+            background-size: 56px 56px;
+            mask-image: linear-gradient(to bottom, black 30%, transparent 100%);
+            -webkit-mask-image: linear-gradient(to bottom, black 30%, transparent 100%);
+            pointer-events: none;
+        }
+
+        .dl-hero .container { position: relative; z-index: 1; }
+
+        .dl-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 5px 14px;
+            background: rgba(16, 185, 129, 0.08);
+            border: 1px solid rgba(16, 185, 129, 0.2);
+            border-radius: 999px;
+            color: var(--color-accent);
+            font-size: 0.8rem;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            margin-bottom: 1.5rem;
+        }
+
+        .dl-badge-dot {
+            width: 6px;
+            height: 6px;
+            background: var(--color-accent);
+            border-radius: 50%;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(0.8); }
+        }
+
+        .dl-title {
+            font-size: clamp(2.4rem, 6vw, 4rem);
+            font-weight: 900;
+            line-height: 1.08;
+            letter-spacing: -0.04em;
+            color: var(--color-white);
+            margin-bottom: 1.25rem;
+        }
+
+        .dl-subtitle {
+            font-size: 1.1rem;
+            color: var(--color-gray-400);
+            max-width: 520px;
+            margin: 0 auto 2.5rem;
+            line-height: 1.65;
+        }
+
+        /* ── Download Card ────────────────────────────────── */
+        .dl-main-card {
+            background: var(--color-gray-800);
+            border: 1px solid var(--color-gray-700);
+            border-radius: 1.25rem;
+            padding: 2.5rem;
+            max-width: 460px;
+            margin: 0 auto;
+            box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.45);
+            transition: border-color 0.2s;
+        }
+
+        .dl-main-card:hover {
+            border-color: rgba(16, 185, 129, 0.3);
+        }
+
+        .dl-platform-tabs {
+            display: inline-flex;
+            background: var(--color-gray-900);
+            padding: 4px;
+            border-radius: 999px;
+            margin-bottom: 1.75rem;
+            border: 1px solid var(--color-gray-700);
+        }
+
+        .tab-btn {
+            background: none;
+            border: none;
+            color: var(--color-gray-500);
+            padding: 7px 18px;
+            cursor: pointer;
+            font-weight: 500;
+            font-size: 0.875rem;
+            border-radius: 999px;
+            transition: all 0.15s;
+            font-family: inherit;
+        }
+
+        .tab-btn.active {
+            background: var(--color-accent);
+            color: var(--color-gray-950);
+            font-weight: 700;
+        }
+
+        .tab-btn:hover:not(.active) {
+            color: var(--color-gray-300);
+        }
+
+        .install-content { text-align: center; }
+
+        .dl-platform-icon {
+            width: 52px;
+            height: 52px;
+            border-radius: 0.875rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 1rem;
+        }
+
+        .dl-primary-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            width: 100%;
+            background: var(--color-accent);
+            color: var(--color-gray-950);
+            font-weight: 700;
+            font-size: 1rem;
+            padding: 14px;
+            border-radius: 0.75rem;
+            transition: all 0.2s;
+            box-shadow: 0 4px 20px rgba(16, 185, 129, 0.25);
+            text-decoration: none;
+            font-family: inherit;
+            border: none;
+            cursor: pointer;
+        }
+
+        .dl-primary-btn:hover {
+            background: var(--color-accent-light);
+            box-shadow: 0 8px 28px rgba(16, 185, 129, 0.35);
+            transform: translateY(-2px);
+        }
+
+        .dl-meta {
+            margin-top: 0.875rem;
+            font-size: 0.75rem;
+            color: var(--color-gray-600);
+            display: flex;
+            justify-content: center;
+            gap: 1rem;
+            flex-wrap: wrap;
+        }
+
+        .dl-meta span {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .dl-meta .check { color: var(--color-accent); }
+
+        .dl-secondary-links {
+            margin-top: 1.5rem;
+            padding-top: 1.25rem;
+            border-top: 1px solid var(--color-gray-700);
+            display: flex;
+            justify-content: center;
+            gap: 1.5rem;
+        }
+
+        .dl-link {
+            color: var(--color-gray-500);
+            font-size: 0.8rem;
+            text-decoration: none;
+            transition: color 0.2s;
+        }
+
+        .dl-link:hover { color: var(--color-gray-300); }
+
+        .code-block {
+            background: var(--color-gray-950);
+            border: 1px solid var(--color-gray-700);
+            padding: 13px 16px;
+            border-radius: 0.625rem;
+            font-family: 'JetBrains Mono', 'Courier New', monospace;
+            color: var(--color-accent);
+            margin-top: 1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.825rem;
+            text-align: left;
+            gap: 1rem;
+        }
+
+        .code-block code { flex: 1; word-break: break-all; }
+
+        .copy-icon-btn {
+            color: var(--color-gray-600);
+            padding: 4px;
+            cursor: pointer;
+            border: none;
+            background: none;
+            transition: color 0.15s;
+            font-size: 1rem;
+            flex-shrink: 0;
+        }
+
+        .copy-icon-btn:hover { color: var(--color-gray-400); }
+
+        .platform-note {
+            font-size: 0.78rem;
+            color: var(--color-gray-600);
+            margin-bottom: 1rem;
+        }
+
+        .verify-note {
+            font-size: 0.72rem;
+            color: var(--color-gray-600);
+            margin-top: 0.75rem;
+        }
+
+        /* ── How it Works ─────────────────────────────────── */
+        .how-section {
+            padding: var(--space-24) 0;
+            border-top: 1px solid var(--color-gray-800);
+        }
+
+        .how-steps {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 1px;
+            margin-top: 3rem;
+            background: var(--color-gray-800);
+            border: 1px solid var(--color-gray-800);
+            border-radius: 1rem;
+            overflow: hidden;
+        }
+
+        .how-step {
+            background: var(--color-gray-900);
+            padding: 2rem;
+            transition: background 0.2s;
+            position: relative;
+        }
+
+        .how-step:hover { background: var(--color-gray-800); }
+
+        .how-step-num {
+            font-size: 0.65rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.12em;
+            color: var(--color-accent);
+            margin-bottom: 1rem;
+        }
+
+        .how-step-icon {
+            width: 44px;
+            height: 44px;
+            background: rgba(16, 185, 129, 0.1);
+            border-radius: 0.625rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--color-accent);
+            margin-bottom: 1rem;
+        }
+
+        .how-step-title {
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--color-white);
+            margin-bottom: 0.5rem;
+        }
+
+        .how-step-desc {
+            font-size: 0.85rem;
+            color: var(--color-gray-400);
+            line-height: 1.6;
+        }
+
+        /* ── Calculator ───────────────────────────────────── */
+        .calculator-section {
+            padding: var(--space-24) 0;
+            border-top: 1px solid var(--color-gray-800);
+        }
+
+        .calc-header {
+            text-align: center;
+            margin-bottom: 2.5rem;
+        }
+
+        .calc-header h2 {
+            font-size: clamp(1.5rem, 3vw, 2rem);
+            font-weight: 800;
+            letter-spacing: -0.03em;
+            color: var(--color-white);
+            margin-bottom: 0.375rem;
+        }
+
+        .calc-header p {
+            font-size: 0.875rem;
+            color: var(--color-gray-500);
+        }
+
+        .calc-grid {
+            display: grid;
+            grid-template-columns: 1fr 1px 1fr;
+            gap: 0;
+            border: 1px solid var(--color-gray-700);
+            border-radius: 1rem;
+            overflow: hidden;
+        }
+
+        .calc-inputs-panel {
+            background: var(--color-gray-800);
+            padding: 2rem;
+        }
+
+        .calc-divider {
+            background: var(--color-gray-700);
+        }
+
+        .calc-result-panel {
+            background: var(--color-gray-800);
+            padding: 2rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            position: relative;
+        }
+
+        .calc-input-row {
+            margin-bottom: 1.5rem;
+        }
+
+        .calc-input-row:last-of-type { margin-bottom: 0; }
+
+        .calc-input-row label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-weight: 600;
+            color: var(--color-gray-400);
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+        }
+
+        .calc-select {
+            width: 100%;
+            padding: 10px 12px;
+            background: var(--color-gray-900);
+            border: 1px solid var(--color-gray-700);
+            border-radius: 0.5rem;
+            color: var(--color-white);
+            font-size: 0.875rem;
+            outline: none;
+            transition: border-color 0.2s;
+            font-family: inherit;
+            cursor: pointer;
+        }
+
+        .calc-select:focus { border-color: var(--color-accent); }
+
+        .calc-range-wrap {
+            display: flex;
+            align-items: center;
+            gap: 0.875rem;
+        }
+
+        .calc-range {
+            flex: 1;
+            -webkit-appearance: none;
+            appearance: none;
+            height: 4px;
+            border-radius: 999px;
+            background: var(--color-gray-700);
+            outline: none;
+            cursor: pointer;
+        }
+
+        .calc-range::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: var(--color-accent);
+            cursor: pointer;
+            box-shadow: 0 0 0 3px rgba(16,185,129,0.2);
+        }
+
+        .calc-range::-moz-range-thumb {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: var(--color-accent);
+            cursor: pointer;
+            border: none;
+        }
+
+        .calc-range-val {
+            font-size: 0.875rem;
+            font-weight: 700;
+            color: var(--color-white);
+            min-width: 72px;
+            text-align: right;
+        }
+
+        .calc-enterprise-note {
+            font-size: 0.7rem;
+            color: var(--color-gray-600);
+            margin: 0.25rem 0 0.5rem;
+            line-height: 1.5;
+        }
+
+        .calc-enterprise-note a {
+            color: var(--color-accent);
+            text-decoration: none;
+        }
+
+        .calc-enterprise-note a:hover {
+            text-decoration: underline;
+        }
+
+        .calc-disclaimer {
+            font-size: 0.7rem;
+            color: var(--color-gray-700);
+            line-height: 1.5;
+            margin-top: 1.5rem;
+            padding-top: 1.25rem;
+            border-top: 1px solid var(--color-gray-700);
+        }
+
+        .result-label {
+            font-size: 0.65rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.12em;
+            color: var(--color-gray-500);
+            margin-bottom: 0.875rem;
+        }
+
+        .result-amount {
+            font-size: clamp(3rem, 6vw, 4.5rem);
+            font-weight: 900;
+            color: var(--color-accent);
+            line-height: 1;
+            letter-spacing: -0.04em;
+            margin-bottom: 0.875rem;
+        }
+
+        .result-breakdown {
+            font-size: 0.72rem;
+            color: var(--color-gray-600);
+            font-family: 'JetBrains Mono', monospace;
+            margin-bottom: 1rem;
+        }
+
+        .result-note {
+            font-size: 0.68rem;
+            color: var(--color-gray-700);
+            padding: 4px 12px;
+            border: 1px solid var(--color-gray-700);
+            border-radius: 999px;
+        }
+
+        /* ── Value Props ──────────────────────────────────── */
+        .value-section {
+            padding: var(--space-24) 0;
+            border-top: 1px solid var(--color-gray-800);
+        }
+
+        .value-props-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 3rem;
+            margin-top: 3rem;
+        }
+
+        .prop-item {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            text-align: left;
+        }
+
+        .prop-icon {
+            width: 48px;
+            height: 48px;
+            background: rgba(16, 185, 129, 0.1);
+            border: 1px solid rgba(16, 185, 129, 0.15);
+            border-radius: 0.75rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 1.25rem;
+            color: var(--color-accent);
+        }
+
+        .prop-title {
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--color-white);
+            margin-bottom: 0.5rem;
+        }
+
+        .prop-desc {
+            font-size: 0.875rem;
+            color: var(--color-gray-400);
+            line-height: 1.65;
+        }
+
+        /* ── Security Section ─────────────────────────────── */
+        .security-section {
+            padding: var(--space-24) 0;
+            border-top: 1px solid var(--color-gray-800);
+        }
+
+        .security-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 1rem;
+            margin-top: 3rem;
+        }
+
+        .security-item {
+            background: var(--color-gray-800);
+            border: 1px solid var(--color-gray-700);
+            border-radius: 0.875rem;
+            padding: 1.5rem;
+            display: flex;
+            gap: 1rem;
+            align-items: flex-start;
+            transition: border-color 0.2s;
+        }
+
+        .security-item:hover { border-color: rgba(16,185,129,0.25); }
+
+        .security-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 0.625rem;
+            background: rgba(16, 185, 129, 0.08);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--color-accent);
+            flex-shrink: 0;
+        }
+
+        .security-icon svg { width: 20px; height: 20px; }
+
+        .security-title {
+            font-size: 0.925rem;
+            font-weight: 700;
+            color: var(--color-white);
+            margin-bottom: 0.375rem;
+        }
+
+        .security-desc {
+            font-size: 0.825rem;
+            color: var(--color-gray-400);
+            line-height: 1.6;
+        }
+
+        /* ── FAQ ──────────────────────────────────────────── */
+        .faq-section {
+            padding: var(--space-24) 0;
+            border-top: 1px solid var(--color-gray-800);
+        }
+
+        .faq-list {
+            max-width: 760px;
+            margin: 2.5rem auto 0;
+        }
+
+        .faq-item {
+            border: 1px solid var(--color-gray-700);
+            border-radius: 0.75rem;
+            margin-bottom: 0.625rem;
+            overflow: hidden;
+            background: var(--color-gray-800);
+        }
+
+        .faq-item-btn {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            padding: 1.25rem 1.5rem;
+            background: none;
+            border: none;
+            text-align: left;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: var(--color-gray-200);
+            transition: color 0.15s;
+        }
+
+        .faq-item-btn:hover { color: var(--color-white); }
+
+        .faq-item-btn.open { color: var(--color-white); }
+
+        .faq-chevron {
+            width: 18px;
+            height: 18px;
+            color: var(--color-gray-500);
+            flex-shrink: 0;
+            transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), color 0.15s;
+        }
+
+        .faq-item-btn.open .faq-chevron {
+            transform: rotate(180deg);
+            color: var(--color-accent);
+        }
+
+        .faq-answer {
+            overflow: hidden;
+            max-height: 0;
+            transition: max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .faq-answer.open { max-height: 300px; }
+
+        .faq-answer-inner {
+            padding: 0 1.5rem 1.25rem;
+            color: var(--color-gray-400);
+            line-height: 1.7;
+            font-size: 0.875rem;
+            border-top: 1px solid var(--color-gray-700);
+            padding-top: 1rem;
+        }
+
+        /* ── Responsive ───────────────────────────────────── */
+        @media (max-width: 1024px) {
+            .how-steps { grid-template-columns: 1fr; }
+            .value-props-grid { grid-template-columns: 1fr; gap: 2rem; }
+        }
+
+        @media (max-width: 768px) {
+            .dl-main-card { padding: 1.75rem 1.25rem; }
+            .calc-grid { grid-template-columns: 1fr; }
+            .calc-divider { width: 100%; height: 1px; }
+            .security-grid { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- Navigation -->
+    <nav class="nav" id="nav">
+        <div class="nav-container">
+            <a href="index.html" class="nav-logo">
+                <img src="assets/favicon.svg" alt="Elysium" class="nav-logo-img">
+                <span class="nav-logo-text">Elysium</span>
+            </a>
+
+            <div class="nav-links hidden md:flex gap-6" id="nav-links">
+                <a href="tcc.html" class="nav-link">Calculator</a>
+                <a href="pricing.html" class="nav-link">Pricing</a>
+                <a href="download.html" class="nav-link active">Downloads</a>
+                <a href="solutions.html" class="nav-link">Solutions</a>
+                <a href="docs.html" class="nav-link open-resources">Resources</a>
+                <a href="aboutels.html" class="nav-link">About</a>
+            </div>
+
+            <div class="nav-actions">
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-ghost">Sign In</a>
+                <a href="javascript:void(0)" onclick="window.location.href=Elysium.getApiBase()+'/client/login'" class="btn btn-primary">Start Training</a>
+            </div>
+
+            <button class="nav-toggle" id="nav-toggle" aria-label="Toggle menu">
+                <span></span><span></span><span></span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- ── HERO ──────────────────────────────────────────────── -->
+    <section class="dl-hero">
+        <div class="container">
+            <div class="dl-badge">
+                <span class="dl-badge-dot"></span>
+                Beta Network · Node Client v1.0.4
+            </div>
+
+            <h1 class="dl-title">
+                Your GPU is idle.<br>
+                <span style="color: var(--color-accent);">It should be earning.</span>
+            </h1>
+            <p class="dl-subtitle">
+                Install the Elysium Node Client and contribute spare compute to AI training jobs.
+                Earn automatic weekly payouts — your data never leaves your machine.
+            </p>
+
+            <!-- Download Card -->
+            <div class="dl-main-card">
+                <div style="text-align: center; margin-bottom: 0;">
+                    <div class="dl-platform-tabs">
+                        <button class="tab-btn active" onclick="switchTab('win')">Windows</button>
+                        <button class="tab-btn" onclick="switchTab('linux')">Linux</button>
+                        <button class="tab-btn" onclick="switchTab('docker')">Docker</button>
+                    </div>
+                </div>
+
+                <!-- Windows -->
+                <div id="tab-win" class="install-content">
+                    <div class="dl-platform-icon" style="background: rgba(16,185,129,0.08); color: var(--color-accent);">
+                        <svg viewBox="0 0 24 24" fill="currentColor" width="26" height="26">
+                            <path d="M3 12V6.75l6-.75v6H3zm7-6.9v6.9h8V3l-8 2.1zM3 13h6v5.75l-6-.75V13zm7 0v6.9l8 2.1V13.2l-8-.2z"/>
+                        </svg>
+                    </div>
+                    <div class="platform-note">Windows 10 / 11 · 64-bit · v1.0.4 · 142 MB</div>
+
+                    <a href="downloads/ElysiumNode.exe" class="dl-primary-btn" download>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18">
+                            <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                        </svg>
+                        Download for Windows
+                    </a>
+
+                    <div class="dl-meta">
+                        <span>
+                            <svg class="check" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                            Digitally Signed
+                        </span>
+                        <span>
+                            <svg class="check" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                            VirusTotal Clean
+                        </span>
+                        <span>SHA-256 verified</span>
+                    </div>
+                </div>
+
+                <!-- Linux -->
+                <div id="tab-linux" class="install-content" style="display: none;">
+                    <div class="dl-platform-icon" style="background: rgba(249,115,22,0.1); color: #FB923C;">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="26" height="26">
+                            <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/>
+                        </svg>
+                    </div>
+                    <div class="platform-note">Ubuntu 20.04+ · Debian 11+ · NVIDIA Driver 535+</div>
+                    <div class="code-block">
+                        <code>curl -sSL install.elysium.ai | bash</code>
+                        <button class="copy-icon-btn" onclick="copyCode('curl -sSL install.elysium.ai | bash', this)" title="Copy">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+                        </button>
+                    </div>
+                    <div class="verify-note">Verify the script at <span style="color: var(--color-gray-500);">install.elysium.ai/verify</span> before running.</div>
+                </div>
+
+                <!-- Docker -->
+                <div id="tab-docker" class="install-content" style="display: none;">
+                    <div class="dl-platform-icon" style="background: rgba(6,182,212,0.1); color: #22D3EE;">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="26" height="26">
+                            <path d="M3 10h2M8 10h2M13 10h2M8 5h2M13 5h2M13 15h2M18 10h2"/><rect x="3" y="7" width="18" height="6" rx="1"/>
+                        </svg>
+                    </div>
+                    <div class="platform-note">Requires NVIDIA Container Toolkit · Docker 20.10+</div>
+                    <div class="code-block">
+                        <code>docker run --gpus all elysium/node</code>
+                        <button class="copy-icon-btn" onclick="copyCode('docker run --gpus all elysium/node', this)" title="Copy">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="dl-secondary-links">
+                    <a href="#changelog" class="dl-link">Release Notes</a>
+                    <a href="#verify" class="dl-link">Verify Signature</a>
+                    <a href="docs.html" class="dl-link">Documentation</a>
+                </div>
+            </div>
+
+            <p style="font-size: 0.75rem; color: var(--color-gray-700); margin-top: 1.25rem;">
+                Requires NVIDIA GPU · 8 GB+ VRAM · Free to run
+            </p>
+        </div>
+    </section>
+
+    <!-- ── HOW IT WORKS ──────────────────────────────────────── -->
+    <section class="how-section reveal">
+        <div class="container">
+            <div class="text-center">
+                <div class="section-badge">HOW IT WORKS</div>
+                <h2 class="section-title">Up and earning in three steps</h2>
+            </div>
+
+            <div class="how-steps">
+                <div class="how-step reveal reveal-delay-1">
+                    <div class="how-step-num">Step 01</div>
+                    <div class="how-step-icon">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                        </svg>
+                    </div>
+                    <div class="how-step-title">Install the Node Client</div>
+                    <div class="how-step-desc">
+                        Download and run the installer. Create your operator account and connect your wallet
+                        for payouts. Takes under 5 minutes.
+                    </div>
+                </div>
+
+                <div class="how-step reveal reveal-delay-2">
+                    <div class="how-step-num">Step 02</div>
+                    <div class="how-step-icon">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="3"/><path d="M19.07 4.93A10 10 0 003.05 16.9M12 2v2M12 20v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M2 12h2M20 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+                        </svg>
+                    </div>
+                    <div class="how-step-title">Set Your Limits</div>
+                    <div class="how-step-desc">
+                        Configure GPU power target (default 80% TDP), availability hours, and auto-pause
+                        thresholds. The node respects your workload — always.
+                    </div>
+                </div>
+
+                <div class="how-step reveal reveal-delay-3">
+                    <div class="how-step-num">Step 03</div>
+                    <div class="how-step-icon">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/>
+                        </svg>
+                    </div>
+                    <div class="how-step-title">Earn Every Week</div>
+                    <div class="how-step-desc">
+                        Compute is matched to training jobs automatically. Verified contributions
+                        are paid out every Monday — no minimum threshold.
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── CALCULATOR ────────────────────────────────────────── -->
+    <section class="calculator-section reveal">
+        <div class="container">
+            <div class="calc-header">
+                <h2>Estimate your monthly earnings</h2>
+                <p>Based on current network demand and GPU spot prices. Actual results vary.</p>
+            </div>
+
+            <div class="calc-grid">
+                <!-- Inputs -->
+                <div class="calc-inputs-panel">
+                    <div class="calc-input-row">
+                        <label for="gpu">GPU Model</label>
+                        <select class="calc-select" id="gpu">
+                            <optgroup label="RTX 50-Series">
+                                <option value="0.40">NVIDIA RTX 5090</option>
+                                <option value="0.30">NVIDIA RTX 5080</option>
+                                <option value="0.19">NVIDIA RTX 5070</option>
+                            </optgroup>
+                            <optgroup label="RTX 40-Series">
+                                <option value="0.28" selected>NVIDIA RTX 4090</option>
+                                <option value="0.22">NVIDIA RTX 4080 Super</option>
+                                <option value="0.20">NVIDIA RTX 4080</option>
+                                <option value="0.17">NVIDIA RTX 4070 Ti Super</option>
+                                <option value="0.15">NVIDIA RTX 4070 Ti</option>
+                                <option value="0.13">NVIDIA RTX 4070 Super</option>
+                                <option value="0.11">NVIDIA RTX 4070</option>
+                                <option value="0.09">NVIDIA RTX 4060 Ti</option>
+                                <option value="0.07">NVIDIA RTX 4060</option>
+                            </optgroup>
+                            <optgroup label="RTX 30-Series">
+                                <option value="0.22">NVIDIA RTX 3090 Ti</option>
+                                <option value="0.20">NVIDIA RTX 3090</option>
+                                <option value="0.17">NVIDIA RTX 3080 Ti</option>
+                                <option value="0.15">NVIDIA RTX 3080</option>
+                                <option value="0.13">NVIDIA RTX 3070 Ti</option>
+                                <option value="0.11">NVIDIA RTX 3070</option>
+                                <option value="0.09">NVIDIA RTX 3060 Ti</option>
+                                <option value="0.07">NVIDIA RTX 3060</option>
+                            </optgroup>
+                        </select>
+                    </div>
+
+                    <p class="calc-enterprise-note">
+                        Running datacenter GPUs (H100, A100)?
+                        <a href="contact.html">Contact us</a> for custom operator rates.
+                    </p>
+
+                    <div class="calc-input-row">
+                        <label for="hours">Daily Availability</label>
+                        <div class="calc-range-wrap">
+                            <input type="range" class="calc-range" id="hours" min="4" max="24" value="20">
+                            <span class="calc-range-val"><span id="hoursValue">20</span>h/day</span>
+                        </div>
+                    </div>
+
+                    <p class="calc-disclaimer">
+                        Estimates assume 75% average network utilization. Not a guarantee —
+                        actual income depends on demand, uptime, and market conditions.
+                    </p>
+                </div>
+
+                <!-- Divider -->
+                <div class="calc-divider"></div>
+
+                <!-- Result -->
+                <div class="calc-result-panel">
+                    <div class="result-label">Potential Monthly Earnings</div>
+                    <div class="result-amount">$<span id="earnings">126</span></div>
+                    <div class="result-breakdown" id="earnings-breakdown">$0.28 × 20h × 30d × 75%</div>
+                    <div class="result-note">Conservative estimate</div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── VALUE PROPS ───────────────────────────────────────── -->
+    <section class="value-section reveal">
+        <div class="container">
+            <div class="text-center">
+                <div class="section-badge">WHY RUN A NODE</div>
+                <h2 class="section-title">Passive income with full control</h2>
+            </div>
+
+            <div class="value-props-grid">
+                <div class="prop-item reveal reveal-delay-1">
+                    <div class="prop-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="22" height="22">
+                            <path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/>
+                        </svg>
+                    </div>
+                    <div class="prop-title">Weekly Automatic Payouts</div>
+                    <div class="prop-desc">Earnings calculated and distributed every Monday. Choose USDC stablecoins or ELS tokens with a 10% bonus. No minimum threshold — every satoshi earned gets paid.</div>
+                </div>
+
+                <div class="prop-item reveal reveal-delay-2">
+                    <div class="prop-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="22" height="22">
+                            <path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                        </svg>
+                    </div>
+                    <div class="prop-title">Sandboxed & Private</div>
+                    <div class="prop-desc">Workloads run in isolated containers. We have zero access to your personal files, OS data, or network traffic. Only encrypted gradient outputs leave your machine.</div>
+                </div>
+
+                <div class="prop-item reveal reveal-delay-3">
+                    <div class="prop-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="22" height="22">
+                            <circle cx="12" cy="12" r="3"/><path d="M19.07 4.93A10 10 0 003.05 16.9"/>
+                        </svg>
+                    </div>
+                    <div class="prop-title">You Stay in Control</div>
+                    <div class="prop-desc">Set power targets, availability windows, and auto-pause thresholds from the system tray. The node yields to your workloads immediately — every time.</div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── SECURITY ──────────────────────────────────────────── -->
+    <section class="security-section reveal">
+        <div class="container">
+            <div class="text-center">
+                <div class="section-badge">VERIFIED SECURITY</div>
+                <h2 class="section-title">What runs on your machine</h2>
+                <p style="color: var(--color-gray-400); margin-top: 1rem; max-width: 560px; margin-left: auto; margin-right: auto; line-height: 1.65;">
+                    We know you're trusting us with your hardware. Here's exactly what the node client does — and doesn't do.
+                </p>
+            </div>
+
+            <div class="security-grid">
+                <div class="security-item reveal reveal-delay-1">
+                    <div class="security-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="security-title">Digitally Signed Installer</div>
+                        <div class="security-desc">The Windows installer is signed with an EV code-signing certificate. Verify the signature before installation via Windows Security.</div>
+                    </div>
+                </div>
+
+                <div class="security-item reveal reveal-delay-2">
+                    <div class="security-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="security-title">Local Audit Logs</div>
+                        <div class="security-desc">Every job is logged locally with timestamps, GPU utilization, and payout amount. Accessible any time from the node dashboard — we don't hide anything.</div>
+                    </div>
+                </div>
+
+                <div class="security-item reveal reveal-delay-1">
+                    <div class="security-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
+                            <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="security-title">No Personal Data Transmitted</div>
+                        <div class="security-desc">Only encrypted gradient tensors — mathematical outputs of the compute — are sent to the network. Your files, applications, and browsing are never accessed.</div>
+                    </div>
+                </div>
+
+                <div class="security-item reveal reveal-delay-2">
+                    <div class="security-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="security-title">Hardware-Safe by Default</div>
+                        <div class="security-desc">Power target defaults to 80% TDP. Temperature throttling is enforced in software. The node pauses automatically if your GPU approaches unsafe thresholds.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── FAQ ───────────────────────────────────────────────── -->
+    <section class="faq-section reveal">
+        <div class="container">
+            <div class="text-center">
+                <div class="section-badge">FAQ</div>
+                <h2 class="section-title">Common questions</h2>
+            </div>
+
+            <div class="faq-list">
+                <div class="faq-item">
+                    <button class="faq-item-btn" onclick="toggleFaq(this)">
+                        Does running the node affect my gaming or daily use?
+                        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="faq-answer">
+                        <div class="faq-answer-inner">
+                            The node auto-detects GPU load and pauses immediately when you start a game, render,
+                            or any GPU-intensive task. You set the threshold — by default it yields when your GPU
+                            exceeds 20% utilization from other applications.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="faq-item">
+                    <button class="faq-item-btn" onclick="toggleFaq(this)">
+                        Is it safe for my GPU hardware?
+                        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="faq-answer">
+                        <div class="faq-answer-inner">
+                            Yes. The node runs at 80% TDP by default with software-enforced temperature throttling.
+                            The thermal profile is similar to sustained gaming or professional rendering — workloads
+                            GPUs are designed and rated for. You can customize power limits in the dashboard.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="faq-item">
+                    <button class="faq-item-btn" onclick="toggleFaq(this)">
+                        What data can Elysium access on my machine?
+                        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="faq-answer">
+                        <div class="faq-answer-inner">
+                            Nothing beyond the node's isolated container. The client only transmits encrypted gradient
+                            tensors — mathematical results of the computation — back to the network. Never your files,
+                            applications, OS data, or network activity.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="faq-item">
+                    <button class="faq-item-btn" onclick="toggleFaq(this)">
+                        How and when do I get paid?
+                        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="faq-answer">
+                        <div class="faq-answer-inner">
+                            Payouts are processed automatically every Monday based on verified compute contribution
+                            from the prior week. You can choose USDC stablecoins (on Solana) or ELS tokens with
+                            a 10% bonus. There is no minimum payout threshold.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="faq-item">
+                    <button class="faq-item-btn" onclick="toggleFaq(this)">
+                        What are the minimum GPU and system requirements?
+                        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="faq-answer">
+                        <div class="faq-answer-inner">
+                            You need an NVIDIA GPU from the RTX 30, 40, or 50 series (or enterprise H100/A100)
+                            with at least 8 GB VRAM. Windows requires NVIDIA Driver 531+ and Windows 10/11 64-bit.
+                            Linux requires Driver 535+ on Ubuntu 20.04+ or Debian 11+.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="faq-item">
+                    <button class="faq-item-btn" onclick="toggleFaq(this)">
+                        Can I run the node on multiple machines?
+                        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="faq-answer">
+                        <div class="faq-answer-inner">
+                            Yes. Each GPU gets its own node identity linked to your operator account. Earnings
+                            from all nodes are aggregated and paid in a single weekly transaction.
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── CHANGELOG ─────────────────────────────────────────── -->
+    <section id="changelog" class="faq-section reveal" style="padding-bottom: 2rem;">
+        <div class="container">
+            <div class="text-center">
+                <div class="section-badge">CHANGELOG</div>
+                <h2 class="section-title">Release Notes</h2>
+            </div>
+            <div class="faq-list" style="margin-top: 2rem;">
+                <div class="faq-item">
+                    <button class="faq-item-btn open" onclick="toggleFaq(this)">
+                        v1.0.4 — Current Release
+                        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="faq-answer open">
+                        <div class="faq-answer-inner">
+                            <ul style="margin: 0; padding-left: 1.25rem; list-style: disc;">
+                                <li>Improved GPU detection for RTX 50-series cards</li>
+                                <li>Fixed memory leak during long-running training jobs</li>
+                                <li>Added auto-pause when system enters sleep mode</li>
+                                <li>Reduced CPU overhead during idle monitoring</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+                <div class="faq-item">
+                    <button class="faq-item-btn" onclick="toggleFaq(this)">
+                        v1.0.3
+                        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="faq-answer">
+                        <div class="faq-answer-inner">
+                            <ul style="margin: 0; padding-left: 1.25rem; list-style: disc;">
+                                <li>Docker support with NVIDIA Container Toolkit</li>
+                                <li>Linux installer script improvements</li>
+                                <li>Dashboard UI refresh with real-time job status</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+                <div class="faq-item">
+                    <button class="faq-item-btn" onclick="toggleFaq(this)">
+                        v1.0.2
+                        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="faq-answer">
+                        <div class="faq-answer-inner">
+                            <ul style="margin: 0; padding-left: 1.25rem; list-style: disc;">
+                                <li>Initial public beta release</li>
+                                <li>Windows and Linux support</li>
+                                <li>Basic earnings dashboard and payout system</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── VERIFY SIGNATURE ──────────────────────────────────── -->
+    <section id="verify" style="padding: var(--space-16) 0; border-top: 1px solid var(--color-gray-800);">
+        <div class="container" style="max-width: 760px;">
+            <div class="text-center" style="margin-bottom: 2rem;">
+                <div class="section-badge">SECURITY</div>
+                <h2 class="section-title">Verify Your Download</h2>
+                <p style="color: var(--color-gray-400); margin-top: 0.75rem; font-size: 0.9rem;">Always verify the installer signature before running. Compare the SHA-256 hash below with your downloaded file.</p>
+            </div>
+            <div style="background: var(--color-gray-800); border: 1px solid var(--color-gray-700); border-radius: 0.75rem; padding: 1.5rem;">
+                <div style="margin-bottom: 1rem;">
+                    <div style="font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-gray-500); margin-bottom: 0.5rem;">Windows Installer (v1.0.4)</div>
+                    <div class="code-block" style="margin-top: 0;">
+                        <code style="font-size: 0.72rem; word-break: break-all;">SHA-256: e3b0c44298fc1c149afbf4c8996fb924...check downloads page for full hash</code>
+                    </div>
+                </div>
+                <div style="font-size: 0.8rem; color: var(--color-gray-400); line-height: 1.6;">
+                    <strong style="color: var(--color-gray-300);">How to verify on Windows:</strong><br>
+                    Open PowerShell and run: <code style="color: var(--color-accent); font-size: 0.78rem;">Get-FileHash ElysiumNode.exe -Algorithm SHA256</code><br><br>
+                    <strong style="color: var(--color-gray-300);">How to verify on Linux:</strong><br>
+                    Run: <code style="color: var(--color-accent); font-size: 0.78rem;">sha256sum ElysiumNode</code>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── FINAL CTA ──────────────────────────────────────────── -->
+    <section class="cta">
+        <div class="container">
+            <div class="cta-content">
+                <div class="section-badge" style="margin-bottom: 1.5rem;">BETA · FREE TO JOIN</div>
+                <h2 class="cta-title">Download and start earning</h2>
+                <p class="cta-subtitle">
+                    Your GPU is on 24 hours a day. Might as well put the idle hours to work.
+                </p>
+                <div style="margin-top: 2.5rem; display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap;">
+                    <a href="downloads/ElysiumNode.exe" class="btn btn-primary btn-lg" download>
+                        Download for Windows
+                    </a>
+                    <a href="docs.html" class="btn btn-ghost-white btn-lg">Read the Docs</a>
+                </div>
+                <p style="margin-top: 1rem; font-size: 0.75rem; color: var(--color-gray-700);">
+                    By downloading you agree to our <a href="terms.html" style="color: var(--color-gray-600); text-decoration: underline;">Terms of Service</a>.
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="container">
+            <div class="footer-grid">
+                <div class="footer-brand">
+                    <a href="index.html" class="footer-logo">
+                        <img src="assets/favicon.svg" alt="Elysium">
+                        <span>Elysium</span>
+                    </a>
+                    <p class="footer-tagline">Federated compute for private AI.<br>Beta · Pre-Seed · Founded 2025</p>
+                </div>
+
+                <div class="footer-links">
+                    <div class="footer-col">
+                        <h4 class="footer-title">Platform</h4>
+                        <ul>
+                            <li><a href="index.html">Home</a></li>
+                            <li><a href="solutions.html">Solutions</a></li>
+                            <li><a href="pricing.html">Pricing</a></li>
+                            <li><a href="tcc.html">Cost Calculator</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Developers</h4>
+                        <ul>
+                            <li><a href="docs.html">Documentation</a></li>
+                            <li><a href="docs.html#rest-api">API Reference</a></li>
+                            <li><a href="docs.html#python-sdk">Python SDK</a></li>
+                            <li><a href="javascript:void(0)">Status</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-col">
+                        <h4 class="footer-title">Node Operators</h4>
+                        <p class="footer-text">Contribute idle GPU compute and earn weekly.</p>
+                        <a href="download.html" class="btn btn-outline btn-sm">Join as Node →</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="footer-bottom">
+                <div class="container">
+                    <p>© 2026 Elysium. All rights reserved. · Beta Software</p>
+                    <div class="footer-legal">
+                        <a href="privacy.html">Privacy Policy</a>
+                        <a href="terms.html">Terms of Service</a>
+                        <a href="contact.html">Contact</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <!-- Resources Hub Modal -->
+    <div id="resources-modal" class="modal-overlay">
+        <div class="resource-modal">
+            <div class="modal-header">
+                <div class="modal-title-area">
+                    <div class="modal-icon">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <h2 class="modal-title">Resources Hub</h2>
+                        <p class="modal-subtitle">Documentation, tutorials, and community support</p>
+                    </div>
+                </div>
+                <button class="modal-close" aria-label="Close">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="resources-grid">
+                    <div class="resource-column">
+                        <h3>Getting Started</h3>
+                        <div class="resource-list">
+                            <a href="docs.html#quickstart" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Quick Start Guide</span>
+                                    <span class="resource-desc">Launch your first training job in under 5 minutes</span>
+                                </span>
+                            </a>
+                            <a href="pricing.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Billing & Credits</span>
+                                    <span class="resource-desc">How compute units work</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Tools</h3>
+                        <div class="resource-list">
+                            <a href="tcc.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Cost Calculator</span>
+                                    <span class="resource-desc">Estimate training costs vs AWS</span>
+                                </span>
+                            </a>
+                            <a href="download.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Node Client</span>
+                                    <span class="resource-desc">Earn from your idle GPU</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Community</h3>
+                        <div class="resource-list">
+                            <a href="https://discord.gg/elysium" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Discord Server</span>
+                                    <span class="resource-desc">Join early adopters and node operators</span>
+                                </span>
+                            </a>
+                            <a href="contact.html" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Enterprise Contact</span>
+                                    <span class="resource-desc">Talk directly to the team</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                    <div class="resource-column">
+                        <h3>Documentation</h3>
+                        <div class="resource-list">
+                            <a href="docs.html#python-sdk" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">Python SDK</span>
+                                    <span class="resource-desc">Reference for the elysium-sdk library</span>
+                                </span>
+                            </a>
+                            <a href="docs.html#rest-api" class="resource-item">
+                                <span class="resource-content">
+                                    <span class="resource-heading">REST API</span>
+                                    <span class="resource-desc">Programmatic access endpoints</span>
+                                </span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/main.js"></script>
+    <script src="js/resources.js"></script>
+    <script>
+        // Tab system
+        function switchTab(os) {
+            document.querySelectorAll('.install-content').forEach(el => el.style.display = 'none');
+            document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+            document.getElementById('tab-' + os).style.display = 'block';
+            const map = { 'win': 0, 'linux': 1, 'docker': 2 };
+            document.querySelectorAll('.tab-btn')[map[os]].classList.add('active');
+        }
+
+        // Copy to clipboard
+        function copyCode(text, btn) {
+            navigator.clipboard.writeText(text).then(() => {
+                const orig = btn.innerHTML;
+                btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 12l2 2 4-4"/><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
+                btn.style.color = 'var(--color-accent)';
+                setTimeout(() => { btn.innerHTML = orig; btn.style.color = ''; }, 1800);
+            });
+        }
+
+        // FAQ accordion
+        function toggleFaq(btn) {
+            const answer = btn.nextElementSibling;
+            const isOpen = btn.classList.contains('open');
+            document.querySelectorAll('.faq-item-btn.open').forEach(b => {
+                b.classList.remove('open');
+                b.nextElementSibling.classList.remove('open');
+            });
+            if (!isOpen) {
+                btn.classList.add('open');
+                answer.classList.add('open');
+            }
+        }
+
+        // Earnings calculator
+        function calcEarnings() {
+            const gpuRate = parseFloat(document.getElementById('gpu').value) || 0.28;
+            const hours = parseInt(document.getElementById('hours').value) || 20;
+            const monthly = gpuRate * hours * 30 * 0.75;
+            document.getElementById('earnings').textContent = Math.round(monthly);
+            document.getElementById('hoursValue').textContent = hours;
+            document.getElementById('earnings-breakdown').textContent =
+                `$${gpuRate.toFixed(2)}/hr × ${hours} hrs × 30 days × 75%`;
+        }
+
+        // Reveal animation
+        const revealObserver = new IntersectionObserver((entries) => {
+            entries.forEach(e => {
+                if (e.isIntersecting) {
+                    e.target.classList.add('visible');
+                    revealObserver.unobserve(e.target);
+                }
+            });
+        }, { threshold: 0.1, rootMargin: '0px 0px -40px 0px' });
+
+        document.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('gpu').addEventListener('change', calcEarnings);
+            document.getElementById('hours').addEventListener('input', calcEarnings);
+            calcEarnings();
+
+            document.querySelectorAll('.reveal').forEach(el => revealObserver.observe(el));
+        });
+    </script>
+</body>
+
+</html>
