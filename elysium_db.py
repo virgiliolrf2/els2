@@ -284,6 +284,21 @@ class ElysiumDB:
                 """
                 cur.execute(self._fix_query(q_webhooks))
 
+                # Cloud Accounts
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS cloud_accounts (
+                        id SERIAL PRIMARY KEY,
+                        wallet_id TEXT,
+                        provider TEXT,
+                        label TEXT,
+                        encrypted_credentials TEXT,
+                        meta TEXT,
+                        status TEXT DEFAULT 'active',
+                        is_active INTEGER DEFAULT 1,
+                        created_at REAL
+                    )
+                """))
+
                 # ─── Phase 2: Competitive Features ───────────────────
 
                 # Experiments
@@ -1241,6 +1256,73 @@ class ElysiumDB:
                 cur.execute(self._fix_query(
                     "UPDATE webhooks SET is_active=0 WHERE id=%s AND wallet_id=%s"
                 ), (webhook_id, wallet_id))
+            return True
+        except Exception:
+            return False
+
+    # ─── Cloud Accounts ──────────────────────────────────────────
+
+    def create_cloud_account(self, wallet_id, provider, label, encrypted_credentials, meta='{}'):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "INSERT INTO cloud_accounts (wallet_id, provider, label, encrypted_credentials, meta, created_at) VALUES (%s, %s, %s, %s, %s, %s)"
+                ), (wallet_id, provider, label, encrypted_credentials, meta, time.time()))
+                if self.type == "POSTGRES":
+                    cur.execute("SELECT lastval()")
+                    return cur.fetchone()['lastval']
+                else:
+                    return cur.lastrowid
+        except Exception as e:
+            print(f"[DB] Create Cloud Account Error: {e}")
+            return None
+
+    def get_cloud_accounts(self, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT id, wallet_id, provider, label, meta, status, created_at FROM cloud_accounts WHERE wallet_id=%s AND is_active=1"
+                ), (wallet_id,))
+                return cur.fetchall() or []
+        except Exception:
+            return []
+
+    def get_cloud_account(self, account_id, wallet_id):
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM cloud_accounts WHERE id=%s AND wallet_id=%s AND is_active=1"
+                ), (account_id, wallet_id))
+                return cur.fetchone()
+        except Exception:
+            return None
+
+    def update_cloud_account_status(self, account_id, wallet_id, status):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "UPDATE cloud_accounts SET status=%s WHERE id=%s AND wallet_id=%s AND is_active=1"
+                ), (status, account_id, wallet_id))
+            return True
+        except Exception:
+            return False
+
+    def update_cloud_account_credentials(self, account_id, wallet_id, encrypted_credentials):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "UPDATE cloud_accounts SET encrypted_credentials=%s WHERE id=%s AND wallet_id=%s AND is_active=1"
+                ), (encrypted_credentials, account_id, wallet_id))
+            return True
+        except Exception:
+            return False
+
+    def delete_cloud_account(self, account_id, wallet_id):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "UPDATE cloud_accounts SET is_active=0 WHERE id=%s AND wallet_id=%s"
+                ), (account_id, wallet_id))
             return True
         except Exception:
             return False
