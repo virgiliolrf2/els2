@@ -303,6 +303,97 @@ if (window.opener) {{
             log_fn(f"Google OAuth token refresh failed: {e}")
         return creds
 
+    # ── GCS service account auth helper ──
+
+    def _gcs_service_account_token(creds):
+        """Generate a short-lived OAuth2 token from GCS service account JSON key using JWT."""
+        import urllib.request
+        import urllib.parse
+        sa = creds.get('service_account_json', '')
+        if isinstance(sa, str):
+            sa = json.loads(sa)
+        private_key_pem = sa.get('private_key', '')
+        client_email = sa.get('client_email', '')
+        if not private_key_pem or not client_email:
+            return None
+
+        # Build JWT assertion for Google OAuth2
+        now = int(time.time())
+        header = base64.urlsafe_b64encode(json.dumps({"alg": "RS256", "typ": "JWT"}).encode()).rstrip(b'=')
+        payload = base64.urlsafe_b64encode(json.dumps({
+            "iss": client_email,
+            "scope": "https://www.googleapis.com/auth/devstorage.read_only",
+            "aud": "https://oauth2.googleapis.com/token",
+            "iat": now,
+            "exp": now + 3600,
+        }).encode()).rstrip(b'=')
+        signing_input = header + b'.' + payload
+
+        try:
+            # Use cryptography library if available (preferred)
+            from cryptography.hazmat.primitives import hashes, serialization
+            from cryptography.hazmat.primitives.asymmetric import padding
+            key = serialization.load_pem_private_key(private_key_pem.encode(), password=None)
+            signature = key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
+        except ImportError:
+            try:
+                # Fallback to PyJWT
+                import jwt as pyjwt
+                token = pyjwt.encode({
+                    "iss": client_email,
+                    "scope": "https://www.googleapis.com/auth/devstorage.read_only",
+                    "aud": "https://oauth2.googleapis.com/token",
+                    "iat": now,
+                    "exp": now + 3600,
+                }, private_key_pem, algorithm="RS256")
+                # Exchange JWT for access token
+                body = urllib.parse.urlencode({
+                    'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+                    'assertion': token,
+                }).encode()
+                req = urllib.request.Request(
+                    'https://oauth2.googleapis.com/token',
+                    data=body,
+                    headers={'Content-Type': 'application/x-www-form-urlencoded'},
+                )
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return json.loads(resp.read().decode())['access_token']
+            except ImportError:
+                log_fn("GCS service account auth requires 'cryptography' or 'PyJWT' package")
+                return None
+
+        sig_b64 = base64.urlsafe_b64encode(signature).rstrip(b'=')
+        jwt_token = (signing_input + b'.' + sig_b64).decode()
+
+        body = urllib.parse.urlencode({
+            'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+            'assertion': jwt_token,
+        }).encode()
+        req = urllib.request.Request(
+            'https://oauth2.googleapis.com/token',
+            data=body,
+            headers={'Content-Type': 'application/x-www-form-urlencoded'},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return json.loads(resp.read().decode())['access_token']
+        except Exception as e:
+            log_fn(f"GCS service account token exchange failed: {e}")
+            return None
+
+    def _gcs_auth_headers(creds, account=None, wallet_id=None):
+        """Build Authorization headers for GCS API calls (OAuth or service account)."""
+        headers = {'User-Agent': 'Elysium/1.0'}
+        if creds.get('token_type') == 'oauth':
+            if account and wallet_id:
+                creds = _maybe_refresh_google_token(creds, account, wallet_id)
+            headers['Authorization'] = f"Bearer {creds.get('access_token', '')}"
+        elif creds.get('service_account_json'):
+            token = _gcs_service_account_token(creds)
+            if token:
+                headers['Authorization'] = f"Bearer {token}"
+        return headers, creds
+
     # ── Browse helpers ──
 
     def _browse_huggingface(creds, prefix, item_type):
@@ -400,23 +491,16 @@ if (window.opener) {{
         """Browse GCS bucket contents."""
         import urllib.request
         import urllib.parse
-        # Auto-refresh OAuth tokens if needed
-        if creds.get('token_type') == 'oauth' and account and wallet_id:
-            creds = _maybe_refresh_google_token(creds, account, wallet_id)
         bucket = creds.get('bucket', '')
         if not bucket:
             return {'items': [], 'prefix': '', 'has_more': False, 'error': 'No bucket configured'}
 
-        # Simple listing using public or service account approach
-        # For simplicity, use the JSON API with the service account project
         url = f"https://storage.googleapis.com/storage/v1/b/{urllib.parse.quote(bucket)}/o?delimiter=/&maxResults=200"
         if prefix:
             url += f"&prefix={urllib.parse.quote(prefix)}"
 
         try:
-            headers = {'User-Agent': 'Elysium/1.0'}
-            if creds.get('token_type') == 'oauth':
-                headers['Authorization'] = f"Bearer {creds.get('access_token', '')}"
+            headers, creds = _gcs_auth_headers(creds, account, wallet_id)
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode('utf-8'))
@@ -463,16 +547,11 @@ if (window.opener) {{
         """Download a file from GCS to local storage."""
         import urllib.request
         import urllib.parse
-        # Auto-refresh OAuth tokens if needed
-        if creds.get('token_type') == 'oauth' and account and wallet_id:
-            creds = _maybe_refresh_google_token(creds, account, wallet_id)
         bucket = creds['bucket']
         url = f"https://storage.googleapis.com/storage/v1/b/{urllib.parse.quote(bucket)}/o/{urllib.parse.quote(file_key, safe='')}?alt=media"
         filename = secure_filename(file_key.split('/')[-1])
         dest_path = dest_dir / filename
-        headers = {'User-Agent': 'Elysium/1.0'}
-        if creds.get('token_type') == 'oauth':
-            headers['Authorization'] = f"Bearer {creds.get('access_token', '')}"
+        headers, creds = _gcs_auth_headers(creds, account, wallet_id)
         req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=120) as resp:
             with open(dest_path, 'wb') as f:
@@ -618,6 +697,10 @@ if (window.opener) {{
             db.update_cloud_account_status(account_id, wallet_id, 'invalid')
             return jsonify({'valid': False, 'error': 'Failed to decrypt credentials'}), 400
 
+        # Auto-refresh expired Google OAuth tokens before validation
+        if account['provider'] == 'gcs':
+            creds = _maybe_refresh_google_token(creds, account, wallet_id)
+
         validators = {
             'huggingface': _validate_huggingface,
             's3': _validate_s3,
@@ -684,6 +767,11 @@ if (window.opener) {{
         file_key = data.get('file_key', '').strip()
         if not file_key:
             return jsonify({'error': 'file_key is required'}), 400
+
+        # Validate the resulting filename won't be empty after sanitization
+        raw_name = file_key.split('/')[-1]
+        if not raw_name or not secure_filename(raw_name):
+            return jsonify({'error': 'Invalid file_key: cannot derive a safe filename'}), 400
 
         dest_dir = _user_dir(wallet_id)
         provider = account['provider']

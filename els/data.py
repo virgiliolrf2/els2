@@ -146,19 +146,27 @@ class DataSourceRouter:
                 return "huggingface"
             return "http"
 
+        # --- Embedded HuggingFace URL in local path ---
+        elif "huggingface.co/datasets/" in path_lower:
+            return "huggingface"
+
         # --- Local files ---
         elif path_lower.endswith(".parquet"):
             return "parquet"
         elif path_lower.endswith((".json", ".jsonl")):
             return "json"
+        elif path_lower.endswith((".csv", ".tsv")):
+            return "csv"
         elif "/" in path and not os.path.exists(path):
-            # Likely a HuggingFace dataset ID
+            # Likely a HuggingFace dataset ID (e.g. "tatsu-lab/alpaca")
             return "huggingface"
         elif os.path.exists(path):
             if path_lower.endswith((".json", ".jsonl")):
                 return "json"
             elif path_lower.endswith(".parquet"):
                 return "parquet"
+            elif path_lower.endswith((".csv", ".tsv")):
+                return "csv"
             elif os.path.isdir(path):
                 return "directory"
             else:
@@ -169,10 +177,32 @@ class DataSourceRouter:
 
     @staticmethod
     def _extract_hf_dataset_id(url: str) -> str:
-        """Extract HuggingFace dataset ID from a URL like https://huggingface.co/datasets/Org/Name."""
-        match = re.search(r'huggingface\.co/datasets/([^/]+/[^/?#]+)', url)
+        """Extract HuggingFace dataset ID from a URL like https://huggingface.co/datasets/Org/Name.
+
+        Handles:
+            - https://huggingface.co/datasets/tatsu-lab/alpaca
+            - https://huggingface.co/datasets/Salesforce/wikitext
+            - https://huggingface.co/datasets/wikitext  (single-name)
+            - https://huggingface.co/datasets/imdb/viewer/plain_text/train
+            - Embedded paths: /home/.../https:/huggingface.co/datasets/Org/Name
+        """
+        # Try org/name first (most common)
+        match = re.search(r'huggingface\.co/datasets/([^/\s?#]+/[^/\s?#]+)', url)
+        if match:
+            # Strip trailing path segments like /viewer, /tree, etc.
+            dataset_id = match.group(1)
+            # Remove known HF UI paths that could be captured
+            for suffix in ['/viewer', '/tree', '/blob', '/resolve', '/raw', '/discussions']:
+                if dataset_id.endswith(suffix.lstrip('/')):
+                    dataset_id = dataset_id[:dataset_id.rfind('/')]
+                    break
+            return dataset_id
+
+        # Try single-name datasets (e.g. wikitext, imdb, ag_news)
+        match = re.search(r'huggingface\.co/datasets/([^/\s?#]+)', url)
         if match:
             return match.group(1)
+
         return url
 
     @staticmethod
@@ -188,7 +218,7 @@ class DataSourceRouter:
         print(f"[ELS] 📦 Detected source type: {source_type}")
 
         if source_type == "huggingface":
-            if path.lower().startswith(("http://", "https://")):
+            if path.lower().startswith(("http://", "https://")) or "huggingface.co/datasets/" in path.lower():
                 path = DataSourceRouter._extract_hf_dataset_id(path)
                 print(f"[ELS] 🔗 Extracted HF dataset ID: {path}")
             return _load_huggingface(path, **kwargs)
@@ -198,6 +228,8 @@ class DataSourceRouter:
             return _load_http(path, **kwargs)
         elif source_type == "json":
             return _load_json(path, **kwargs)
+        elif source_type == "csv":
+            return _load_csv(path, **kwargs)
         elif source_type == "parquet":
             return _load_parquet(path, **kwargs)
         elif source_type == "directory":
@@ -223,14 +255,16 @@ class DataSourceRouter:
 # ---------------------------------------------------------------------------
 
 def _parse_content_by_extension(content: Union[str, bytes], key: str) -> Any:
-    """Parse downloaded content (string) based on file extension. Returns a Dataset."""
-    from datasets import Dataset
+    """Parse downloaded content based on file extension. Returns a Dataset.
+
+    Supports: .parquet, .csv, .tsv, .json, .jsonl
+    """
+    from datasets import Dataset, load_dataset
+    import io
 
     key_lower = key.lower()
 
     if key_lower.endswith(".parquet"):
-        # Parquet needs binary; write to temp file and load
-        from datasets import load_dataset
         with tempfile.NamedTemporaryFile(suffix=".parquet", delete=False) as tmp:
             tmp.write(content if isinstance(content, bytes) else content.encode("utf-8"))
             tmp_path = tmp.name
@@ -241,6 +275,22 @@ def _parse_content_by_extension(content: Union[str, bytes], key: str) -> Any:
             return ds
         finally:
             os.unlink(tmp_path)
+
+    elif key_lower.endswith((".csv", ".tsv")):
+        suffix = ".tsv" if key_lower.endswith(".tsv") else ".csv"
+        raw = content if isinstance(content, bytes) else content.encode("utf-8")
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(raw)
+            tmp_path = tmp.name
+        try:
+            sep = "\t" if suffix == ".tsv" else ","
+            ds = load_dataset("csv", data_files=tmp_path, delimiter=sep)
+            if "train" in ds:
+                ds = ds["train"]
+            return ds
+        finally:
+            os.unlink(tmp_path)
+
     else:
         # Text-based: JSON or JSONL
         text = content if isinstance(content, str) else content.decode("utf-8")
@@ -317,6 +367,30 @@ def _load_json(path: str, **kwargs) -> Any:
     return dataset
 
 
+def _load_csv(path: str, **kwargs) -> Any:
+    """Load dataset from CSV/TSV file."""
+    from datasets import load_dataset
+
+    print(f"[ELS] 📊 Loading from CSV: {path}")
+
+    # Detect separator
+    sep = kwargs.pop("sep", kwargs.pop("delimiter", None))
+    if sep is None and path.lower().endswith(".tsv"):
+        sep = "\t"
+
+    load_kwargs = {}
+    if sep:
+        load_kwargs["delimiter"] = sep
+
+    dataset = load_dataset("csv", data_files=path, **load_kwargs)
+
+    if "train" in dataset:
+        dataset = dataset["train"]
+
+    print(f"[ELS] ✅ Loaded {len(dataset)} samples")
+    return dataset
+
+
 def _load_parquet(path: str, **kwargs) -> Any:
     """Load dataset from Parquet file."""
     from datasets import load_dataset
@@ -369,49 +443,103 @@ def _load_s3(path: str, **kwargs) -> Any:
 
 
 def _load_http(url: str, **kwargs) -> Any:
-    """Load dataset from HTTP/HTTPS URL."""
+    """Load dataset from HTTP/HTTPS URL.
+
+    Supports: JSON, JSONL, CSV, TSV, Parquet (auto-detected from URL extension).
+    """
     import requests
-    from datasets import Dataset
 
     print(f"[ELS] 🌐 Loading from URL: {url}")
 
-    response = requests.get(url, timeout=60)
+    response = requests.get(url, timeout=120, stream=True)
     response.raise_for_status()
-    content = response.text
 
-    if url.endswith(".jsonl"):
+    # Detect format from URL or content-type
+    url_lower = url.lower().split('?')[0]  # strip query params
+
+    if url_lower.endswith(('.parquet', '.csv', '.tsv')):
+        raw_bytes = response.content
+        dataset = _parse_content_by_extension(raw_bytes, url_lower)
+    elif url_lower.endswith('.jsonl'):
+        content = response.text
         data = [json.loads(line) for line in content.split('\n') if line.strip()]
+        from datasets import Dataset
+        dataset = Dataset.from_list(data)
     else:
-        data = json.loads(content)
-        if not isinstance(data, list):
-            data = [data]
+        # Try to detect from content-type header
+        content_type = response.headers.get('content-type', '').lower()
+        content = response.text
 
-    dataset = Dataset.from_list(data)
+        if 'text/csv' in content_type or 'text/tab-separated' in content_type:
+            suffix = ".tsv" if 'tab-separated' in content_type else ".csv"
+            dataset = _parse_content_by_extension(content.encode('utf-8'), f"data{suffix}")
+        elif 'application/octet-stream' in content_type or 'parquet' in content_type:
+            dataset = _parse_content_by_extension(response.content, "data.parquet")
+        else:
+            # Default: try JSON/JSONL
+            from datasets import Dataset
+            try:
+                data = json.loads(content)
+                if not isinstance(data, list):
+                    data = [data]
+            except json.JSONDecodeError:
+                # Maybe JSONL
+                data = [json.loads(line) for line in content.split('\n') if line.strip()]
+            dataset = Dataset.from_list(data)
+
     print(f"[ELS] ✅ Loaded {len(dataset)} samples from URL")
     return dataset
 
 
 def _load_directory(path: str, **kwargs) -> Any:
-    """Load all JSON files from a directory."""
-    from datasets import Dataset
+    """Load all data files from a directory (JSON, JSONL, CSV, Parquet)."""
+    from datasets import Dataset, load_dataset, concatenate_datasets
+    import csv
 
     print(f"[ELS] 📁 Loading from directory: {path}")
 
-    all_data = []
     dir_path = Path(path)
+    datasets = []
 
+    # JSON / JSONL files
+    json_data = []
     for json_file in sorted(dir_path.glob("*.json")) + list(sorted(dir_path.glob("*.jsonl"))):
         with open(json_file, 'r', encoding='utf-8') as f:
             if json_file.suffix == ".jsonl":
-                all_data.extend([json.loads(line) for line in f if line.strip()])
+                json_data.extend([json.loads(line) for line in f if line.strip()])
             else:
                 content = json.load(f)
                 if isinstance(content, list):
-                    all_data.extend(content)
+                    json_data.extend(content)
                 else:
-                    all_data.append(content)
+                    json_data.append(content)
+    if json_data:
+        datasets.append(Dataset.from_list(json_data))
 
-    dataset = Dataset.from_list(all_data)
+    # CSV files
+    csv_files = sorted(dir_path.glob("*.csv")) + list(sorted(dir_path.glob("*.tsv")))
+    for csv_file in csv_files:
+        ds = load_dataset("csv", data_files=str(csv_file),
+                          delimiter="\t" if csv_file.suffix == ".tsv" else ",")
+        if "train" in ds:
+            ds = ds["train"]
+        datasets.append(ds)
+
+    # Parquet files
+    parquet_files = sorted(dir_path.glob("*.parquet"))
+    for pq_file in parquet_files:
+        ds = load_dataset("parquet", data_files=str(pq_file))
+        if "train" in ds:
+            ds = ds["train"]
+        datasets.append(ds)
+
+    if not datasets:
+        dataset = Dataset.from_list([])
+    elif len(datasets) == 1:
+        dataset = datasets[0]
+    else:
+        dataset = concatenate_datasets(datasets)
+
     print(f"[ELS] ✅ Loaded {len(dataset)} samples from directory")
     return dataset
 
@@ -794,6 +922,11 @@ def prepare_text_dataset_streaming(
         IterableDataset in streaming mode
     """
     from datasets import load_dataset
+
+    # Normalize HF URLs to dataset IDs
+    if "huggingface.co/datasets/" in path.lower():
+        path = DataSourceRouter._extract_hf_dataset_id(path)
+        print(f"[ELS] 🔗 Extracted HF dataset ID: {path}")
 
     name = kwargs.pop('name', None)
 

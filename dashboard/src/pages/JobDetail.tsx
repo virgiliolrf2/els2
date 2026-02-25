@@ -1,15 +1,18 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Download, XCircle, Terminal, ChevronDown } from 'lucide-react'
+import { ArrowLeft, Download, XCircle, Trash2, Terminal, ChevronDown } from 'lucide-react'
 import PageShell from '@/components/layout/PageShell'
 import Card from '@/components/ui/Card'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import Spinner from '@/components/ui/Spinner'
+import { SkeletonCard, SkeletonStatsRow } from '@/components/ui/Skeleton'
 import ProgressRing from '@/components/ui/ProgressRing'
 import MetricsPanel from '@/components/jobs/MetricsPanel'
 import LossChart from '@/components/jobs/LossChart'
-import { useJob, useJobMetrics, useJobLogs, useJobSSE, useCancelJob } from '@/api/jobs'
+import Modal from '@/components/ui/Modal'
+import { useToast } from '@/hooks/useToast'
+import { useJob, useJobMetrics, useJobLogs, useJobSSE, useCancelJob, useDeleteJob } from '@/api/jobs'
 import { api } from '@/api/client'
 
 const STATUS_MAP: Record<string, { variant: 'success' | 'warning' | 'error' | 'info' | 'default' | 'purple'; label: string }> = {
@@ -28,25 +31,41 @@ const LOG_LEVEL_STYLES: Record<string, string> = {
 }
 
 export default function JobDetail() {
-  const { id } = useParams<{ id: string }>()
+  const { id = '' } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { data: job, isLoading } = useJob(id!)
+  const { data: job, isLoading } = useJob(id)
   const isActive = job?.status === 'ACTIVE' || job?.status === 'QUEUED' || job?.status === 'PENDING'
-  const { data: metrics, isLoading: metricsLoading } = useJobMetrics(id!, isActive || job?.status === 'COMPLETED')
+  const { data: metrics, isLoading: metricsLoading } = useJobMetrics(id, isActive || job?.status === 'COMPLETED')
   const cancel = useCancelJob()
+  const deleteJob = useDeleteJob()
+  const { showSuccess, showError } = useToast()
 
   const [showLogs, setShowLogs] = useState(false)
+  const [showConfirmDelete, setShowConfirmDelete] = useState(false)
   const [logLevel, setLogLevel] = useState('')
-  const { data: logsData } = useJobLogs(id!, logLevel, showLogs)
+  const { data: logsData } = useJobLogs(id, logLevel, showLogs)
+  const logContainerRef = useRef<HTMLDivElement>(null)
+  const [canScrollDown, setCanScrollDown] = useState(false)
+
+  useEffect(() => {
+    const el = logContainerRef.current
+    if (!el) return
+    const check = () => setCanScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 20)
+    check()
+    el.addEventListener('scroll', check)
+    return () => el.removeEventListener('scroll', check)
+  }, [logsData, showLogs])
 
   // SSE for real-time updates
-  useJobSSE(isActive ? id! : '')
+  useJobSSE(isActive ? id : '')
 
   if (isLoading || !job) {
     return (
-      <div className="flex justify-center py-32">
-        <Spinner size="lg" />
-      </div>
+      <PageShell title="" subtitle="">
+        <SkeletonCard className="mb-6" />
+        <SkeletonStatsRow count={3} className="mb-6" />
+        <SkeletonCard />
+      </PageShell>
     )
   }
 
@@ -54,7 +73,7 @@ export default function JobDetail() {
 
   return (
     <PageShell
-      title={job.model.split('/').pop() ?? job.model}
+      title={(job.model ?? '').split('/').pop() || job.model || 'Unknown Model'}
       subtitle={`Job ${job.job_id}`}
       action={
         <div className="flex gap-2">
@@ -66,17 +85,30 @@ export default function JobDetail() {
               variant="danger"
               icon={<XCircle className="w-4 h-4" />}
               loading={cancel.isPending}
-              onClick={() => cancel.mutate(job.job_id)}
+              onClick={() => cancel.mutate(job.job_id, {
+                onSuccess: () => showSuccess('Job cancelled'),
+                onError: (err) => showError(err.message),
+              })}
             >
-              Cancel
+              Stop
+            </Button>
+          )}
+          {!isActive && (
+            <Button
+              variant="danger"
+              icon={<Trash2 className="w-4 h-4" />}
+              onClick={() => setShowConfirmDelete(true)}
+            >
+              Delete
             </Button>
           )}
           {job.status === 'COMPLETED' && (
             <Button
               icon={<Download className="w-4 h-4" />}
-              onClick={() => api.download(`/v1/jobs/${job.job_id}/download`, `model_${job.job_id}.zip`)}
+              onClick={() => api.download(`/v1/jobs/${job.job_id}/download`, `model_${job.job_id}.zip`)
+                .catch((err) => showError(err instanceof Error ? err.message : 'Download failed'))}
             >
-              Download Model
+              Download
             </Button>
           )}
         </div>
@@ -147,30 +179,65 @@ export default function JobDetail() {
             </div>
 
             {/* Log entries */}
-            <div className="bg-gray-950 rounded-xl p-4 max-h-80 overflow-y-auto font-mono text-xs leading-relaxed">
-              {!logsData?.logs.length ? (
-                <p className="text-gray-500">No logs available yet...</p>
-              ) : (
-                logsData.logs.map((entry, i) => (
-                  <div key={i} className="flex gap-2 hover:bg-gray-900/50 px-1 rounded">
-                    {entry.timestamp && (
-                      <span className="text-gray-600 shrink-0">
-                        {new Date(entry.timestamp).toLocaleTimeString()}
+            <div className="relative">
+              <div
+                ref={logContainerRef}
+                className="bg-gray-950 rounded-xl p-4 max-h-80 overflow-y-auto font-mono text-xs leading-relaxed"
+              >
+                {!logsData?.logs.length ? (
+                  <p className="text-gray-500">No logs available yet...</p>
+                ) : (
+                  logsData.logs.map((entry, i) => (
+                    <div key={i} className="flex gap-2 hover:bg-gray-900/50 px-1 rounded">
+                      {entry.timestamp && (
+                        <span className="text-gray-600 shrink-0">
+                          {new Date(entry.timestamp).toLocaleTimeString()}
+                        </span>
+                      )}
+                      <span className={`shrink-0 uppercase w-12 ${LOG_LEVEL_STYLES[entry.level] ?? 'text-gray-500'}`}>
+                        [{entry.level}]
                       </span>
-                    )}
-                    <span className={`shrink-0 uppercase w-12 ${LOG_LEVEL_STYLES[entry.level] ?? 'text-gray-500'}`}>
-                      [{entry.level}]
-                    </span>
-                    <span className={`${entry.level === 'error' ? 'text-red-300' : 'text-gray-300'} break-all`}>
-                      {entry.message}
-                    </span>
-                  </div>
-                ))
+                      <span className={`${entry.level === 'error' ? 'text-red-300' : 'text-gray-300'} break-all`}>
+                        {entry.message}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+              {canScrollDown && (
+                <div className="absolute bottom-0 left-0 right-0 h-10 bg-gradient-to-t from-gray-950 to-transparent rounded-b-xl pointer-events-none flex items-end justify-center pb-1">
+                  <ChevronDown className="w-4 h-4 text-gray-500 animate-bounce" />
+                </div>
               )}
             </div>
           </div>
         )}
       </Card>
+      {/* Confirm Delete Modal */}
+      <Modal open={showConfirmDelete} onClose={() => setShowConfirmDelete(false)} title="Delete Job" size="sm">
+        <div className="space-y-6 pt-1">
+          <div className="flex items-start gap-3.5 p-4 bg-red-50 rounded-xl border border-red-200/50">
+            <Trash2 className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <p className="text-[14px] text-red-700 leading-relaxed">
+              This will permanently delete job <strong>{job.job_id?.slice(0, 16)}</strong> and all its artifacts.
+            </p>
+          </div>
+          <div className="flex gap-3">
+            <Button variant="ghost" className="flex-1" onClick={() => setShowConfirmDelete(false)}>Cancel</Button>
+            <Button
+              variant="danger"
+              className="flex-1"
+              loading={deleteJob.isPending}
+              onClick={() => deleteJob.mutate(job.job_id, {
+                onSuccess: () => { setShowConfirmDelete(false); navigate('/jobs') },
+                onError: (err) => { setShowConfirmDelete(false); showError(err.message) },
+              })}
+            >
+              Delete Job
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </PageShell>
   )
 }

@@ -3,6 +3,7 @@ import { Plus, Trash2, Copy, Check, Eye, EyeOff } from 'lucide-react'
 import Input from '@/components/ui/Input'
 import Button from '@/components/ui/Button'
 import { useWebhooks, useCreateWebhook, useDeleteWebhook } from '@/api/settings'
+import { useTranslation } from '@/i18n/translations'
 
 export default function ConnectorsTab() {
   const { data: webhooks } = useWebhooks()
@@ -11,6 +12,7 @@ export default function ConnectorsTab() {
   const [newWebhookUrl, setNewWebhookUrl] = useState('')
   const [copiedId, setCopiedId] = useState<number | null>(null)
   const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set())
+  const t = useTranslation()
 
   const handleAddWebhook = () => {
     if (!newWebhookUrl.trim()) return
@@ -38,9 +40,9 @@ export default function ConnectorsTab() {
   return (
     <div className="space-y-8">
       <section>
-        <h3 className="text-base font-semibold text-gray-900 mb-1">Webhooks</h3>
+        <h3 className="text-base font-semibold text-gray-900 mb-1">{t.connectors.title}</h3>
         <p className="text-sm text-gray-500 mb-5">
-          Receba notificacoes POST quando seus treinamentos terminarem ou falharem.
+          {t.connectors.desc}
         </p>
 
         {/* Existing webhooks */}
@@ -57,7 +59,7 @@ export default function ConnectorsTab() {
                     <p className="text-sm font-medium text-gray-900 truncate">{wh.url}</p>
                     <div className="flex items-center gap-2 mt-1">
                       <code className="text-xs font-mono text-gray-400">
-                        {revealed ? wh.secret : wh.secret.slice(0, 6) + '\u2022'.repeat(12)}
+                        {revealed ? wh.secret : wh.secret.slice(0, 6) + '••••••••••••'}
                       </code>
                       <button
                         onClick={() => toggleReveal(wh.id)}
@@ -97,7 +99,7 @@ export default function ConnectorsTab() {
               placeholder="https://your-server.com/webhook"
               value={newWebhookUrl}
               onChange={(e) => setNewWebhookUrl(e.target.value)}
-              hint="Receba notificacoes POST quando jobs concluirem ou falharem"
+              hint={t.connectors.addHint}
             />
           </div>
           <Button
@@ -108,7 +110,7 @@ export default function ConnectorsTab() {
             onClick={handleAddWebhook}
             className="self-start mt-0.5"
           >
-            Adicionar
+            {t.connectors.add}
           </Button>
         </div>
       </section>

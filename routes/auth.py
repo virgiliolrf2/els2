@@ -95,6 +95,7 @@ def init_auth_routes(app, db, log_fn, logo_svg):
         email = request.form.get('email')
         password = request.form.get('password')
         wallet_id = request.form.get('wallet_id')
+        referral_code = request.form.get('referral_code', '').strip()
         if not wallet_id:
             wallet_id = f"ELYS-{str(uuid.uuid4())[:8].upper()}"
 
@@ -103,6 +104,12 @@ def init_auth_routes(app, db, log_fn, logo_svg):
         res_wid = db.register_user(email, pw_hash, wallet_id, time.time(), verification_code)
 
         if res_wid:
+            # Apply referral code if provided
+            if referral_code:
+                referrer = db.apply_referral_code(wallet_id, referral_code)
+                if referrer:
+                    log_master(f"Referral code {referral_code} applied for {email} (referrer: {referrer[:16]}...)")
+
             try:
                 _send_verification_code_email(email, verification_code, log_master)
                 log_master(f"Verification code sent to {email}")
@@ -176,6 +183,30 @@ def init_auth_routes(app, db, log_fn, logo_svg):
             log_master(f"All users cleared by admin {flask.session['admin_id']}")
             return jsonify({"status": "ok", "message": "All users deleted"})
         return jsonify({"status": "error", "message": "Failed to delete users"}), 500
+
+    # ── Referral System Routes ────────────────────────────────────
+
+    @app.route('/api/referral/code', methods=['POST'])
+    def api_get_referral_code():
+        """Get or create a referral code for the authenticated user."""
+        wallet_id = flask.session.get('wallet_id')
+        if not wallet_id:
+            return jsonify({"error": "Authentication required"}), 401
+
+        code = db.create_referral_code(wallet_id)
+        if code:
+            return jsonify({"referral_code": code, "referral_url": f"https://elysium.ai/signup?ref={code}"})
+        return jsonify({"error": "Failed to create referral code"}), 500
+
+    @app.route('/api/referral/stats')
+    def api_referral_stats():
+        """Get referral statistics for the authenticated user."""
+        wallet_id = flask.session.get('wallet_id')
+        if not wallet_id:
+            return jsonify({"error": "Authentication required"}), 401
+
+        stats = db.get_referral_stats(wallet_id)
+        return jsonify(stats)
 
 
 def _send_verification_code_email(to_email, code, log_fn):

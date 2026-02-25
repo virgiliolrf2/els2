@@ -35,7 +35,7 @@ export function useCloudAccounts() {
     queryKey: ['cloud-accounts'],
     queryFn: async () => {
       const res = await api.get<{ accounts: CloudAccount[] } | CloudAccount[]>('/cloud-accounts')
-      return Array.isArray(res) ? res : res.accounts ?? []
+      return Array.isArray(res) ? res : res?.accounts ?? []
     },
   })
 }

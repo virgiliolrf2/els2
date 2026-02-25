@@ -27,7 +27,10 @@ export interface ABTest {
 export function useABTests() {
   return useQuery({
     queryKey: ['ab-tests'],
-    queryFn: () => api.get<ABTest[]>('/client/ab-tests'),
+    queryFn: async () => {
+      const res = await api.get<ABTest[] | { tests: ABTest[] }>('/client/ab-tests')
+      return Array.isArray(res) ? res : res?.tests ?? []
+    },
     refetchInterval: (query) => {
       const tests = query.state.data
       if (tests?.some((t) => t.status === 'running')) return 5000

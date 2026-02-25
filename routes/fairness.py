@@ -118,7 +118,7 @@ def init_fairness_routes(app, db, log_fn, fairness_engine=None):
 
     # ── Generate model card ──
     @app.route('/api/client/fairness/<int:report_id>/model-card')
-    def api_model_card(report_id):
+    def api_fairness_model_card(report_id):
         user = _resolve_user()
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401

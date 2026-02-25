@@ -440,7 +440,7 @@ def generate_hardware_fingerprint() -> str:
         )
         if result.returncode == 0:
             components.extend(result.stdout.strip().split('\n'))
-    except:
+    except (FileNotFoundError, subprocess.SubprocessError, OSError):
         pass
     
     combined = "|".join(components)

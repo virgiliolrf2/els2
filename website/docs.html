@@ -73,6 +73,15 @@
                 </div>
 
                 <div class="docs-section">
+                    <h4 class="docs-section-title">Training</h4>
+                    <ul class="docs-menu">
+                        <li><a href="#" class="tab-link" data-tab="els-cli">ELS CLI</a></li>
+                        <li><a href="#" class="tab-link" data-tab="rl-training">RL Alignment</a></li>
+                        <li><a href="#" class="tab-link" data-tab="model-export">Model Export</a></li>
+                    </ul>
+                </div>
+
+                <div class="docs-section">
                     <h4 class="docs-section-title">Guides</h4>
                     <ul class="docs-menu">
                         <li><a href="#" class="tab-link" data-tab="dashboard">Dashboard Guide</a></li>
@@ -82,9 +91,19 @@
                 </div>
 
                 <div class="docs-section">
+                    <h4 class="docs-section-title">Provider Network</h4>
+                    <ul class="docs-menu">
+                        <li><a href="#" class="tab-link" data-tab="providers">Become a Provider</a></li>
+                        <li><a href="#" class="tab-link" data-tab="leaderboard">Leaderboard & Referrals</a></li>
+                    </ul>
+                </div>
+
+                <div class="docs-section">
                     <h4 class="docs-section-title">Security</h4>
                     <ul class="docs-menu">
                         <li><a href="#" class="tab-link" data-tab="data-security">Data Protection</a></li>
+                        <li><a href="#" class="tab-link" data-tab="mtls">mTLS Authentication</a></li>
+                        <li><a href="#" class="tab-link" data-tab="proof-of-compute">Proof of Compute</a></li>
                     </ul>
                 </div>
 
@@ -122,18 +141,52 @@
                         <div class="docs-step">
                             <div class="docs-step-number">2</div>
                             <div>
-                                <h3>Prepare Your Data</h3>
-                                <p>We support standard JSONL formats for chat and classification. See the <a href="#"
-                                        onclick="switchTab('upload'); return false;">Datasets</a> guide for details.</p>
+                                <h3>Install the SDK</h3>
+                                <p>Install via pip. This gives you the Python SDK and the <code>els</code> command-line tool.</p>
+                                <pre><code class="language-bash">pip install elysium-ai</code></pre>
                             </div>
                         </div>
 
                         <div class="docs-step">
                             <div class="docs-step-number">3</div>
                             <div>
+                                <h3>Prepare Your Data</h3>
+                                <p>We support HuggingFace datasets directly, or custom JSONL/CSV/Parquet files. See the <a href="#"
+                                        onclick="switchTab('upload'); return false;">Datasets</a> guide for details.</p>
+                            </div>
+                        </div>
+
+                        <div class="docs-step">
+                            <div class="docs-step-number">4</div>
+                            <div>
                                 <h3>Launch a Job</h3>
-                                <p>Use the Web Dashboard OR the Python SDK to start training. The system automatically
-                                    provisions GPU workers.</p>
+                                <p>Use the CLI, the Python SDK, or the Web Dashboard. The system automatically provisions GPU workers.</p>
+                                <pre><code class="language-bash"># Via CLI
+els train llm --model meta-llama/Meta-Llama-3-8B \
+  --dataset tatsu-lab/alpaca --4bit
+
+# Via Python SDK
+import elysium_sdk as elysium
+elysium.configure()  # reads ELYSIUM_API_KEY env var
+job = elysium.train(
+    model_id="meta-llama/Meta-Llama-3-8B",
+    dataset="tatsu-lab/alpaca",
+    quantization="4bit",
+)
+job.stream()  # live metrics in terminal</code></pre>
+                            </div>
+                        </div>
+
+                        <div class="docs-step">
+                            <div class="docs-step-number">5</div>
+                            <div>
+                                <h3>Export & Deploy</h3>
+                                <p>Models are auto-exported to SafeTensors after training. Optionally export to GGUF for llama.cpp, push to HuggingFace Hub, or serve via the built-in inference API.</p>
+                                <pre><code class="language-bash"># Export to GGUF
+els export --model ./my-model --format gguf --quant q4_k_m
+
+# Start inference server
+els serve --model ./my-model --port 8000</code></pre>
                             </div>
                         </div>
                     </div>
@@ -179,6 +232,26 @@
                             <h4>Compute Units</h4>
                             <p>Our billing metric. 1 Compute Unit ≈ 1 Hour on an RTX 4070. Pricing scales based on the
                                 complexity of your model.</p>
+                        </div>
+                        <div class="concept-card">
+                            <h4>Proof of Compute</h4>
+                            <p>Every training step produces a cryptographic receipt: gradient hash, loss value, and Ed25519 signature chained together. Proves real work happened — not just capital staking.</p>
+                        </div>
+                        <div class="concept-card">
+                            <h4>Priority Scheduling</h4>
+                            <p>Jobs are prioritized by plan tier. Enterprise jobs run first (priority 100), then Pro (50), then Free (10). Ensures SLA guarantees for paying customers.</p>
+                        </div>
+                        <div class="concept-card">
+                            <h4>mTLS Authentication</h4>
+                            <p>Mutual TLS with certificate-based authentication. Every node proves its identity via challenge-response before receiving tasks. No API key leakage risk.</p>
+                        </div>
+                        <div class="concept-card">
+                            <h4>Auto-Export Pipeline</h4>
+                            <p>After training completes, LoRA adapters are auto-merged and exported to SafeTensors. Optionally produces GGUF quantizations and pushes to HuggingFace Hub.</p>
+                        </div>
+                        <div class="concept-card">
+                            <h4>Passive GPU Earning</h4>
+                            <p>Providers earn while their GPU is idle. The node auto-pauses when external GPU usage is detected and resumes when the GPU is free again.</p>
                         </div>
                     </div>
                 </div>
@@ -256,37 +329,684 @@
 {"instruction": "Another query", "response": "Another response"}</code></pre>
                 </div>
 
+                <!-- ELS CLI Tab -->
+                <div id="els-cli" class="tab-content" style="display: none;">
+                    <h1>ELS Command-Line Interface</h1>
+                    <p class="docs-lead">Train, evaluate, export, and serve models directly from your terminal.</p>
+
+                    <h2>Installation</h2>
+                    <pre><code class="language-bash">pip install elysium-ai
+els --help</code></pre>
+
+                    <h2>Commands</h2>
+
+                    <h3><code>els train</code></h3>
+                    <p>Launch a distributed training job. Supports multiple model types:</p>
+                    <table class="docs-table">
+                        <thead>
+                            <tr><th>Subcommand</th><th>Description</th><th>Example</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code>els train llm</code></td>
+                                <td>Fine-tune language models (LoRA/QLoRA)</td>
+                                <td><code>els train llm --model meta-llama/Meta-Llama-3-8B --dataset tatsu-lab/alpaca --4bit</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>els train vision</code></td>
+                                <td>Fine-tune vision-language models</td>
+                                <td><code>els train vision --model llava-hf/llava-1.5-7b-hf --dataset HuggingFaceM4/the_cauldron</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>els train audio</code></td>
+                                <td>Fine-tune Whisper and audio models</td>
+                                <td><code>els train audio --model openai/whisper-large-v3 --dataset mozilla-foundation/common_voice_13_0 --language pt</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>els train rl</code></td>
+                                <td>RL alignment (DPO, KTO, ORPO, PPO)</td>
+                                <td><code>els train rl --model unsloth/llama-3-8b-bnb-4bit --dataset trl-lib/ultrafeedback_binarized --algorithm dpo</code></td>
+                            </tr>
+                            <tr>
+                                <td><code>els train classifier</code></td>
+                                <td>Text classification / NER</td>
+                                <td><code>els train classifier --model google-bert/bert-base-uncased --dataset stanfordnlp/sst2 --labels 2</code></td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>Common Train Options</h3>
+                    <div class="param-cards">
+                        <div class="param-card">
+                            <div class="param-name">--model</div>
+                            <div class="param-default">Required</div>
+                            <p>HuggingFace model ID or local path.</p>
+                        </div>
+                        <div class="param-card">
+                            <div class="param-name">--dataset</div>
+                            <div class="param-default">Required</div>
+                            <p>HuggingFace dataset ID or local file path.</p>
+                        </div>
+                        <div class="param-card">
+                            <div class="param-name">--4bit</div>
+                            <div class="param-default">Flag</div>
+                            <p>Enable 4-bit QLoRA quantization. Reduces VRAM usage by ~75%.</p>
+                        </div>
+                    </div>
+
+                    <pre><code class="language-bash"># Full example with all options
+els train llm \
+  --model mistralai/Mistral-7B-v0.1 \
+  --dataset databricks/databricks-dolly-15k \
+  --format alpaca \
+  --lora-r 64 \
+  --lora-alpha 128 \
+  --batch-size 4 \
+  --learning-rate 1e-4 \
+  --max-steps 1000 \
+  --4bit \
+  --validate-dataset</code></pre>
+
+                    <h3><code>els evaluate</code></h3>
+                    <p>Evaluate a trained model against standard benchmarks or custom datasets.</p>
+                    <pre><code class="language-bash"># Evaluate on MMLU benchmark
+els evaluate --model ./my-finetuned-model --benchmark mmlu
+
+# Evaluate on HellaSwag
+els evaluate --model ./my-model --benchmark hellaswag
+
+# Custom dataset evaluation
+els evaluate --model ./my-model --dataset my-eval-data.jsonl</code></pre>
+
+                    <h3><code>els export</code></h3>
+                    <p>Convert trained models to deployment formats.</p>
+                    <pre><code class="language-bash"># Export to GGUF (for llama.cpp, ollama, LM Studio)
+els export --model ./my-model --format gguf --quant q4_k_m
+
+# Export to ONNX (for ONNX Runtime)
+els export --model ./my-model --format onnx
+
+# Export to SafeTensors
+els export --model ./my-model --format safetensors
+
+# Merge LoRA adapter into base model
+els export --model ./my-model --format merged</code></pre>
+
+                    <h3><code>els serve</code></h3>
+                    <p>Start a local inference server with an OpenAI-compatible API.</p>
+                    <pre><code class="language-bash">els serve --model ./my-finetuned-model --port 8000
+
+# Then query it:
+curl http://localhost:8000/v1/completions \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "Hello, ", "max_tokens": 50}'</code></pre>
+
+                    <h3><code>els info</code> &amp; <code>els list-models</code></h3>
+                    <pre><code class="language-bash"># Get model architecture details
+els info meta-llama/Meta-Llama-3-8B
+
+# List supported models by type
+els list-models --type llm
+els list-models --type audio</code></pre>
+                </div>
+
+                <!-- RL Training Tab -->
+                <div id="rl-training" class="tab-content" style="display: none;">
+                    <h1>RL Alignment Training</h1>
+                    <p class="docs-lead">Align language models with human preferences using DPO, KTO, ORPO, or PPO.</p>
+
+                    <div class="concept-grid">
+                        <div class="concept-card">
+                            <h4>DPO (Direct Preference Optimization)</h4>
+                            <p>Trains directly on preference pairs (chosen vs rejected). No reward model needed. Best for high-quality paired preference data.</p>
+                        </div>
+                        <div class="concept-card">
+                            <h4>KTO (Kahneman-Tversky Optimization)</h4>
+                            <p>Binary feedback only — just "good" or "bad". No paired comparisons needed. Simpler data collection, inspired by prospect theory.</p>
+                        </div>
+                        <div class="concept-card">
+                            <h4>ORPO (Odds Ratio Preference Optimization)</h4>
+                            <p>Combines SFT and alignment in a single step. Uses odds ratio to contrast preferred vs rejected. More efficient than DPO for some use cases.</p>
+                        </div>
+                        <div class="concept-card">
+                            <h4>PPO (Proximal Policy Optimization)</h4>
+                            <p>Classic RLHF with a reward model. Most flexible but requires more compute. Best when you have a custom reward function.</p>
+                        </div>
+                    </div>
+
+                    <h2>CLI Usage</h2>
+                    <pre><code class="language-bash"># DPO alignment
+els train rl --model unsloth/llama-3-8b-bnb-4bit \
+  --dataset trl-lib/ultrafeedback_binarized \
+  --algorithm dpo --beta 0.1
+
+# KTO alignment (binary feedback only)
+els train rl --model meta-llama/Meta-Llama-3-8B \
+  --dataset my-kto-dataset \
+  --algorithm kto
+
+# ORPO (combined SFT + alignment)
+els train rl --model mistralai/Mistral-7B-v0.1 \
+  --dataset argilla/distilabel-capybara-dpo-7k-binarized \
+  --algorithm orpo</code></pre>
+
+                    <h2>SDK Usage</h2>
+
+                    <h3>DPO Training</h3>
+                    <pre><code class="language-python">import elysium_sdk as elysium
+
+elysium.configure()
+
+job = elysium.train(
+    model_id          = "unsloth/llama-3-8b-bnb-4bit",
+    dataset           = "trl-lib/ultrafeedback_binarized",
+    training_method   = "dpo",
+    dpo_beta          = 0.1,    # KL penalty weight
+    max_seq_length    = 2048,
+    max_prompt_length = 512,
+    learning_rate     = 5e-5,
+    epochs            = 1,
+)
+job.stream()</code></pre>
+
+                    <h3>KTO Training</h3>
+                    <pre><code class="language-python">job = elysium.train(
+    model_id        = "meta-llama/Meta-Llama-3-8B",
+    dataset         = "my-kto-dataset",       # binary good/bad labels
+    training_method = "kto",
+    max_seq_length  = 2048,
+    learning_rate   = 5e-7,
+    epochs          = 1,
+    quantization    = "4bit",
+)</code></pre>
+
+                    <h3>Dataset Formats</h3>
+                    <p><strong>DPO/ORPO</strong> requires paired preference data:</p>
+                    <pre><code class="language-json">{"prompt": "Explain gravity", "chosen": "Gravity is a force...", "rejected": "Gravity doesn't exist..."}
+{"prompt": "What is 2+2?", "chosen": "4", "rejected": "22"}</code></pre>
+
+                    <p><strong>KTO</strong> requires binary labels only:</p>
+                    <pre><code class="language-json">{"prompt": "Explain gravity", "completion": "Gravity is a force...", "label": true}
+{"prompt": "What is 2+2?", "completion": "22", "label": false}</code></pre>
+                </div>
+
+                <!-- Model Export Tab -->
+                <div id="model-export" class="tab-content" style="display: none;">
+                    <h1>Model Export Pipeline</h1>
+                    <p class="docs-lead">Export trained models to production-ready formats. Auto-export runs after every training job.</p>
+
+                    <h2>Auto-Export After Training</h2>
+                    <p>When a training job completes, Elysium automatically:</p>
+                    <div class="docs-steps">
+                        <div class="docs-step">
+                            <div class="docs-step-number">1</div>
+                            <div>
+                                <h3>Merge LoRA Adapter</h3>
+                                <p>The LoRA/QLoRA adapter weights are merged into the base model, producing a standalone model ready for deployment.</p>
+                            </div>
+                        </div>
+                        <div class="docs-step">
+                            <div class="docs-step-number">2</div>
+                            <div>
+                                <h3>Export SafeTensors</h3>
+                                <p>The merged model is saved in SafeTensors format — a secure, fast-loading alternative to PyTorch's pickle-based format.</p>
+                            </div>
+                        </div>
+                        <div class="docs-step">
+                            <div class="docs-step-number">3</div>
+                            <div>
+                                <h3>Optional: GGUF &amp; HuggingFace Hub</h3>
+                                <p>If configured, produces GGUF quantizations and/or pushes the model to HuggingFace Hub with an auto-generated model card.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <h2>Export Formats</h2>
+                    <table class="docs-table">
+                        <thead>
+                            <tr><th>Format</th><th>Use Case</th><th>Tool Compatibility</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code>SafeTensors</code></td>
+                                <td>Default. Safe, fast model loading.</td>
+                                <td>Transformers, vLLM, TGI</td>
+                            </tr>
+                            <tr>
+                                <td><code>GGUF</code></td>
+                                <td>Quantized inference on CPU/consumer GPU</td>
+                                <td>llama.cpp, Ollama, LM Studio</td>
+                            </tr>
+                            <tr>
+                                <td><code>ONNX</code></td>
+                                <td>Cross-platform inference runtime</td>
+                                <td>ONNX Runtime, TensorRT</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>GGUF Quantization Levels</h3>
+                    <div class="param-cards">
+                        <div class="param-card">
+                            <div class="param-name">q4_k_m</div>
+                            <div class="param-default">Recommended</div>
+                            <p>4-bit quantization. Best balance of quality and size. ~4GB for a 7B model.</p>
+                        </div>
+                        <div class="param-card">
+                            <div class="param-name">q5_k_m</div>
+                            <div class="param-default">Higher quality</div>
+                            <p>5-bit quantization. Slightly larger but better quality. ~5GB for a 7B model.</p>
+                        </div>
+                        <div class="param-card">
+                            <div class="param-name">q8_0</div>
+                            <div class="param-default">Near-lossless</div>
+                            <p>8-bit quantization. Minimal quality loss. ~7GB for a 7B model.</p>
+                        </div>
+                    </div>
+
+                    <h2>SDK: ExportConfig</h2>
+                    <p>Control export behavior via the <code>ExportConfig</code> dataclass when submitting a training job:</p>
+                    <pre><code class="language-python">import elysium_sdk as elysium
+
+elysium.configure()
+
+job = elysium.train(
+    model_id = "meta-llama/Meta-Llama-3-8B",
+    dataset  = "tatsu-lab/alpaca",
+    export   = elysium.ExportConfig(
+        safetensors = True,          # always export SafeTensors (default)
+        gguf        = True,          # also export GGUF
+        gguf_quant  = ["q4_k_m", "q5_k_m"],  # quantization levels
+        push_to_hub = True,          # auto-push to HuggingFace Hub
+        hub_repo    = "my-org/llama3-finetuned",
+        hub_token   = None,          # falls back to HF_TOKEN env var
+        hub_private = True,          # make HF repo private
+    ),
+)</code></pre>
+
+                    <h3>ExportConfig Parameters</h3>
+                    <table class="docs-table">
+                        <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+                        <tr><td><code>safetensors</code></td><td>bool</td><td><code>True</code></td><td>Export in SafeTensors format</td></tr>
+                        <tr><td><code>gguf</code></td><td>bool</td><td><code>False</code></td><td>Export in GGUF format</td></tr>
+                        <tr><td><code>gguf_quant</code></td><td>list</td><td><code>["q4_k_m"]</code></td><td>Quantization methods for GGUF</td></tr>
+                        <tr><td><code>push_to_hub</code></td><td>bool</td><td><code>False</code></td><td>Auto-push to HuggingFace Hub</td></tr>
+                        <tr><td><code>hub_repo</code></td><td>str</td><td><code>None</code></td><td>HuggingFace repo ID (user/model-name)</td></tr>
+                        <tr><td><code>hub_token</code></td><td>str</td><td><code>None</code></td><td>HF API token (falls back to HF_TOKEN)</td></tr>
+                        <tr><td><code>hub_private</code></td><td>bool</td><td><code>False</code></td><td>Make HuggingFace repo private</td></tr>
+                    </table>
+
+                    <h2>Model Card Generation</h2>
+                    <p>When exporting or pushing to HuggingFace Hub, Elysium auto-generates a <code>README.md</code> model card with YAML front matter compatible with HuggingFace's model card spec:</p>
+                    <pre><code class="language-yaml">---
+language:
+  - en
+library_name: transformers
+base_model: meta-llama/Meta-Llama-3-8B
+datasets:
+  - tatsu-lab/alpaca
+tags:
+  - elysium
+  - fine-tuned
+  - lora
+---
+
+# My Fine-tuned Model
+
+Fine-tuned with [Elysium](https://elysium.ai) distributed training.
+
+## Training Details
+- **Base model:** meta-llama/Meta-Llama-3-8B
+- **Dataset:** tatsu-lab/alpaca
+- **Method:** LoRA (r=16, alpha=32)
+- **Final loss:** 0.8912</code></pre>
+
+                    <h2>REST API: Export Endpoints</h2>
+                    <div class="api-endpoint">
+                        <span class="method post">POST</span> <span class="url">/api/jobs/{job_id}/merge</span>
+                    </div>
+                    <p>Merge LoRA adapter into base model (async operation).</p>
+
+                    <div class="api-endpoint">
+                        <span class="method post">POST</span> <span class="url">/api/jobs/{job_id}/export</span>
+                    </div>
+                    <p>Export model to specified format. Body: <code>{"format": "gguf", "quantization": "q4_k_m"}</code></p>
+
+                    <div class="api-endpoint">
+                        <span class="method get">GET</span> <span class="url">/api/jobs/{job_id}/export/status</span>
+                    </div>
+                    <p>Check export progress.</p>
+
+                    <div class="api-endpoint">
+                        <span class="method get">GET</span> <span class="url">/api/jobs/{job_id}/export/download</span>
+                    </div>
+                    <p>Download exported model as a ZIP archive.</p>
+                </div>
+
+                <!-- Provider Network Tab -->
+                <div id="providers" class="tab-content" style="display: none;">
+                    <h1>Become a Provider</h1>
+                    <p class="docs-lead">Earn by contributing your idle GPU to the Elysium network. Passive income while you sleep or game.</p>
+
+                    <h2>Getting Started</h2>
+                    <div class="docs-steps">
+                        <div class="docs-step">
+                            <div class="docs-step-number">1</div>
+                            <div>
+                                <h3>Download the Desktop App</h3>
+                                <p>Get the Elysium app from the <a href="download.html">Downloads</a> page. Available for Windows and Linux.</p>
+                            </div>
+                        </div>
+                        <div class="docs-step">
+                            <div class="docs-step-number">2</div>
+                            <div>
+                                <h3>Register Your Node</h3>
+                                <p>The app auto-registers your GPU with the master server via mTLS certificate exchange. Your hardware specs are detected automatically.</p>
+                            </div>
+                        </div>
+                        <div class="docs-step">
+                            <div class="docs-step-number">3</div>
+                            <div>
+                                <h3>Start Earning</h3>
+                                <p>Your node polls for training tasks. When a job arrives, it trains locally and uploads gradients. You earn per completed task.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <h2>CLI Mode (Advanced)</h2>
+                    <p>Run the node directly from the command line for headless servers:</p>
+                    <pre><code class="language-bash">python elysium_node.py \
+  --master_url http://api.elysium.ai \
+  --max_gpu_percent 80 \
+  --idle_threshold 15</code></pre>
+
+                    <h2>GPU Resource Limiting</h2>
+                    <p>Control how much GPU the node can use. Training auto-pauses when you need the GPU for gaming, rendering, or other tasks.</p>
+
+                    <div class="security-features">
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                            </div>
+                            <h4>GPU Usage Monitor</h4>
+                            <p>Real-time monitoring via pynvml. Detects when external applications use the GPU above your configured threshold and automatically pauses training.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                            </div>
+                            <h4>Auto-Pause &amp; Resume</h4>
+                            <p>Uses <code>psutil.Process.suspend()</code> / <code>resume()</code> to pause/resume the training subprocess without losing progress. No checkpoint reloading needed.</p>
+                        </div>
+                    </div>
+
+                    <h3>Configuration</h3>
+                    <div class="param-cards">
+                        <div class="param-card">
+                            <div class="param-name">--max_gpu_percent</div>
+                            <div class="param-default">Default: 95</div>
+                            <p>Maximum GPU utilization percentage allowed. When external usage pushes total above this, training pauses.</p>
+                        </div>
+                        <div class="param-card">
+                            <div class="param-name">--idle_threshold</div>
+                            <div class="param-default">Default: 10 (seconds)</div>
+                            <p>Seconds of low GPU usage before training resumes after a pause.</p>
+                        </div>
+                    </div>
+
+                    <h2>Desktop App Features</h2>
+                    <ul class="docs-list">
+                        <li><strong>System Tray:</strong> Runs in background with real-time status icon.</li>
+                        <li><strong>Toast Notifications:</strong> Configurable alerts for earnings milestones, job completions, and daily summaries.</li>
+                        <li><strong>GPU Limit Slider:</strong> Set max GPU usage (0-100%) from the Settings tab.</li>
+                        <li><strong>Auto-Update:</strong> Automatic updates with Ed25519 signature verification. Rollback support if update fails.</li>
+                        <li><strong>Earnings Dashboard:</strong> View current balance, total earned, and transaction history.</li>
+                    </ul>
+
+                    <h2>Earnings</h2>
+                    <p>Check your earnings via the REST API or the desktop app:</p>
+                    <div class="api-endpoint">
+                        <span class="method get">GET</span> <span class="url">/api/worker/{worker_id}/earnings</span>
+                    </div>
+                    <pre><code class="language-json">{
+  "worker_id": "w_abc123",
+  "current_balance": 12.50,
+  "total_earned": 847.32,
+  "pending_withdrawal": 0.00,
+  "jobs_completed": 1243,
+  "history": [
+    {"date": "2025-12-15", "amount": 3.20, "job_id": "j_xyz"},
+    ...
+  ]
+}</code></pre>
+                </div>
+
+                <!-- Leaderboard & Referrals Tab -->
+                <div id="leaderboard" class="tab-content" style="display: none;">
+                    <h1>Leaderboard &amp; Referral Program</h1>
+                    <p class="docs-lead">Public rankings for top providers and a referral system to grow the network.</p>
+
+                    <h2>Provider Leaderboard</h2>
+                    <p>The leaderboard ranks providers by total earnings and compute contributed. Rankings are public and updated in real-time.</p>
+
+                    <div class="api-endpoint">
+                        <span class="method get">GET</span> <span class="url">/api/public/leaderboard</span>
+                    </div>
+                    <p>Query parameter: <code>limit</code> (default 100, max 100).</p>
+
+                    <pre><code class="language-json">{
+  "leaderboard": [
+    {
+      "rank": 1,
+      "worker_id": "w_a1b2***",
+      "gpu_name": "NVIDIA RTX 4090",
+      "compute_score": 98450,
+      "jobs_completed": 3847,
+      "total_earned": 2341.50,
+      "region": "US",
+      "online": true
+    },
+    {
+      "rank": 2,
+      "worker_id": "w_c3d4***",
+      "gpu_name": "NVIDIA RTX 3090",
+      "compute_score": 72100,
+      "jobs_completed": 2156,
+      "total_earned": 1892.75,
+      "region": "EU",
+      "online": true
+    }
+  ],
+  "total_providers": 847,
+  "updated_at": 1735830000.0
+}</code></pre>
+                    <p>Worker IDs are anonymized (last characters masked). Rankings are sorted by total earned, then jobs completed.</p>
+
+                    <h2>Referral Program</h2>
+                    <p>Earn <strong>5% of your referrals' earnings for 12 months</strong>. Each provider who signs up with your referral code generates passive income for you.</p>
+
+                    <div class="docs-steps">
+                        <div class="docs-step">
+                            <div class="docs-step-number">1</div>
+                            <div>
+                                <h3>Get Your Referral Code</h3>
+                                <pre><code class="language-bash">curl -X POST https://api.elysium.ai/api/referral/code \
+  -H "Authorization: Bearer elk_your-key"</code></pre>
+                                <p>Returns: <code>{"referral_code": "REF_abc123", "referral_url": "https://elysium.ai/?ref=REF_abc123"}</code></p>
+                            </div>
+                        </div>
+                        <div class="docs-step">
+                            <div class="docs-step-number">2</div>
+                            <div>
+                                <h3>Share Your Link</h3>
+                                <p>New users sign up with your referral code. The $0.50 bonus is credited to the referrer immediately upon signup.</p>
+                            </div>
+                        </div>
+                        <div class="docs-step">
+                            <div class="docs-step-number">3</div>
+                            <div>
+                                <h3>Track Your Referrals</h3>
+                                <pre><code class="language-bash">curl https://api.elysium.ai/api/referral/stats \
+  -H "Authorization: Bearer elk_your-key"</code></pre>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- mTLS Authentication Tab -->
+                <div id="mtls" class="tab-content" style="display: none;">
+                    <h1>mTLS Authentication</h1>
+                    <p class="docs-lead">Certificate-based mutual authentication for all node-to-master communication.</p>
+
+                    <div class="alert alert-security">
+                        <strong>Why mTLS?</strong> Bittensor lost $19M to API key compromises. Elysium uses mutual TLS — both the node and the master prove their identity cryptographically. No API keys transmitted over the wire.
+                    </div>
+
+                    <h2>How It Works</h2>
+                    <div class="docs-steps">
+                        <div class="docs-step">
+                            <div class="docs-step-number">1</div>
+                            <div>
+                                <h3>Challenge Request</h3>
+                                <p>Node sends its <code>worker_id</code> and Ed25519 public key to <code>POST /api/node/register/challenge</code>. The master returns a random challenge nonce.</p>
+                            </div>
+                        </div>
+                        <div class="docs-step">
+                            <div class="docs-step-number">2</div>
+                            <div>
+                                <h3>Challenge Response</h3>
+                                <p>Node signs the challenge with its Ed25519 private key and sends the signature to <code>POST /api/node/register/certificate</code>.</p>
+                            </div>
+                        </div>
+                        <div class="docs-step">
+                            <div class="docs-step-number">3</div>
+                            <div>
+                                <h3>Certificate Issuance</h3>
+                                <p>Master verifies the signature. If valid, issues a TLS client certificate signed by the master CA. This cert is used for all subsequent requests.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <h2>Protected Routes</h2>
+                    <p>All routes under <code>/api/job/*</code> and <code>/api/coordinator/*</code> require valid mTLS certificates. The <code>@app.before_request</code> middleware verifies certificates on every request.</p>
+
+                    <h2>API Endpoints</h2>
+                    <div class="api-endpoint">
+                        <span class="method post">POST</span> <span class="url">/api/node/register/challenge</span>
+                    </div>
+                    <p>Body: <code>{"worker_id": "w_abc", "public_key": "ed25519-hex..."}</code>. Returns a challenge nonce.</p>
+
+                    <div class="api-endpoint">
+                        <span class="method post">POST</span> <span class="url">/api/node/register/certificate</span>
+                    </div>
+                    <p>Body: <code>{"worker_id": "w_abc", "challenge": "...", "signature": "ed25519-sig-hex"}</code>. Returns the signed TLS certificate.</p>
+                </div>
+
+                <!-- Proof of Compute Tab -->
+                <div id="proof-of-compute" class="tab-content" style="display: none;">
+                    <h1>Proof of Compute</h1>
+                    <p class="docs-lead">Cryptographic verification that real training happened. Not proof-of-stake — proof-of-work, for AI.</p>
+
+                    <div class="alert alert-security">
+                        <strong>Key differentiator:</strong> Bittensor rewards capital (staking). Elysium rewards actual computation. Every gradient step produces a verifiable cryptographic receipt.
+                    </div>
+
+                    <h2>Proof Receipt</h2>
+                    <p>After every <code>optimizer.step()</code>, the training process generates a <code>ProofReceipt</code> containing:</p>
+                    <table class="docs-table">
+                        <thead>
+                            <tr><th>Field</th><th>Type</th><th>Description</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td><code>job_id</code></td><td>string</td><td>Training job identifier</td></tr>
+                            <tr><td><code>worker_id</code></td><td>string</td><td>Worker that performed the computation</td></tr>
+                            <tr><td><code>step</code></td><td>int</td><td>Training step number</td></tr>
+                            <tr><td><code>gradient_hash</code></td><td>string</td><td>Blake3 hash of gradient tensors</td></tr>
+                            <tr><td><code>loss</code></td><td>float</td><td>Training loss at this step</td></tr>
+                            <tr><td><code>learning_rate</code></td><td>float</td><td>Current learning rate</td></tr>
+                            <tr><td><code>timestamp</code></td><td>float</td><td>Unix timestamp</td></tr>
+                            <tr><td><code>previous_hash</code></td><td>string</td><td>Hash of the previous receipt (chain linkage)</td></tr>
+                            <tr><td><code>signature</code></td><td>bytes</td><td>Ed25519 signature over the receipt</td></tr>
+                        </tbody>
+                    </table>
+
+                    <h2>Proof Chain</h2>
+                    <p>Receipts are linked together via <code>previous_hash</code>, forming a chain similar to a blockchain. The chain is verified for:</p>
+
+                    <div class="security-features">
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                            </div>
+                            <h4>Chain Continuity</h4>
+                            <p>Each receipt's <code>previous_hash</code> must match the computed hash of the prior receipt. Any gap or alteration breaks the chain.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                            </div>
+                            <h4>Loss Plausibility</h4>
+                            <p>Loss values are checked for plausibility — they must be non-negative, non-infinite, and show reasonable progression (no sudden jumps > 100x).</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                            </div>
+                            <h4>Step Ordering</h4>
+                            <p>Steps must be strictly monotonically increasing. Duplicate or out-of-order steps indicate fabricated data.</p>
+                        </div>
+                        <div class="sec-feature-card">
+                            <div class="feature-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+                            </div>
+                            <h4>Signature Verification</h4>
+                            <p>Every receipt is signed with the worker's Ed25519 private key. The master verifies each signature against the registered public key.</p>
+                        </div>
+                    </div>
+
+                    <h2>API Endpoints</h2>
+                    <div class="api-endpoint">
+                        <span class="method post">POST</span> <span class="url">/api/job/{job_id}/proof/submit</span>
+                    </div>
+                    <p>Submit a proof chain for a completed job. Body: <code>{"worker_id": "...", "chain": [...]}</code></p>
+
+                    <div class="api-endpoint">
+                        <span class="method get">GET</span> <span class="url">/api/job/{job_id}/proof/verify</span>
+                    </div>
+                    <p>Verify the proof chain for a job. Returns verification result with details on each check.</p>
+                </div>
+
                 <!-- REST API Tab -->
                 <div id="rest-api" class="tab-content" style="display: none;">
                     <h1>REST API Reference</h1>
-                    <p class="docs-lead">Programmatic access to the Elysium Cloud.</p>
+                    <p class="docs-lead">Complete programmatic access to the Elysium Cloud.</p>
 
                     <h2>Authentication</h2>
                     <p>Pass your API key in the <code>Authorization</code> header on every request.
                        Generate one from the <a href="#" class="tab-link" data-tab="api-keys">API Keys</a> section.</p>
                     <pre><code class="language-bash">curl https://api.elysium.ai/api/job/current \
-  -H "Authorization: Bearer els-your-key-here"</code></pre>
+  -H "Authorization: Bearer elk_your-key-here"</code></pre>
 
-                    <h2>Endpoints</h2>
-                    <div class="api-endpoint">
-                        <span class="method post">POST</span> <span class="url">/api/job/start</span>
-                    </div>
-                    <p>Launches a new training mission. Requires a pickled payload or JSON spec.</p>
-
-                    <h3>Job Management</h3>
+                    <h2>Job Management</h2>
                     <table class="docs-table">
                         <thead>
-                            <tr>
-                                <th>Method</th>
-                                <th>Endpoint</th>
-                                <th>Description</th>
-                            </tr>
+                            <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
                         </thead>
                         <tbody>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/job/start</code></td>
+                                <td>Launch a new training job. Accepts pickled payload or JSON spec.</td>
+                            </tr>
                             <tr>
                                 <td><span class="method get">GET</span></td>
                                 <td><code>/api/job/current</code></td>
                                 <td>Get the currently active global mission status.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/job/list</code></td>
+                                <td>List all jobs with status filtering.</td>
                             </tr>
                             <tr>
                                 <td><span class="method post">POST</span></td>
@@ -301,25 +1021,21 @@
                         </tbody>
                     </table>
 
-                    <h3>Work Stealing & Sync</h3>
+                    <h2>Task Distribution &amp; Checkpoints</h2>
                     <table class="docs-table">
                         <thead>
-                            <tr>
-                                <th>Method</th>
-                                <th>Endpoint</th>
-                                <th>Description</th>
-                            </tr>
+                            <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
                         </thead>
                         <tbody>
                             <tr>
                                 <td><span class="method get">GET</span></td>
                                 <td><code>/api/job/get_task/{worker_id}</code></td>
-                                <td>Request the next data shard/task.</td>
+                                <td>Request next task. Respects priority scheduling (Enterprise &gt; Pro &gt; Free).</td>
                             </tr>
                             <tr>
                                 <td><span class="method post">POST</span></td>
                                 <td><code>/api/job/checkpoint</code></td>
-                                <td>Upload model weights (File upload or JSON).</td>
+                                <td>Upload model weights (file upload or JSON).</td>
                             </tr>
                             <tr>
                                 <td><span class="method get">GET</span></td>
@@ -329,12 +1045,200 @@
                         </tbody>
                     </table>
 
-                    <h3>Example Request (Job Launch)</h3>
-                    <pre><code class="language-bash">curl -X POST https://api.elysium.ai/api/job/start \
-  -H "Authorization: Bearer els-your-key-here" \
-  -H "Content-Type: multipart/form-data" \
-  -F "payload=@job.pkl" \
-  -F "spec={\"TrainingJobName\": \"my-job\"}"</code></pre>
+                    <h2>Security &amp; Encryption</h2>
+                    <table class="docs-table">
+                        <thead>
+                            <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/job/key_exchange</code></td>
+                                <td>X25519 key exchange for E2E encryption channel.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/job/privacy_info</code></td>
+                                <td>Get privacy configuration for current job.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/node/register/challenge</code></td>
+                                <td>Request mTLS challenge nonce.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/node/register/certificate</code></td>
+                                <td>Submit signed challenge, receive TLS certificate.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h2>Proof of Compute</h2>
+                    <table class="docs-table">
+                        <thead>
+                            <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/job/{job_id}/proof/submit</code></td>
+                                <td>Submit cryptographic proof chain for a completed job.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/job/{job_id}/proof/verify</code></td>
+                                <td>Verify proof chain (continuity, signatures, loss plausibility).</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h2>Model Export</h2>
+                    <table class="docs-table">
+                        <thead>
+                            <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/jobs/{job_id}/merge</code></td>
+                                <td>Merge LoRA adapter into base model.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/jobs/{job_id}/export</code></td>
+                                <td>Export to format (gguf, onnx, safetensors).</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/jobs/{job_id}/export/status</code></td>
+                                <td>Check export progress.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/jobs/{job_id}/export/download</code></td>
+                                <td>Download exported model as ZIP.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h2>Worker &amp; Earnings</h2>
+                    <table class="docs-table">
+                        <thead>
+                            <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/worker/{worker_id}/earnings</code></td>
+                                <td>Get worker earnings: balance, history, pending withdrawals.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/wallet/withdraw</code></td>
+                                <td>Request earnings withdrawal.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h2>Public Endpoints</h2>
+                    <table class="docs-table">
+                        <thead>
+                            <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/public/leaderboard</code></td>
+                                <td>Provider rankings by earnings and compute. No auth required.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/public/stats</code></td>
+                                <td>Network stats (nodes online, jobs running, compute available).</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/config/version</code></td>
+                                <td>Latest app version, download URL, Ed25519 signature.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h2>Referral System</h2>
+                    <table class="docs-table">
+                        <thead>
+                            <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/referral/code</code></td>
+                                <td>Get or create your referral code and URL.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/api/referral/stats</code></td>
+                                <td>View referral count, earnings, and referred users.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h2>Authentication &amp; Billing</h2>
+                    <table class="docs-table">
+                        <thead>
+                            <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/auth/signup</code></td>
+                                <td>Register. Accepts optional <code>referral_code</code>.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/auth/login</code></td>
+                                <td>Login with email/password.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method get">GET</span></td>
+                                <td><code>/client/billing</code></td>
+                                <td>Get billing plans and pay-per-use rates.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method post">POST</span></td>
+                                <td><code>/api/v1/keys</code></td>
+                                <td>Create a new API key (requires session auth).</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h2>Example: Full Training Workflow</h2>
+                    <pre><code class="language-bash"># 1. Start a training job
+curl -X POST https://api.elysium.ai/api/job/start \
+  -H "Authorization: Bearer elk_your-key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "meta-llama/Meta-Llama-3-8B",
+    "dataset": "tatsu-lab/alpaca",
+    "training_method": "lora",
+    "quantization": "4bit",
+    "epochs": 3
+  }'
+
+# 2. Check job status
+curl https://api.elysium.ai/api/job/current \
+  -H "Authorization: Bearer elk_your-key"
+
+# 3. Export to GGUF after completion
+curl -X POST https://api.elysium.ai/api/jobs/j_abc123/export \
+  -H "Authorization: Bearer elk_your-key" \
+  -H "Content-Type: application/json" \
+  -d '{"format": "gguf", "quantization": "q4_k_m"}'
+
+# 4. Download the exported model
+curl -O https://api.elysium.ai/api/jobs/j_abc123/export/download \
+  -H "Authorization: Bearer elk_your-key"</code></pre>
                 </div>
 
                 <!-- API Keys Tab -->
@@ -503,6 +1407,16 @@ job.stream()</code></pre>
     epochs            = 1,
 )</code></pre>
 
+                    <h3>KTO Alignment (Binary Feedback)</h3>
+                    <pre><code class="language-python">job = elysium.train(
+    model_id        = "meta-llama/Meta-Llama-3-8B",
+    dataset         = "my-kto-dataset",       # binary good/bad labels
+    training_method = "kto",
+    max_seq_length  = 2048,
+    learning_rate   = 5e-7,
+    quantization    = "4bit",
+)</code></pre>
+
                     <h3>Computer Vision (VLM Fine-Tuning)</h3>
                     <pre><code class="language-python">job = elysium.train(
     model_id        = "llava-hf/llava-1.5-7b-hf",
@@ -599,8 +1513,9 @@ client.list_jobs(status="ACTIVE")</code></pre>
     lora            = None,    # LoRAConfig
     scheduler       = None,    # SchedulerConfig
     pretrain        = None,    # PreTrainingConfig (enables pre-training)
+    export          = None,    # ExportConfig (auto-export + HF Hub push)
     model_type      = "llm",   # llm | vision | audio | classification
-    training_method = "lora",  # lora | full | dpo | pretrain
+    training_method = "lora",  # lora | full | dpo | kto | pretrain
     epochs          = 1,
     batch_size      = 4,
     learning_rate   = 2e-4,
@@ -658,6 +1573,17 @@ client.list_jobs(status="ACTIVE")</code></pre>
     min_doc_length  = 64,      # skip documents shorter than this
     dedup           = True,    # deduplicate corpus
     seed            = 42,
+)</code></pre>
+
+                    <h3><code>ExportConfig</code></h3>
+                    <pre><code class="language-python">elysium.ExportConfig(
+    safetensors = True,                     # export SafeTensors (default)
+    gguf        = False,                    # also export GGUF
+    gguf_quant  = ["q4_k_m"],              # quantization methods
+    push_to_hub = False,                    # auto-push to HuggingFace Hub
+    hub_repo    = None,                     # HF repo ID (user/model-name)
+    hub_token   = None,                     # HF API token (falls back to HF_TOKEN)
+    hub_private = False,                    # make HF repo private
 )</code></pre>
 
                     <h3>Job Methods</h3>
@@ -1169,13 +2095,13 @@ client.list_jobs(status="ACTIVE")</code></pre>
                     </div>
                     <p>Set the <code>privacy_level</code> parameter when creating a training job via the dashboard or API:</p>
 
-                    <pre><code class="language-python">import els
+                    <pre><code class="language-python">import elysium_sdk as elysium
 
-els.configure(api_key="els-your-key")
+elysium.configure(api_key="elk_your-key")
 
 # Via SDK
-job = els.create_job(
-    model="meta-llama/Meta-Llama-3-8B",
+job = elysium.train(
+    model_id="meta-llama/Meta-Llama-3-8B",
     dataset="my-private-dataset",
     privacy_level="high",      # "standard", "high", or "maximum"
     dp_epsilon=8.0,             # Optional: privacy budget
@@ -1185,7 +2111,7 @@ job = els.create_job(
 
                     <pre><code class="language-bash"># Via REST API
 curl -X POST https://api.elysium.ai/api/client/jobs \
-  -H "Authorization: Bearer els-your-key" \
+  -H "Authorization: Bearer elk_your-key" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "meta-llama/Meta-Llama-3-8B",
@@ -1274,31 +2200,71 @@ curl -X POST https://api.elysium.ai/api/client/jobs \
             <!-- Billing Tab -->
             <div id="billing" class="tab-content" style="display: none;">
                 <h1>Billing & Credits</h1>
-                <p>Elysium uses a transparent "Pay-for-Compute" model.</p>
+                <p class="docs-lead">Transparent pay-for-compute pricing with priority scheduling.</p>
 
-                <h3>Pricing Tiers</h3>
+                <h2>Pricing Tiers</h2>
                 <table class="docs-table">
+                    <thead>
                     <tr>
                         <th>Plan</th>
                         <th>Rate / GPU-Hour</th>
+                        <th>Priority</th>
                         <th>Features</th>
                     </tr>
+                    </thead>
+                    <tbody>
                     <tr>
                         <td>Free</td>
                         <td>$0.75</td>
-                        <td>Standard Queue</td>
+                        <td>10</td>
+                        <td>Standard queue, basic privacy</td>
                     </tr>
                     <tr>
                         <td>Pro</td>
                         <td>$0.50</td>
-                        <td>Priority Queue, 8-bit Quantization</td>
+                        <td>50</td>
+                        <td>Priority queue, all privacy levels, 8-bit quantization</td>
                     </tr>
                     <tr>
                         <td>Enterprise</td>
                         <td>$0.40</td>
-                        <td>Dedicated Coordinators, SLA</td>
+                        <td>100</td>
+                        <td>Highest priority, dedicated coordinators, SLA, maximum privacy</td>
                     </tr>
+                    </tbody>
                 </table>
+
+                <h2>Priority Scheduling</h2>
+                <p>Jobs are scheduled using a priority queue (Redis sorted set). Higher-tier plans get their jobs picked up first by worker nodes. Enterprise jobs always run before Pro, which always run before Free.</p>
+
+                <div class="alert alert-info">
+                    <strong>Note:</strong> Priority affects queue ordering, not training speed. Once a job is running, all plans receive the same GPU compute quality.
+                </div>
+
+                <h2>How Billing Works</h2>
+                <div class="docs-steps">
+                    <div class="docs-step">
+                        <div class="docs-step-number">1</div>
+                        <div>
+                            <h3>Cost Estimation</h3>
+                            <p>When you submit a job, the system estimates cost based on model size, dataset size, and epochs. You see the estimate before confirming.</p>
+                        </div>
+                    </div>
+                    <div class="docs-step">
+                        <div class="docs-step-number">2</div>
+                        <div>
+                            <h3>Pay-As-You-Go</h3>
+                            <p>Credits are deducted as GPU hours are consumed. If you cancel mid-training, unused credits are refunded proportionally.</p>
+                        </div>
+                    </div>
+                    <div class="docs-step">
+                        <div class="docs-step-number">3</div>
+                        <div>
+                            <h3>Provider Payouts</h3>
+                            <p>GPU providers earn per completed task. Earnings are tracked in real-time and can be withdrawn via the <a href="#" onclick="switchTab('providers'); return false;">Provider</a> dashboard.</p>
+                        </div>
+                    </div>
+                </div>
             </div>
 
     </div>

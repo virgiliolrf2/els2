@@ -9,6 +9,10 @@ class ApiError extends Error {
   }
 }
 
+// Track consecutive 401s — only logout after multiple failures to avoid
+// race conditions where a single stale request triggers premature logout.
+let consecutive401s = 0
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = useAuthStore.getState().token
   const headers: Record<string, string> = {
@@ -28,16 +32,20 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       throw new ApiError(res.status, body.error || body.message || 'Invalid credentials')
     }
     if (res.status === 401) {
-      // Only logout if we actually had a token (session expired)
-      // React Router guard in App.tsx will handle the redirect
+      consecutive401s++
+      // Only logout after 2+ consecutive 401s to handle transient failures
       const store = useAuthStore.getState()
-      if (store.token && !window.location.pathname.includes('/login')) {
+      if (consecutive401s >= 2 && store.token && !window.location.pathname.includes('/login')) {
+        consecutive401s = 0
         store.logout()
       }
     }
     const body = await res.json().catch(() => ({ error: res.statusText }))
     throw new ApiError(res.status, body.error || body.message || res.statusText)
   }
+
+  // Reset on any successful request
+  consecutive401s = 0
 
   if (res.status === 204) return undefined as T
   return res.json()

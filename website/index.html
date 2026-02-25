@@ -349,6 +349,464 @@
             .network-bar-inner { gap: 1.25rem; }
             .net-divider { display: none; }
         }
+
+        /* ── Security Protocol Section ─────────────────────── */
+        .sec-section {
+            padding: var(--space-32) 0;
+            border-top: 1px solid var(--color-gray-800);
+            position: relative;
+            overflow: hidden;
+        }
+        .sec-section::before {
+            content: '';
+            position: absolute;
+            top: 10%;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 900px;
+            height: 900px;
+            background: radial-gradient(ellipse, rgba(16, 185, 129, 0.04), transparent 65%);
+            pointer-events: none;
+        }
+
+        /* ── Data Flow Pipeline ─────────────────────────────── */
+        .sec-flow {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0;
+            margin: 3.5rem auto 4rem;
+            max-width: 860px;
+            position: relative;
+        }
+
+        .sec-flow-node {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            position: relative;
+            z-index: 2;
+            flex-shrink: 0;
+        }
+
+        .sec-flow-circle {
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            transition: transform 0.3s, box-shadow 0.3s;
+        }
+
+        .sec-flow-node:hover .sec-flow-circle {
+            transform: scale(1.1);
+        }
+
+        .sec-flow-circle svg {
+            width: 22px;
+            height: 22px;
+            position: relative;
+            z-index: 2;
+        }
+
+        .sec-flow-circle--source {
+            background: var(--color-gray-800);
+            border: 1.5px solid var(--color-gray-600);
+            color: var(--color-gray-300);
+        }
+        .sec-flow-circle--encrypt {
+            background: rgba(16, 185, 129, 0.12);
+            border: 1.5px solid rgba(16, 185, 129, 0.35);
+            color: var(--color-accent-light);
+        }
+        .sec-flow-circle--isolate {
+            background: rgba(59, 130, 246, 0.1);
+            border: 1.5px solid rgba(59, 130, 246, 0.3);
+            color: var(--color-blue);
+        }
+        .sec-flow-circle--compute {
+            background: rgba(139, 92, 246, 0.1);
+            border: 1.5px solid rgba(139, 92, 246, 0.3);
+            color: var(--color-purple);
+        }
+        .sec-flow-circle--audit {
+            background: rgba(6, 182, 212, 0.1);
+            border: 1.5px solid rgba(6, 182, 212, 0.3);
+            color: var(--color-cyan);
+        }
+
+        /* Pulse ring on active nodes */
+        .sec-flow-circle--encrypt::before,
+        .sec-flow-circle--isolate::before,
+        .sec-flow-circle--audit::before {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            border-radius: 50%;
+            border: 1.5px solid currentColor;
+            opacity: 0;
+            animation: sec-ring-pulse 3s ease-out infinite;
+        }
+        .sec-flow-circle--isolate::before { animation-delay: 1s; }
+        .sec-flow-circle--audit::before { animation-delay: 2s; }
+
+        @keyframes sec-ring-pulse {
+            0% { opacity: 0.5; transform: scale(1); }
+            100% { opacity: 0; transform: scale(1.6); }
+        }
+
+        .sec-flow-label {
+            font-size: 0.68rem;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: var(--color-gray-500);
+            white-space: nowrap;
+        }
+
+        /* Connection lines */
+        .sec-flow-conn {
+            flex: 1;
+            height: 2px;
+            min-width: 40px;
+            position: relative;
+            overflow: hidden;
+        }
+        .sec-flow-conn::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: repeating-linear-gradient(
+                90deg,
+                var(--color-gray-700) 0,
+                var(--color-gray-700) 6px,
+                transparent 6px,
+                transparent 12px
+            );
+        }
+        /* Flowing particle */
+        .sec-flow-conn::after {
+            content: '';
+            position: absolute;
+            top: -2px;
+            left: -8px;
+            width: 8px;
+            height: 6px;
+            border-radius: 3px;
+            background: var(--color-accent);
+            box-shadow: 0 0 10px var(--color-accent), 0 0 20px rgba(16, 185, 129, 0.3);
+            animation: sec-particle 2.5s linear infinite;
+        }
+        .sec-flow-conn:nth-child(4)::after { animation-delay: 0.6s; }
+        .sec-flow-conn:nth-child(6)::after { animation-delay: 1.2s; }
+        .sec-flow-conn:nth-child(8)::after { animation-delay: 1.8s; }
+
+        @keyframes sec-particle {
+            0% { left: -8px; opacity: 0; }
+            10% { opacity: 1; }
+            90% { opacity: 1; }
+            100% { left: 100%; opacity: 0; }
+        }
+
+        /* ── Protocol Layer Cards ───────────────────────────── */
+        .sec-layers {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: var(--space-5);
+        }
+
+        .sec-layer-card {
+            background: var(--color-gray-900);
+            border: 1px solid var(--color-gray-800);
+            border-radius: var(--radius-2xl);
+            padding: var(--space-8);
+            position: relative;
+            overflow: hidden;
+            transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .sec-layer-card::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: var(--radius-2xl);
+            padding: 1px;
+            background: linear-gradient(135deg, transparent, transparent);
+            -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+            -webkit-mask-composite: xor;
+            mask-composite: exclude;
+            opacity: 0;
+            transition: opacity 0.4s;
+        }
+
+        .sec-layer-card:hover {
+            border-color: transparent;
+            transform: translateY(-6px);
+            box-shadow:
+                0 24px 48px -12px rgba(0, 0, 0, 0.5),
+                0 0 0 1px rgba(16, 185, 129, 0.12);
+        }
+
+        .sec-layer-card:nth-child(1):hover::before {
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.4), rgba(6, 182, 212, 0.1), transparent);
+            opacity: 1;
+        }
+        .sec-layer-card:nth-child(2):hover::before {
+            background: linear-gradient(135deg, rgba(59, 130, 246, 0.4), rgba(139, 92, 246, 0.1), transparent);
+            opacity: 1;
+        }
+        .sec-layer-card:nth-child(3):hover::before {
+            background: linear-gradient(135deg, rgba(6, 182, 212, 0.4), rgba(16, 185, 129, 0.1), transparent);
+            opacity: 1;
+        }
+
+        /* Top accent bar on cards */
+        .sec-layer-card::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 2rem;
+            right: 2rem;
+            height: 1px;
+        }
+        .sec-layer-card:nth-child(1)::after {
+            background: linear-gradient(90deg, transparent, rgba(16, 185, 129, 0.4), transparent);
+        }
+        .sec-layer-card:nth-child(2)::after {
+            background: linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.4), transparent);
+        }
+        .sec-layer-card:nth-child(3)::after {
+            background: linear-gradient(90deg, transparent, rgba(6, 182, 212, 0.4), transparent);
+        }
+
+        .sec-layer-header {
+            display: flex;
+            align-items: center;
+            gap: var(--space-4);
+            margin-bottom: var(--space-5);
+        }
+
+        .sec-layer-num {
+            font-size: 0.6rem;
+            font-weight: 700;
+            letter-spacing: 0.14em;
+            padding: 3px 10px;
+            border-radius: var(--radius-full);
+            font-family: 'JetBrains Mono', monospace;
+        }
+        .sec-layer-card:nth-child(1) .sec-layer-num {
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--color-accent-light);
+            border: 1px solid rgba(16, 185, 129, 0.2);
+        }
+        .sec-layer-card:nth-child(2) .sec-layer-num {
+            background: rgba(59, 130, 246, 0.1);
+            color: var(--color-blue);
+            border: 1px solid rgba(59, 130, 246, 0.2);
+        }
+        .sec-layer-card:nth-child(3) .sec-layer-num {
+            background: rgba(6, 182, 212, 0.1);
+            color: var(--color-cyan);
+            border: 1px solid rgba(6, 182, 212, 0.2);
+        }
+
+        .sec-layer-icon {
+            width: 44px;
+            height: 44px;
+            border-radius: var(--radius-lg);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .sec-layer-icon svg {
+            width: 22px;
+            height: 22px;
+        }
+        .sec-layer-card:nth-child(1) .sec-layer-icon {
+            background: rgba(16, 185, 129, 0.08);
+            color: var(--color-accent-light);
+        }
+        .sec-layer-card:nth-child(2) .sec-layer-icon {
+            background: rgba(59, 130, 246, 0.08);
+            color: var(--color-blue);
+        }
+        .sec-layer-card:nth-child(3) .sec-layer-icon {
+            background: rgba(6, 182, 212, 0.08);
+            color: var(--color-cyan);
+        }
+
+        .sec-layer-title {
+            font-size: 1.15rem;
+            font-weight: 700;
+            color: var(--color-white);
+            margin-bottom: var(--space-4);
+            letter-spacing: -0.01em;
+        }
+
+        /* Protocol snippet (terminal style) */
+        .sec-protocol {
+            background: rgba(0, 0, 0, 0.35);
+            border: 1px solid var(--color-gray-800);
+            border-radius: var(--radius-lg);
+            padding: var(--space-4) var(--space-5);
+            margin-bottom: var(--space-5);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.72rem;
+            line-height: 1.8;
+            color: var(--color-gray-400);
+            position: relative;
+            overflow: hidden;
+            transition: border-color 0.3s;
+        }
+
+        .sec-layer-card:hover .sec-protocol {
+            border-color: var(--color-gray-700);
+        }
+
+        .sec-protocol-dot {
+            display: inline-block;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            margin-right: 6px;
+            vertical-align: middle;
+        }
+        .sec-protocol-dot--green { background: var(--color-accent); }
+        .sec-protocol-dot--blue { background: var(--color-blue); }
+        .sec-protocol-dot--cyan { background: var(--color-cyan); }
+
+        .sec-protocol .sec-key {
+            color: var(--color-gray-500);
+        }
+        .sec-protocol .sec-val {
+            color: var(--color-gray-200);
+        }
+        .sec-protocol .sec-val--accent {
+            color: var(--color-accent-light);
+        }
+        .sec-protocol .sec-val--blue {
+            color: #60A5FA;
+        }
+        .sec-protocol .sec-val--cyan {
+            color: #22D3EE;
+        }
+        .sec-protocol .sec-val--dim {
+            color: var(--color-gray-600);
+        }
+
+        /* Blinking cursor at end of last line */
+        .sec-protocol-cursor {
+            display: inline-block;
+            width: 6px;
+            height: 13px;
+            background: currentColor;
+            vertical-align: middle;
+            margin-left: 2px;
+            animation: sec-blink 1s step-end infinite;
+        }
+        .sec-layer-card:nth-child(1) .sec-protocol-cursor { color: var(--color-accent); }
+        .sec-layer-card:nth-child(2) .sec-protocol-cursor { color: var(--color-blue); }
+        .sec-layer-card:nth-child(3) .sec-protocol-cursor { color: var(--color-cyan); }
+
+        @keyframes sec-blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0; }
+        }
+
+        .sec-layer-desc {
+            font-size: var(--font-size-sm);
+            color: var(--color-gray-400);
+            line-height: 1.7;
+        }
+
+        /* ── Bottom trust strip ─────────────────────────────── */
+        .sec-trust-strip {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: var(--space-6);
+            margin-top: 3.5rem;
+            flex-wrap: wrap;
+        }
+        .sec-trust-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.78rem;
+            color: var(--color-gray-500);
+            font-weight: 500;
+        }
+        .sec-trust-item svg {
+            width: 14px;
+            height: 14px;
+            color: var(--color-accent);
+        }
+        .sec-trust-divider {
+            width: 1px;
+            height: 16px;
+            background: var(--color-gray-800);
+        }
+        .sec-more-link {
+            font-size: 0.78rem;
+            color: var(--color-accent-light);
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            transition: color 0.2s;
+        }
+        .sec-more-link:hover { color: var(--color-accent); }
+        .sec-more-link svg {
+            width: 14px;
+            height: 14px;
+            transition: transform 0.2s;
+        }
+        .sec-more-link:hover svg { transform: translateX(3px); }
+
+        /* ── Responsive ─────────────────────────────────────── */
+        @media (max-width: 1024px) {
+            .sec-layers { grid-template-columns: 1fr; max-width: 520px; margin: 0 auto; }
+        }
+        @media (max-width: 768px) {
+            .sec-flow {
+                flex-direction: column;
+                gap: 0;
+                max-width: 200px;
+            }
+            .sec-flow-conn {
+                width: 2px;
+                height: 32px;
+                min-width: unset;
+                flex: unset;
+            }
+            .sec-flow-conn::before {
+                background: repeating-linear-gradient(
+                    180deg,
+                    var(--color-gray-700) 0,
+                    var(--color-gray-700) 6px,
+                    transparent 6px,
+                    transparent 12px
+                );
+            }
+            .sec-flow-conn::after {
+                top: -8px;
+                left: -2px;
+                width: 6px;
+                height: 8px;
+                animation: sec-particle-v 2.5s linear infinite;
+            }
+            @keyframes sec-particle-v {
+                0% { top: -8px; opacity: 0; }
+                10% { opacity: 1; }
+                90% { opacity: 1; }
+                100% { top: 100%; opacity: 0; }
+            }
+            .sec-trust-divider { display: none; }
+            .sec-trust-strip { gap: var(--space-4); }
+        }
     </style>
 </head>
 
@@ -609,50 +1067,181 @@
         </div>
     </section>
 
-    <!-- Privacy & Security -->
-    <section class="trust-section">
+    <!-- Privacy & Security — "The Protocol" -->
+    <section class="sec-section">
         <div class="container">
             <div class="section-header reveal">
-                <span class="section-badge">Security</span>
+                <span class="section-badge">Protocol</span>
                 <h2 class="section-title">Privacy by Architecture</h2>
                 <p class="section-subtitle">Security is not an add-on. It is the protocol.</p>
             </div>
-            <div class="trust-grid">
-                <div class="trust-card reveal reveal-delay-1">
-                    <div class="trust-icon">
+
+            <!-- Animated Data Flow Pipeline -->
+            <div class="sec-flow reveal">
+                <!-- Node 1: Your Data -->
+                <div class="sec-flow-node">
+                    <div class="sec-flow-circle sec-flow-circle--source">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                            <circle cx="12" cy="7" r="4"/>
                         </svg>
                     </div>
-                    <div>
-                        <div class="trust-card-title">End-to-End Encryption</div>
-                        <div class="trust-card-desc">AES-256 encryption applied client-side before upload. Your training data never leaves your control — operators only compute gradients.</div>
-                    </div>
+                    <span class="sec-flow-label">Your Data</span>
                 </div>
-                <div class="trust-card reveal reveal-delay-2">
-                    <div class="trust-icon">
+
+                <div class="sec-flow-conn"></div>
+
+                <!-- Node 2: Encrypt -->
+                <div class="sec-flow-node">
+                    <div class="sec-flow-circle sec-flow-circle--encrypt">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                         </svg>
                     </div>
-                    <div>
-                        <div class="trust-card-title">Hardware-Isolated Workloads</div>
-                        <div class="trust-card-desc">Every job runs in a hardware-isolated container. No node operator can access another job's data, weights, or intermediate states.</div>
-                    </div>
+                    <span class="sec-flow-label">Encrypt</span>
                 </div>
-                <div class="trust-card reveal reveal-delay-3">
-                    <div class="trust-icon">
+
+                <div class="sec-flow-conn"></div>
+
+                <!-- Node 3: Isolate -->
+                <div class="sec-flow-node">
+                    <div class="sec-flow-circle sec-flow-circle--isolate">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                            <circle cx="12" cy="12" r="3" />
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
                         </svg>
                     </div>
-                    <div>
-                        <div class="trust-card-title">Transparent Audit Logs</div>
-                        <div class="trust-card-desc">Every compute event is logged and verifiable. Know exactly which hardware ran your workload, when, and for how long.</div>
-                    </div>
+                    <span class="sec-flow-label">Isolate</span>
                 </div>
+
+                <div class="sec-flow-conn"></div>
+
+                <!-- Node 4: Compute -->
+                <div class="sec-flow-node">
+                    <div class="sec-flow-circle sec-flow-circle--compute">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="4" y="4" width="16" height="16" rx="2" ry="2"/>
+                            <rect x="9" y="9" width="6" height="6"/>
+                            <line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/>
+                            <line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/>
+                            <line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/>
+                            <line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>
+                        </svg>
+                    </div>
+                    <span class="sec-flow-label">Compute</span>
+                </div>
+
+                <div class="sec-flow-conn"></div>
+
+                <!-- Node 5: Audit -->
+                <div class="sec-flow-node">
+                    <div class="sec-flow-circle sec-flow-circle--audit">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                            <polyline points="14 2 14 8 20 8"/>
+                            <line x1="16" y1="13" x2="8" y2="13"/>
+                            <line x1="16" y1="17" x2="8" y2="17"/>
+                            <polyline points="10 9 9 9 8 9"/>
+                        </svg>
+                    </div>
+                    <span class="sec-flow-label">Audit</span>
+                </div>
+            </div>
+
+            <!-- Protocol Layer Cards -->
+            <div class="sec-layers">
+                <!-- Layer 01: End-to-End Encryption -->
+                <div class="sec-layer-card reveal reveal-delay-1">
+                    <div class="sec-layer-header">
+                        <span class="sec-layer-num">LAYER 01</span>
+                        <div class="sec-layer-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <h3 class="sec-layer-title">End-to-End Encryption</h3>
+                    <div class="sec-protocol">
+                        <span class="sec-protocol-dot sec-protocol-dot--green"></span><span class="sec-key">cipher </span> <span class="sec-val--accent">AES-256-GCM</span><br>
+                        <span class="sec-protocol-dot sec-protocol-dot--green"></span><span class="sec-key">key    </span> <span class="sec-val">client-generated</span><br>
+                        <span class="sec-protocol-dot sec-protocol-dot--green"></span><span class="sec-key">scope  </span> <span class="sec-val">data + weights + gradients</span><br>
+                        <span class="sec-protocol-dot sec-protocol-dot--green"></span><span class="sec-key">op sees</span> <span class="sec-val--dim">&empty; (nothing)</span><span class="sec-protocol-cursor"></span>
+                    </div>
+                    <p class="sec-layer-desc">
+                        AES-256 encryption applied client-side before upload. Your training data never leaves your control &mdash; operators only compute on encrypted gradient fragments.
+                    </p>
+                </div>
+
+                <!-- Layer 02: Hardware-Isolated Workloads -->
+                <div class="sec-layer-card reveal reveal-delay-2">
+                    <div class="sec-layer-header">
+                        <span class="sec-layer-num">LAYER 02</span>
+                        <div class="sec-layer-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <h3 class="sec-layer-title">Hardware-Isolated Workloads</h3>
+                    <div class="sec-protocol">
+                        <span class="sec-protocol-dot sec-protocol-dot--blue"></span><span class="sec-key">runtime  </span> <span class="sec-val--blue">ephemeral container</span><br>
+                        <span class="sec-protocol-dot sec-protocol-dot--blue"></span><span class="sec-key">fs mount </span> <span class="sec-val">/dev/null (host)</span><br>
+                        <span class="sec-protocol-dot sec-protocol-dot--blue"></span><span class="sec-key">network  </span> <span class="sec-val">job-scoped only</span><br>
+                        <span class="sec-protocol-dot sec-protocol-dot--blue"></span><span class="sec-key">on exit  </span> <span class="sec-val--dim">destroy + wipe</span><span class="sec-protocol-cursor"></span>
+                    </div>
+                    <p class="sec-layer-desc">
+                        Every job runs in a hardware-isolated container. No node operator can access another job's data, weights, or intermediate states. Containers are destroyed on completion.
+                    </p>
+                </div>
+
+                <!-- Layer 03: Transparent Audit Logs -->
+                <div class="sec-layer-card reveal reveal-delay-3">
+                    <div class="sec-layer-header">
+                        <span class="sec-layer-num">LAYER 03</span>
+                        <div class="sec-layer-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                                <polyline points="14 2 14 8 20 8"/>
+                                <line x1="16" y1="13" x2="8" y2="13"/>
+                                <line x1="16" y1="17" x2="8" y2="17"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <h3 class="sec-layer-title">Transparent Audit Trail</h3>
+                    <div class="sec-protocol">
+                        <span class="sec-protocol-dot sec-protocol-dot--cyan"></span><span class="sec-key">event    </span> <span class="sec-val--cyan">compute.gradient.step</span><br>
+                        <span class="sec-protocol-dot sec-protocol-dot--cyan"></span><span class="sec-key">node     </span> <span class="sec-val">gpu-4090-us-east-7a</span><br>
+                        <span class="sec-protocol-dot sec-protocol-dot--cyan"></span><span class="sec-key">duration </span> <span class="sec-val">847ms</span><br>
+                        <span class="sec-protocol-dot sec-protocol-dot--cyan"></span><span class="sec-key">verify   </span> <span class="sec-val--dim">0x8f3a...c91d</span> <span class="sec-val--cyan">&#10003;</span><span class="sec-protocol-cursor"></span>
+                    </div>
+                    <p class="sec-layer-desc">
+                        Every compute event is logged and verifiable. Know exactly which hardware ran your workload, when, and for how long &mdash; with cryptographic proof.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Bottom trust strip -->
+            <div class="sec-trust-strip reveal">
+                <div class="sec-trust-item">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    AES-256 Encrypted
+                </div>
+                <div class="sec-trust-divider"></div>
+                <div class="sec-trust-item">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/><line x1="1" y1="1" x2="23" y2="23" stroke-width="2"/></svg>
+                    Zero-Knowledge
+                </div>
+                <div class="sec-trust-divider"></div>
+                <div class="sec-trust-item">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                    SOC 2 In Progress
+                </div>
+                <div class="sec-trust-divider"></div>
+                <a href="security.html" class="sec-more-link">
+                    Full Security Architecture
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+                </a>
             </div>
         </div>
     </section>
@@ -788,6 +1377,14 @@
                             <span class="earn-row-value neutral">RTX 4090</span>
                         </div>
                         <div class="earn-row">
+                            <span class="earn-row-label">Gross rate</span>
+                            <span class="earn-row-value neutral">$0.80/hr</span>
+                        </div>
+                        <div class="earn-row">
+                            <span class="earn-row-label">Your net rate (90%)</span>
+                            <span class="earn-row-value">$0.72/hr</span>
+                        </div>
+                        <div class="earn-row">
                             <span class="earn-row-label">Daily availability</span>
                             <span class="earn-row-value neutral">8 hours</span>
                         </div>
@@ -797,11 +1394,11 @@
                         </div>
                         <div class="earn-row earn-total-row">
                             <span class="earn-row-label">Est. Monthly Earnings</span>
-                            <span class="earn-row-value" id="earn-est" style="font-size: 1.25rem;">—</span>
+                            <span class="earn-row-value" id="earn-est" style="font-size: 1.25rem;">$130/mo</span>
                         </div>
                     </div>
                     <div class="earn-cta">
-                        Use the <a href="tcc.html" style="color: var(--color-accent-light);">full earnings calculator</a> for any GPU model
+                        10% platform fee already deducted · <a href="tcc.html" style="color: var(--color-accent-light);">full calculator</a> for any GPU
                     </div>
                 </div>
             </div>
@@ -1120,21 +1717,21 @@
                 if (data.jobs_running !== undefined)  setVal('stat-jobs',  data.jobs_running.toLocaleString());
                 if (data.compute_available !== undefined) setVal('stat-compute', data.compute_available);
 
-                // Earnings estimate from billing API
-                try {
-                    const bRes = await fetch(`${apiBase}/client/billing`, {
-                        signal: AbortSignal.timeout(TIMEOUT_MS)
-                    });
-                    const billing = await bRes.json();
-                    if (billing && billing.pay_per_use_rate) {
-                        const rate = parseFloat(billing.pay_per_use_rate);
-                        const monthly = Math.round(rate * 8 * 0.75 * 30);
-                        const earnEl = document.getElementById('earn-est');
-                        if (earnEl) {
-                            earnEl.textContent = '$' + monthly.toLocaleString() + '/mo';
-                        }
-                    }
-                } catch (e) { /* billing API unavailable — leave —  */ }
+                // Earnings estimate — RTX 4090 reference rate
+                // Matches GPU_HOURLY_RATE in elysium_master.py
+                const GPU_RATE = 0.80;        // RTX 4090 gross rate ($/hr)
+                const PLATFORM_FEE = 0.10;    // 10% platform take
+                const HOURS_PER_DAY = 8;
+                const UTILIZATION = 0.75;     // 75% network utilization
+                const DAYS = 30;
+
+                const hostRate = GPU_RATE * (1 - PLATFORM_FEE); // $0.72/hr net
+                const monthly = Math.round(hostRate * HOURS_PER_DAY * UTILIZATION * DAYS);
+                const earnEl = document.getElementById('earn-est');
+                if (earnEl) {
+                    earnEl.textContent = '$' + monthly.toLocaleString() + '/mo';
+                    earnEl.classList.remove('loading');
+                }
 
             } catch (e) {
                 // API unavailable after timeout — show fallback message

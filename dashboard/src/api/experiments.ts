@@ -24,7 +24,10 @@ export interface Experiment {
 export function useExperiments() {
   return useQuery({
     queryKey: ['experiments'],
-    queryFn: () => api.get<Experiment[]>('/client/experiments'),
+    queryFn: async () => {
+      const res = await api.get<Experiment[] | { experiments: Experiment[] }>('/client/experiments')
+      return Array.isArray(res) ? res : res?.experiments ?? []
+    },
     refetchInterval: (query) => {
       const exps = query.state.data
       if (exps?.some((e) => e.status === 'running')) return 5000

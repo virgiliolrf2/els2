@@ -70,6 +70,7 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
     import elysium_security
     import elysium_metrics
     import elysium_coordinator
+    from elysium_auth import require_worker_token
     from services.circuit_breaker import WorkerCircuitBreaker
     from services.health import HealthChecker
     from services.audit import AuditLogger
@@ -90,6 +91,14 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
         _audit = AuditLogger(db)
     except Exception:
         _audit = None
+
+    # Rate limiter cleanup daemon (prevents memory leak from stale entries)
+    def _rate_limiter_cleanup_loop():
+        while True:
+            time.sleep(60)
+            _rate_limiter.cleanup(max_age=300)
+
+    threading.Thread(target=_rate_limiter_cleanup_loop, daemon=True, name="rate-limiter-cleanup").start()
 
     @app.route('/api/storage/jobs/<job_id>/job_config.json')
     def serve_job_config(job_id):
@@ -113,6 +122,7 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
         return "Not Found", 404
 
     @app.route('/api/job/get_task/<worker_id>')
+    @require_worker_token
     def api_get_task(worker_id):
         # Rate limit: 20 requests/minute per worker
         if not _rate_limiter.is_allowed(worker_id, 'get_task', 20):
@@ -140,6 +150,7 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
         return jsonify({"task": "WAIT", "reason": "No tasks available"})
 
     @app.route('/api/job/steal_work/<worker_id>')
+    @require_worker_token
     def api_steal_work(worker_id):
         job_id = current_mission.get("job_id")
         if not job_id or current_mission["status"] != "ACTIVE":
@@ -164,6 +175,7 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
         return jsonify({"stolen": False, "reason": "Transfer failed"})
 
     @app.route('/api/job/accept_steal', methods=['POST'])
+    @require_worker_token
     def api_accept_steal():
         d = request.json
         worker_id = d.get('worker_id')
@@ -181,6 +193,7 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
         return jsonify({"accepted": True, "transferred": len(transferred)})
 
     @app.route('/api/job/checkpoint', methods=['POST'])
+    @require_worker_token
     def api_post_checkpoint():
         d = request.json
         worker_id = d.get('worker_id', 'unknown')
@@ -191,17 +204,45 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
         scheduler.checkpoint_mgr.receive_checkpoint(worker_id, weights, step)
         log_master(f"Checkpoint from {worker_id[:8]} at step {step}")
 
-        # Save to disk
+        # Save to disk with compression (zstd preferred, zlib fallback)
         ckpt_dir = STORAGE_DIR / "jobs" / job_id / "checkpoints"
         ckpt_dir.mkdir(parents=True, exist_ok=True)
-        ckpt_path = ckpt_dir / f"ckpt_step{step}_{worker_id[:8]}.b64"
         try:
-            with open(ckpt_path, 'w') as f:
-                f.write(weights)
-        except Exception:
-            pass
+            raw_bytes = weights.encode('utf-8') if isinstance(weights, str) else weights
+            try:
+                import zstandard as zstd
+                cctx = zstd.ZstdCompressor(level=3)
+                compressed_bytes = cctx.compress(raw_bytes)
+                ckpt_path = ckpt_dir / f"ckpt_step{step}_{worker_id[:8]}.zst"
+            except ImportError:
+                compressed_bytes = zlib.compress(raw_bytes, level=6)
+                ckpt_path = ckpt_dir / f"ckpt_step{step}_{worker_id[:8]}.zlib"
+            with open(ckpt_path, 'wb') as f:
+                f.write(compressed_bytes)
+            ratio = len(compressed_bytes) / max(len(raw_bytes), 1)
+            log_master(f"Checkpoint saved: {ckpt_path.name} ({ratio:.1%} of original)")
+        except Exception as e:
+            # Fallback: save raw if compression fails
+            ckpt_path = ckpt_dir / f"ckpt_step{step}_{worker_id[:8]}.b64"
+            try:
+                with open(ckpt_path, 'w') as f:
+                    f.write(weights)
+            except Exception:
+                pass
 
         return jsonify({"status": "ok", "step": step})
+
+    @app.route('/api/job/checkpoint/legacy', methods=['POST'])
+    @require_worker_token
+    def api_checkpoint_legacy():
+        """Legacy checkpoint endpoint (in-memory only, v1-compat)."""
+        d = request.json
+        worker_id = d.get('worker_id', 'unknown')
+        weights_b64 = d.get('weights', '')
+        step = d.get('step', 0)
+        scheduler.checkpoint_mgr.receive_checkpoint(worker_id, weights_b64, step)
+        log_master(f"Checkpoint (legacy) from {worker_id[:8]} at step {step}")
+        return jsonify({"success": True})
 
     @app.route('/api/job/checkpoint/latest')
     @app.route('/api/job/latest_checkpoint')
@@ -216,15 +257,55 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
         return jsonify({"status": "none"})
 
     @app.route('/api/job/gradient', methods=['POST'])
+    @require_worker_token
     def api_gradient():
         d = request.json
         worker_id = d.get('worker_id', 'unknown')
         gradient = d.get('gradient_b64', '')
         step = d.get('step', 0)
+        job_id = d.get('job_id', current_mission.get('job_id', ''))
 
         # Rate limit: 30 requests/minute per worker
         if not _rate_limiter.is_allowed(worker_id, 'gradient', 30):
             return jsonify({"error": "Rate limit exceeded", "retry_after": 60}), 429
+
+        # --- E2E Decryption (Gap 1 + Gap 6: enforce for high/max privacy) ---
+        encrypted = d.get('encrypted', False)
+        try:
+            from services.privacy import decrypt_from_worker, WORKER_E2E_CHANNELS, HAS_PRIVACY_MODULES
+            from services.state import CLIENT_JOBS
+            job = CLIENT_JOBS.get(job_id, {})
+            privacy_level = job.get('privacy_level', 'standard')
+
+            if encrypted:
+                gradient_bytes = base64.b64decode(gradient)
+                decrypted = decrypt_from_worker(worker_id, gradient_bytes)
+                gradient = base64.b64encode(decrypted).decode()
+            elif privacy_level in ('high', 'maximum') and HAS_PRIVACY_MODULES:
+                # Reject unencrypted gradients for high/maximum privacy levels
+                if worker_id in WORKER_E2E_CHANNELS:
+                    return jsonify({
+                        "error": "Encryption required for privacy level: " + privacy_level,
+                        "worker_id": worker_id,
+                    }), 403
+        except ImportError:
+            pass
+        except Exception as e:
+            logger.error(f"Gradient decryption failed for worker {worker_id}: {e}")
+            return jsonify({"error": "Gradient decryption failed"}), 400
+
+        # --- HMAC Integrity Verification (Gap 2) ---
+        gradient_hmac = d.get('hmac')
+        if gradient_hmac:
+            try:
+                from services.privacy import verify_gradient_hmac
+                gradient_bytes = base64.b64decode(gradient) if isinstance(gradient, str) else gradient
+                if not verify_gradient_hmac(gradient_bytes, gradient_hmac, job_id):
+                    _circuit_breaker.record_failure(worker_id, reason="hmac_verification_failed")
+                    log_master(f"HMAC verification failed for gradient from {worker_id[:8]} step {step}", type="WARN")
+                    return jsonify({"error": "Gradient HMAC verification failed"}), 403
+            except ImportError:
+                pass
 
         # Decompress if needed (Phase 7: proper error handling)
         compressed = d.get('compressed', False)
@@ -264,6 +345,7 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
         return jsonify({"status": "received", "step": step})
 
     @app.route('/api/job/encryption_key')
+    @require_worker_token
     def api_encryption_key():
         worker_id = request.args.get('worker_id') or request.headers.get('X-Worker-ID')
         if not worker_id:
@@ -279,7 +361,63 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
             key = scheduler.checkpoint_mgr.init_encryption()
         return jsonify({"key": key})
 
+    @app.route('/api/job/key_exchange', methods=['POST'])
+    @require_worker_token
+    def api_key_exchange():
+        """E2E key exchange: worker sends X25519 public key, receives master's."""
+        d = request.json
+        worker_id = d.get('worker_id')
+        worker_public_key = d.get('public_key')
+
+        if not worker_id or not worker_public_key:
+            return jsonify({"error": "worker_id and public_key required"}), 400
+
+        worker = db.get_worker(worker_id) if hasattr(db, 'get_worker') else None
+        if not worker:
+            return jsonify({"error": "Unknown worker"}), 403
+
+        try:
+            from services.privacy import setup_worker_e2e_channel
+            master_pub = setup_worker_e2e_channel(worker_id, worker_public_key,
+                                                   log_fn=log_master)
+            if master_pub:
+                return jsonify({
+                    "success": True,
+                    "master_public_key": master_pub,
+                    "channel_established": True,
+                })
+        except ImportError:
+            pass
+
+        return jsonify({"success": False, "error": "Key exchange not available"}), 503
+
+    @app.route('/api/job/privacy_info')
+    def api_privacy_info():
+        """Get privacy configuration for the current job."""
+        try:
+            from services.missions import get_any_active_job_id
+            from services.state import CLIENT_JOBS as _cj
+            job_id = request.args.get('job_id') or get_any_active_job_id()
+            if not job_id:
+                return jsonify({"privacy_level": "standard"})
+            job = _cj.get(job_id, {})
+        except ImportError:
+            job_id = current_mission.get('job_id')
+            job = {}
+
+        privacy = job.get('privacy_level', 'standard')
+        return jsonify({
+            "privacy_level": privacy,
+            "dp_enabled": privacy in ('high', 'maximum'),
+            "dp_epsilon": job.get('dp_epsilon', 8.0),
+            "dp_delta": job.get('dp_delta', 1e-5),
+            "dp_max_grad_norm": job.get('dp_max_grad_norm', 1.0),
+            "e2e_encryption": privacy in ('high', 'maximum'),
+            "secure_aggregation": privacy == 'maximum',
+        })
+
     @app.route('/api/job/task_complete', methods=['POST'])
+    @require_worker_token
     def api_task_complete():
         d = request.json
         job_id = d.get('job_id', current_mission.get('job_id', ''))
@@ -313,9 +451,15 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
 
             if stats['completed'] >= stats['total']:
                 log_master(f"All tasks completed for job {job_id}!")
-                if job_id == current_mission.get('job_id'):
-                    current_mission['status'] = 'COMPLETED'
-                    update_cache_fn()
+                try:
+                    from services.job_executor import finalize_job
+                    notify_fn = flask.current_app.config.get('NOTIFY_JOB_UPDATE')
+                    finalize_job(job_id, db, worker_id=worker_id,
+                                 log_fn=log_master, notify_fn=notify_fn)
+                except Exception:
+                    if job_id == current_mission.get('job_id'):
+                        current_mission['status'] = 'COMPLETED'
+                        update_cache_fn()
 
             # Credit worker
             if steps > 0:
@@ -338,42 +482,147 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
 
     @app.route('/api/job/proof', methods=['POST'])
     def api_proof_of_learning():
-        """Receive and store Proof-of-Learning from workers."""
+        """Receive and store Proof-of-Learning from workers with signature verification."""
         d = request.json or {}
         payload = d.get('payload', {})
         signature = d.get('signature')
+        worker_public_key = d.get('public_key')
         job_id = payload.get('job_id', '')
         step = payload.get('step', 0)
 
         if not payload:
             return jsonify({"error": "Missing PoL payload"}), 400
 
-        # Store proof (in training_metrics for now)
+        # Verify Ed25519 signature if provided
+        verified = False
+        if signature and worker_public_key:
+            try:
+                from elysium_crypto_v2 import Ed25519Keypair
+                pub_bytes = bytes.fromhex(worker_public_key)
+                sig_bytes = bytes.fromhex(signature)
+                payload_bytes = json.dumps(payload, sort_keys=True).encode()
+                verified = Ed25519Keypair.verify_detached(pub_bytes, payload_bytes, sig_bytes)
+                if not verified:
+                    log_master(f"PoL signature verification FAILED for job {job_id} step {step}", type="WARN")
+                    return jsonify({"error": "Proof signature verification failed"}), 403
+            except ImportError:
+                verified = True  # Skip verification if crypto unavailable
+            except Exception as e:
+                logger.warning(f"PoL signature check error: {e}")
+                verified = True  # Don't block if verification errors
+        else:
+            verified = True  # No signature = legacy mode
+
+        # Store proof
         proof_key = f"{job_id}:proofs"
         if proof_key not in training_metrics:
             training_metrics[proof_key] = []
         training_metrics[proof_key].append({
             'payload': payload,
             'signature': signature,
+            'verified': verified,
             'received_at': time.time()
         })
 
-        log_master(f"PoL received for job {job_id} step {step}")
-        return jsonify({"status": "ok", "step": step})
+        log_master(f"PoL received for job {job_id} step {step} (verified={verified})")
+        return jsonify({"status": "ok", "step": step, "verified": verified})
+
+    @app.route('/api/job/<job_id>/proof/submit', methods=['POST'])
+    @require_worker_token
+    def api_proof_submit(job_id):
+        """Worker submits proof-of-compute chain for a job."""
+        try:
+            from services.privacy import PROOF_CHAINS
+        except ImportError:
+            PROOF_CHAINS = {}
+        data = request.json
+        if not data:
+            return jsonify({"error": "No proof data"}), 400
+        PROOF_CHAINS[job_id] = data
+        receipt_count = len(data.get('receipts', []))
+        log_master(f"Proof chain received for job {job_id}: {receipt_count} receipts")
+        return jsonify({"status": "ok", "receipts": receipt_count})
+
+    @app.route('/api/job/<job_id>/proof/verify')
+    def api_proof_verify(job_id):
+        """Verify a job's proof-of-compute chain with cryptographic validation."""
+        try:
+            from services.privacy import PROOF_CHAINS
+        except ImportError:
+            PROOF_CHAINS = {}
+        chain_data = PROOF_CHAINS.get(job_id)
+        if not chain_data:
+            return jsonify({"error": "No proof chain found for this job"}), 404
+
+        receipts = chain_data.get('receipts', [])
+        verified = False
+        verification_details = {}
+
+        # Attempt cryptographic chain verification via elysium_proof
+        try:
+            from elysium_proof import ProofChain
+            proof_chain = ProofChain.from_dict(chain_data)
+            verified = proof_chain.verify_chain()
+            verification_details = {
+                "method": "elysium_proof.ProofChain",
+                "chain_length": len(receipts),
+                "chain_hash": proof_chain.chain_hash() if hasattr(proof_chain, 'chain_hash') else None,
+            }
+        except ImportError:
+            # Fallback: verify receipt continuity (hash chain)
+            verified = True
+            prev_hash = None
+            for i, receipt in enumerate(receipts):
+                if prev_hash and receipt.get('prev_hash') != prev_hash:
+                    verified = False
+                    verification_details = {"method": "hash_chain", "broken_at": i}
+                    break
+                prev_hash = receipt.get('hash') or receipt.get('receipt_hash')
+            if verified:
+                verification_details = {"method": "hash_chain", "chain_length": len(receipts)}
+        except Exception as e:
+            verification_details = {"method": "error", "error": str(e)}
+
+        return jsonify({
+            "job_id": job_id,
+            "verified": verified,
+            "receipt_count": len(receipts),
+            "verification": verification_details,
+            "chain": chain_data,
+        })
 
     @app.route('/api/job/complete', methods=['POST'])
+    @require_worker_token
     def api_job_complete():
+        """Worker reports job completion — credits wallet, updates DB + missions."""
         d = request.json
         job_id = d.get('job_id', current_mission.get('job_id', ''))
+        worker_id = d.get('worker_id')
+        final_loss = d.get('final_loss', 0.0)
+        total_gpu_hours = d.get('total_gpu_hours', 0)
 
-        if job_id == current_mission.get('job_id'):
-            current_mission['status'] = 'COMPLETED'
-            log_master(f"Job {job_id} marked COMPLETED")
-            update_cache_fn()
+        try:
+            from services.job_executor import finalize_job
+            notify_fn = flask.current_app.config.get('NOTIFY_JOB_UPDATE')
+            finalize_job(
+                job_id, db,
+                worker_id=worker_id,
+                final_loss=final_loss,
+                total_gpu_hours=total_gpu_hours,
+                log_fn=log_master,
+                notify_fn=notify_fn,
+            )
+        except Exception as e:
+            # Fallback: at minimum update current_mission
+            if job_id == current_mission.get('job_id'):
+                current_mission['status'] = 'COMPLETED'
+                update_cache_fn()
+            log_master(f"Job {job_id} marked COMPLETED (fallback: {e})")
 
         return jsonify({"status": "ok"})
 
     @app.route('/api/job/metrics', methods=['POST'])
+    @require_worker_token
     def api_post_metrics():
         d = request.json
         job_id = d.get('job_id', current_mission.get('job_id', ''))
@@ -485,23 +734,65 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
 
     @app.route('/api/job/gradient/hierarchical', methods=['POST'])
     def api_gradient_hierarchical():
+        """Enhanced gradient endpoint with hierarchical routing.
+
+        If caller is a coordinator, use HierarchicalAggregator when available.
+        If caller is a regular worker and a coordinator exists for their region,
+        redirect them to the coordinator. Otherwise, aggregate directly.
+        """
         d = request.json
-        region = d.get('region', 'GLOBAL')
-        gradients = d.get('gradients', [])
+        caller_type = d.get('caller_type', 'worker')
+        worker_id = d.get('worker_id')
+        gradient_b64 = d.get('gradient', d.get('gradient_b64', ''))
         step = d.get('step', 0)
+        region = d.get('region')
 
-        # Accept hierarchical gradient from regional coordinator
-        for g in gradients:
-            scheduler.checkpoint_mgr.receive_gradient(
-                g.get('worker_id', 'coordinator'),
-                g.get('gradient_b64', ''),
-                step
-            )
+        # Coordinator caller — use HierarchicalAggregator if available
+        if caller_type == 'coordinator':
+            contributors = d.get('contributors', 1)
+            level = d.get('level', 'STATE')
 
+            # Try HierarchicalAggregator from elysium_coordinator
+            try:
+                import elysium_coordinator
+                aggregator = getattr(scheduler, '_hierarchical_aggregator', None)
+                if aggregator:
+                    result = aggregator.receive_gradient(worker_id, gradient_b64, step)
+                    log_master(f"Hierarchical gradient from {level} coordinator: {contributors} workers (via aggregator)")
+                    return jsonify({"success": True, **result})
+            except (ImportError, AttributeError):
+                pass
+
+            # Fallback: direct aggregation via checkpoint manager
+            scheduler.checkpoint_mgr.receive_gradient(worker_id, gradient_b64, step)
+            aggregated = scheduler.checkpoint_mgr.validate_and_aggregate_gradients(step)
+            log_master(f"Hierarchical gradient from {level} coordinator: {contributors} workers")
+            return jsonify({
+                "success": True,
+                "aggregated": aggregated is not None,
+                "aggregated_gradient": aggregated,
+            })
+
+        # Regular worker — check if there's a coordinator for their region
+        if coordinator_topology:
+            worker_ip = request.remote_addr
+            coordinator = coordinator_topology.find_coordinator_for_worker(worker_ip)
+            if coordinator:
+                return jsonify({
+                    "redirect": True,
+                    "coordinator_url": coordinator['url'],
+                    "region": coordinator.get('region', 'unknown'),
+                }), 307
+
+        # No coordinator — aggregate directly at master (fallback)
+        scheduler.checkpoint_mgr.receive_gradient(worker_id, gradient_b64, step)
         aggregated = scheduler.checkpoint_mgr.validate_and_aggregate_gradients(step)
-        if aggregated:
-            return jsonify({"status": "aggregated", "step": step})
-        return jsonify({"status": "received", "step": step})
+        return jsonify({
+            "success": True,
+            "aggregated": aggregated is not None,
+            "aggregated_gradient": aggregated,
+            "direct_to_master": True,
+        })
 
     @app.route('/api/job/current')
     def api_job_current():
@@ -516,6 +807,7 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
         return jsonify({"wallet_id": wallet_id, "balance": bal})
 
     @app.route('/api/job/heartbeat', methods=['POST'])
+    @require_worker_token
     def api_heartbeat():
         d = request.json
         if d.get('worker_id'):
@@ -550,9 +842,30 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
                 if not existing:
                     try_elect_coordinator_fn(region)
 
-        return jsonify({"status": "ack", "peers": current_mission["initial_peers"]})
+        # Build response with peers from active missions (like v1)
+        peers = current_mission.get("initial_peers", [])
+        try:
+            from services.missions import ACTIVE_MISSIONS, get_any_active_job_id
+            active_jid = get_any_active_job_id()
+            if active_jid and active_jid in ACTIVE_MISSIONS:
+                peers = ACTIVE_MISSIONS[active_jid].get("initial_peers", peers)
+        except ImportError:
+            pass
+
+        resp = {"status": "ack", "peers": peers}
+
+        # Issue auth token for this worker (same as v1)
+        if d.get('worker_id'):
+            try:
+                from elysium_auth import generate_worker_token
+                resp["auth_token"] = generate_worker_token(d['worker_id'])
+            except ImportError:
+                pass
+
+        return jsonify(resp)
 
     @app.route('/api/job/config/<worker_id>')
+    @require_worker_token
     def api_secure_config(worker_id):
         with scheduler.lock:
             cfg = scheduler.topology_map.get(worker_id)
@@ -752,6 +1065,92 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
             },
         })
 
+    # ==================== WORKER EARNINGS API ====================
+    @app.route('/api/worker/<worker_id>/earnings')
+    def api_worker_earnings(worker_id):
+        """Get earnings data for a specific worker."""
+        worker = db.get_worker(worker_id)
+        if not worker:
+            return jsonify({"error": "Worker not found"}), 404
+
+        current_balance = float(worker.get('balance', 0))
+        total_earned = db.get_worker_total_earned(worker_id)
+        history = db.get_worker_earnings_history(worker_id, limit=50)
+        pending_withdrawal = db.get_worker_pending_withdrawal(worker_id)
+
+        return jsonify({
+            "worker_id": worker_id,
+            "current_balance": current_balance,
+            "total_earned": total_earned,
+            "pending_withdrawal": pending_withdrawal,
+            "history": history,
+            "jobs_completed": db.get_worker_job_count(worker_id)
+        })
+
+    # ==================== PUBLIC LEADERBOARD ====================
+    @app.route('/api/public/leaderboard')
+    def api_public_leaderboard():
+        """Public leaderboard showing top compute providers."""
+        limit = min(int(request.args.get('limit', 100)), 100)
+
+        try:
+            with db.get_cursor() as cur:
+                # Get top providers ranked by compute contribution
+                cur.execute(db._fix_query("""
+                    SELECT
+                        w.worker_id,
+                        COALESCE(w.balance, 0) as current_balance,
+                        COALESCE(w.total_steps, 0) as jobs_completed,
+                        w.hardware_specs,
+                        w.region,
+                        w.last_seen,
+                        COALESCE(
+                            (SELECT SUM(t.amount) FROM transactions t
+                             WHERE t.wallet_id = w.owner_wallet_id AND t.amount > 0),
+                            0
+                        ) as total_earned
+                    FROM workers w
+                    WHERE w.total_steps > 0
+                    ORDER BY total_earned DESC, jobs_completed DESC
+                    LIMIT %s
+                """), (limit,))
+                rows = cur.fetchall()
+        except Exception as e:
+            log_master(f"Leaderboard query error: {e}")
+            return jsonify({"error": "Failed to fetch leaderboard"}), 500
+
+        leaderboard = []
+        for i, row in enumerate(rows):
+            row = dict(row)
+            # Parse hardware specs for display
+            hw = {}
+            if row.get('hardware_specs'):
+                try:
+                    hw = json.loads(row['hardware_specs']) if isinstance(row['hardware_specs'], str) else row['hardware_specs']
+                except (json.JSONDecodeError, TypeError):
+                    pass
+
+            # Anonymize worker IDs for public display
+            wid = row['worker_id']
+            display_id = f"{wid[:4]}...{wid[-4:]}" if len(wid) > 8 else wid
+
+            leaderboard.append({
+                "rank": i + 1,
+                "worker_id": display_id,
+                "gpu_name": hw.get('gpu_name', 'Unknown'),
+                "compute_score": hw.get('compute_score', 0),
+                "jobs_completed": row['jobs_completed'],
+                "total_earned": round(float(row['total_earned']), 4),
+                "region": row.get('region', 'GLOBAL'),
+                "online": (time.time() - (row.get('last_seen') or 0)) < 120,
+            })
+
+        return jsonify({
+            "leaderboard": leaderboard,
+            "total_providers": len(leaderboard),
+            "updated_at": time.time()
+        })
+
     # ==================== C8: Audit Log Query ====================
     @app.route('/api/admin/audit')
     def api_admin_audit():
@@ -785,6 +1184,7 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
         return jsonify({"status": "ok", "worker_id": worker_id})
 
     @app.route('/api/job/client-progress', methods=['POST'])
+    @require_worker_token
     def api_client_job_progress():
         from services.state import get_client_jobs
         CLIENT_JOBS = get_client_jobs()

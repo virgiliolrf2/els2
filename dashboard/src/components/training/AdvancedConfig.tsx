@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import Select from '@/components/ui/Select'
 import Input from '@/components/ui/Input'
 import Slider from '@/components/ui/Slider'
+import Tooltip from '@/components/ui/Tooltip'
 
 export interface TrainingConfig {
   training_method: string
@@ -118,41 +119,57 @@ export default function AdvancedConfig({ config, onChange }: Props) {
               {/* LoRA settings (shown only for LoRA) */}
               {config.training_method === 'lora' && (
                 <div className="grid grid-cols-2 gap-4">
-                  <Slider
-                    label="LoRA Rank (r)"
-                    value={config.lora_r}
-                    onChange={(v) => update('lora_r', v)}
-                    min={4}
-                    max={64}
-                    step={4}
-                    hint="Higher = more capacity, more VRAM"
-                  />
-                  <Slider
-                    label="LoRA Alpha"
-                    value={config.lora_alpha}
-                    onChange={(v) => update('lora_alpha', v)}
-                    min={8}
-                    max={128}
-                    step={8}
-                    hint="Typically 2x the rank"
-                  />
+                  <Tooltip content="Controls adapter capacity. Higher rank = more parameters but more VRAM usage. 16 is a good default." side="top">
+                    <div>
+                      <Slider
+                        label="LoRA Rank (r)"
+                        value={config.lora_r}
+                        onChange={(v) => update('lora_r', v)}
+                        min={4}
+                        max={64}
+                        step={4}
+                        hint="Higher = more capacity, more VRAM"
+                      />
+                    </div>
+                  </Tooltip>
+                  <Tooltip content="Scaling factor for LoRA. Typically set to 2x the rank value." side="top">
+                    <div>
+                      <Slider
+                        label="LoRA Alpha"
+                        value={config.lora_alpha}
+                        onChange={(v) => update('lora_alpha', v)}
+                        min={8}
+                        max={128}
+                        step={8}
+                        hint="Typically 2x the rank"
+                      />
+                    </div>
+                  </Tooltip>
                 </div>
               )}
 
               {/* Learning rate & scheduler */}
               <div className="grid grid-cols-2 gap-4">
-                <Select
-                  label="Learning Rate"
-                  options={LEARNING_RATES}
-                  value={config.learning_rate}
-                  onChange={(e) => update('learning_rate', e.target.value)}
-                />
-                <Select
-                  label="Scheduler"
-                  options={SCHEDULERS}
-                  value={config.scheduler}
-                  onChange={(e) => update('scheduler', e.target.value)}
-                />
+                <Tooltip content="How fast the model learns. Lower = safer but slower convergence." side="top">
+                  <div>
+                    <Select
+                      label="Learning Rate"
+                      options={LEARNING_RATES}
+                      value={config.learning_rate}
+                      onChange={(e) => update('learning_rate', e.target.value)}
+                    />
+                  </div>
+                </Tooltip>
+                <Tooltip content="Controls how the learning rate changes over time during training." side="top">
+                  <div>
+                    <Select
+                      label="Scheduler"
+                      options={SCHEDULERS}
+                      value={config.scheduler}
+                      onChange={(e) => update('scheduler', e.target.value)}
+                    />
+                  </div>
+                </Tooltip>
               </div>
 
               {/* Epochs / Steps / Batch */}
@@ -162,21 +179,27 @@ export default function AdvancedConfig({ config, onChange }: Props) {
                   type="number"
                   value={config.epochs || ''}
                   onChange={(e) => update('epochs', parseInt(e.target.value) || 0)}
-                  hint="0 = use max_steps"
+                  hint="0 = use max_steps. Range: 1-100"
+                  min={0}
+                  max={100}
                 />
                 <Input
                   label="Max Steps"
                   type="number"
                   value={config.max_steps || ''}
                   onChange={(e) => update('max_steps', parseInt(e.target.value) || 0)}
-                  hint="0 = use epochs"
+                  hint="0 = use epochs. Range: 0-100000"
+                  min={0}
+                  max={100000}
                 />
                 <Input
                   label="Batch Size"
                   type="number"
                   value={config.batch_size || ''}
                   onChange={(e) => update('batch_size', parseInt(e.target.value) || 0)}
-                  hint="0 = auto-detect"
+                  hint="0 = auto-detect. Range: 1-256"
+                  min={0}
+                  max={256}
                 />
               </div>
             </div>

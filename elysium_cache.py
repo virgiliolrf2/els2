@@ -243,7 +243,7 @@ def cached(namespace, ttl=300, key_func=None):
                 try:
                     from elysium_metrics import cache_hits_total
                     cache_hits_total.labels(cache_name=namespace).inc()
-                except:
+                except ImportError:
                     pass
                 
                 return cached_value
@@ -252,7 +252,7 @@ def cached(namespace, ttl=300, key_func=None):
             try:
                 from elysium_metrics import cache_misses_total
                 cache_misses_total.labels(cache_name=namespace).inc()
-            except:
+            except ImportError:
                 pass
             
             result = func(*args, **kwargs)

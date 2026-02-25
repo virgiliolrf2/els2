@@ -578,8 +578,7 @@ class JobPriorityQueue:
     PLAN_PRIORITY = {
         'enterprise': 0,  # highest
         'pro': 1,
-        'starter': 2,
-        'free': 3,        # lowest
+        'free': 2,        # lowest
     }
 
     def __init__(self):
@@ -660,11 +659,11 @@ class Orchestrator:
 
         # Initialize hierarchical aggregator
         hierarchical_aggregator = elysium_coordinator.HierarchicalAggregator(
-            region="GLOBAL",
+            region_key="GLOBAL",
             level="GLOBAL",
             parent_url=None,
-            min_workers=max(1, num_workers // 3)
         )
+        hierarchical_aggregator.min_workers_to_aggregate = max(1, num_workers // 3)
 
         # Geo-aware scheduling
         workers_by_region = self.db.get_active_workers_by_region()
@@ -709,9 +708,164 @@ class Orchestrator:
                 worker_spec = job_spec.copy()
                 worker_spec['ConfigUrl'] = f"/api/storage/jobs/{job_id}/job_config.json"
                 worker_spec['HyperParameters']['mode'] = 'work_stealing'
+                
+                # Expose credentials as Environment Variables for SandboxedProcess
+                if 'Environment' not in worker_spec:
+                    worker_spec['Environment'] = {}
+                if 'hf_token' in job_credentials:
+                    worker_spec['Environment']['HF_TOKEN'] = job_credentials['hf_token']
+
                 self.topology_map[w['worker_id']] = worker_spec
 
         self.log_fn(f"Job {job_id} ready. {queue.remaining()} tasks queued.")
         self.update_cache_fn()
 
         return hierarchical_aggregator
+
+    def schedule_pipeline_job(self, job_spec, current_mission, coordinator_topology,
+                              get_dataset_info_fn, pipeline_topology=None):
+        """
+        Schedule a SWARM pipeline-parallel job.
+
+        Instead of work-stealing (data-parallel shards), this assigns each worker
+        a pipeline stage (model shard). Workers receive only their layer range
+        and communicate activations/gradients with neighboring stages.
+
+        Args:
+            job_spec: Job specification dict.
+            current_mission: Mission state dict.
+            coordinator_topology: Coordinator topology object.
+            get_dataset_info_fn: Callable to get dataset size.
+            pipeline_topology: Pre-computed PipelineTopology (optional).
+        """
+        self.log_fn("Orchestrator: Initializing SWARM Pipeline...")
+
+        job_id = current_mission["job_id"]
+        hyperparams = job_spec.get("HyperParameters", {})
+        dataset_name = hyperparams.get("dataset")
+        model_name = hyperparams.get("model") or job_spec.get("model")
+        pipeline_params = hyperparams.get("pipeline", {})
+
+        workers = self.db.get_active_workers()
+        num_workers = max(len(workers), 1)
+
+        # Build pipeline topology if not provided
+        if pipeline_topology is None:
+            try:
+                from training.swarm_pipeline_engine import (
+                    SwarmTopologyManager, WorkerInfo, PipelineTopology,
+                )
+
+                # Convert DB workers to WorkerInfo
+                worker_infos = []
+                for w in workers:
+                    hw = w.get('hardware', {}) or {}
+                    worker_infos.append(WorkerInfo(
+                        worker_id=w['worker_id'],
+                        address=w.get('address', ''),
+                        gpu_vram_mb=hw.get('vram_mb', 24000),
+                        gpu_tflops=hw.get('tflops', 40),
+                        bandwidth_mbps=hw.get('bandwidth_mbps', 100),
+                        latency_ms=hw.get('latency_ms', 50),
+                        cluster_id=w.get('region', ''),
+                        is_alive=True,
+                    ))
+
+                # Estimate total layers from model config
+                total_layers = pipeline_params.get('total_layers', 32)
+                redundancy = pipeline_params.get('redundancy_factor', 2)
+
+                topo_mgr = SwarmTopologyManager(
+                    latency_threshold_ms=pipeline_params.get('latency_threshold_ms', 50.0),
+                )
+                pipeline_topology = topo_mgr.build_topology(
+                    workers=worker_infos,
+                    total_layers=total_layers,
+                    redundancy_factor=redundancy,
+                    job_id=job_id,
+                )
+
+                self.log_fn(
+                    f"Pipeline topology: {pipeline_topology.total_stages} stages "
+                    f"across {len(pipeline_topology.clusters)} clusters"
+                )
+
+            except Exception as e:
+                self.log_fn(f"Pipeline topology build failed: {e}, falling back to equal split")
+                # Fallback: equal layer split across workers
+                total_layers = pipeline_params.get('total_layers', 32)
+                layers_per_worker = max(1, total_layers // num_workers)
+                pipeline_topology = None
+
+        # Create job config for each worker
+        job_dir = self.storage_dir / "jobs" / job_id
+        job_dir.mkdir(parents=True, exist_ok=True)
+
+        job_credentials = {}
+        for cred_key in ('hf_token', 'credentials'):
+            if hyperparams.get(cred_key):
+                job_credentials[cred_key] = hyperparams.pop(cred_key)
+
+        # Save topology for workers to fetch
+        if pipeline_topology:
+            topo_path = job_dir / "pipeline_topology.json"
+            with open(topo_path, 'w') as f:
+                json.dump(pipeline_topology.to_dict(), f, indent=2)
+            self.log_fn(f"Pipeline topology saved to {topo_path}")
+
+        with self.lock:
+            for w in workers:
+                wid = w['worker_id']
+                worker_spec = job_spec.copy()
+
+                # Find this worker's stage assignment
+                stage_info = {}
+                if pipeline_topology:
+                    assignment = pipeline_topology.get_stage_for_worker(wid)
+                    if assignment:
+                        stage_info = {
+                            'stage_id': assignment.stage_id,
+                            'layer_start': assignment.layer_start,
+                            'layer_end': assignment.layer_end,
+                            'cluster_id': assignment.cluster_id,
+                            'total_stages': pipeline_topology.total_stages,
+                            'peer_stages': pipeline_topology.get_peer_stages(assignment.stage_id),
+                        }
+
+                # Build pipeline-specific job config
+                pipeline_config = {
+                    "job_id": job_id,
+                    "mode": "swarm_pipeline",
+                    "model_id": model_name,
+                    "dataset": dataset_name,
+                    "hyperparameters": {
+                        **hyperparams,
+                        "pipeline": pipeline_params,
+                    },
+                    "pipeline_stage": stage_info,
+                    "credentials": job_credentials,
+                }
+
+                config_path = job_dir / f"job_config_{wid}.json"
+                with open(config_path, 'w') as f:
+                    json.dump(pipeline_config, f, indent=2)
+
+                worker_spec['ConfigUrl'] = f"/api/storage/jobs/{job_id}/job_config_{wid}.json"
+                worker_spec['HyperParameters']['mode'] = 'swarm_pipeline'
+
+                if 'Environment' not in worker_spec:
+                    worker_spec['Environment'] = {}
+                if 'hf_token' in job_credentials:
+                    worker_spec['Environment']['HF_TOKEN'] = job_credentials['hf_token']
+                if stage_info:
+                    worker_spec['Environment']['ELYSIUM_PIPELINE_STAGE'] = str(
+                        stage_info.get('stage_id', 0)
+                    )
+
+                self.topology_map[wid] = worker_spec
+
+        self.log_fn(
+            f"Pipeline job {job_id} scheduled: {num_workers} workers, "
+            f"model={model_name}"
+        )
+        self.update_cache_fn()

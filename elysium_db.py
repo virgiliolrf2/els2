@@ -141,7 +141,21 @@ class ElysiumDB:
                     )
                 """
                 cur.execute(self._fix_query(q2))
-                
+
+                # Node Users (separate from enterprise users)
+                q2b = """
+                    CREATE TABLE IF NOT EXISTS node_users (
+                        email TEXT PRIMARY KEY,
+                        password_hash TEXT,
+                        wallet_id TEXT UNIQUE,
+                        balance REAL DEFAULT 0.0,
+                        created_at REAL,
+                        email_verified INTEGER DEFAULT 0,
+                        verification_token TEXT
+                    )
+                """
+                cur.execute(self._fix_query(q2b))
+
                 # Withdrawals
                 q3 = """
                     CREATE TABLE IF NOT EXISTS withdrawals (
@@ -462,6 +476,33 @@ class ElysiumDB:
                     )
                 """))
 
+                # Referrals
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS referrals (
+                        id SERIAL PRIMARY KEY,
+                        referrer_wallet_id TEXT,
+                        referred_wallet_id TEXT,
+                        referral_code TEXT UNIQUE,
+                        status TEXT DEFAULT 'active',
+                        bonus_credited INTEGER DEFAULT 0,
+                        created_at REAL,
+                        expires_at REAL
+                    )
+                """))
+
+                # Referral Rewards
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS referral_rewards (
+                        id SERIAL PRIMARY KEY,
+                        referral_id INTEGER,
+                        referrer_wallet_id TEXT,
+                        referred_wallet_id TEXT,
+                        source_transaction_id INTEGER,
+                        amount REAL,
+                        created_at REAL
+                    )
+                """))
+
                 # Seed default billing plans
                 self._seed_billing_plans(cur)
 
@@ -480,10 +521,9 @@ class ElysiumDB:
         try:
             plans = [
                 # (name, price_monthly, gpu_hours_included, price_per_extra_hour, max_model_size, features)
-                ('free', 0, 5, 0.60, '1B', '["5 GPU hours/month", "Models up to 1B params", "Community support", "$0.60/hr overage"]'),
-                ('starter', 49, 25, 0.50, '3B', '["25 GPU hours/month", "Models up to 3B params", "Email support", "$0.50/hr overage", "API access"]'),
-                ('pro', 149, 100, 0.40, '8B', '["100 GPU hours/month", "Models up to 8B params", "Priority queue", "Priority support", "API access", "$0.40/hr overage"]'),
-                ('enterprise', 499, 500, 0.30, '70B', '["500 GPU hours/month", "All model sizes (70B+)", "Dedicated support", "SLA 99.9%", "Custom integrations", "$0.30/hr overage"]')
+                ('free', 0, 5, 0.60, '7B', '["5 GPU hours/month", "LoRA fine-tuning", "Models up to 7B", "Community support", "$0.60/hr overage"]'),
+                ('pro', 29, 50, 0.45, '70B', '["50 GPU hours/month", "All training methods", "Priority GPU access", "All models up to 70B+", "$0.45/hr overage"]'),
+                ('enterprise', 199, 250, 0.35, '70B+', '["250 GPU hours/month", "Dedicated GPU clusters", "Custom model training", "Priority queue & SLA", "$0.35/hr overage", "Team management"]')
             ]
             for name, price, hours, extra, size, features in plans:
                 # Check if plan exists
@@ -517,6 +557,9 @@ class ElysiumDB:
             "CREATE INDEX IF NOT EXISTS idx_notifications_wallet ON notifications (wallet_id)",
             "CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys (key_hash)",
             "CREATE INDEX IF NOT EXISTS idx_api_keys_wallet ON api_keys (wallet_id)",
+            "CREATE INDEX IF NOT EXISTS idx_node_users_wallet ON node_users (wallet_id)",
+            "CREATE INDEX IF NOT EXISTS idx_cloud_accounts_wallet ON cloud_accounts (wallet_id)",
+            "CREATE INDEX IF NOT EXISTS idx_cloud_accounts_wallet_active ON cloud_accounts (wallet_id, is_active)",
         ]
         for idx_sql in indexes:
             try:
@@ -534,6 +577,8 @@ class ElysiumDB:
             ("users", "spending_limit", "REAL DEFAULT NULL"),
             ("users", "is_admin", "INTEGER DEFAULT 0"),
             ("api_keys", "key_value", "TEXT"),
+            ("node_users", "email_verified", "INTEGER DEFAULT 0"),
+            ("node_users", "verification_token", "TEXT"),
         ]
         
         for table, column, definition in migrations:
@@ -652,6 +697,75 @@ class ElysiumDB:
                 return True
         except Exception as e:
             print(f"[DB] Update Spending Limit Error: {e}")
+            return False
+
+    # --- Node User Operations (separate from enterprise users) ---
+
+    def register_node_user(self, email: str, password_hash: str, wallet_id: str, created_at: float, verification_token: Optional[str] = None) -> Optional[str]:
+        """Register a new node user (GPU provider). Returns wallet_id or None if email taken."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query("SELECT email FROM node_users WHERE email=%s"), (email,))
+                if cur.fetchone():
+                    return None
+                cur.execute(self._fix_query(
+                    "INSERT INTO node_users (email, password_hash, wallet_id, created_at, email_verified, verification_token) VALUES (%s, %s, %s, %s, 0, %s)"
+                ), (email, password_hash, wallet_id, created_at, verification_token))
+            return wallet_id
+        except Exception as e:
+            print(f"[DB] Node Register Error: {e}")
+            return None
+
+    def get_node_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+        """Get node user by email."""
+        with self.get_cursor() as cur:
+            cur.execute(self._fix_query("SELECT * FROM node_users WHERE email=%s"), (email,))
+            return cur.fetchone()
+
+    def create_or_update_node_user(self, email, wallet_id, password_hash=None):
+        """Create or update a node user. Used by auto-register for simplified signup."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query("SELECT email FROM node_users WHERE email=%s"), (email,))
+                existing = cur.fetchone()
+                if existing:
+                    cur.execute(self._fix_query("UPDATE node_users SET wallet_id=%s WHERE email=%s"), (wallet_id, email))
+                else:
+                    cur.execute(self._fix_query(
+                        "INSERT INTO node_users (email, password_hash, wallet_id, balance, created_at) VALUES (%s, %s, %s, %s, %s)"
+                    ), (email, password_hash or '', wallet_id, 0.0, time.time()))
+                    print(f"[DB] New node user {email} created")
+                return True
+        except Exception as e:
+            print(f"[DB] Create/Update Node User Error: {e}")
+            return False
+
+    def verify_node_user_email(self, token):
+        """Verify node user email by token. Returns email if successful, None otherwise."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query("SELECT email FROM node_users WHERE verification_token=%s"), (token,))
+                user = cur.fetchone()
+                if user:
+                    cur.execute(self._fix_query("UPDATE node_users SET email_verified=1, verification_token=NULL WHERE verification_token=%s"), (token,))
+                    return user['email']
+            return None
+        except Exception as e:
+            print(f"[DB] Node Verify Email Error: {e}")
+            return None
+
+    def verify_node_user_by_code(self, email, code):
+        """Verify node user email by 6-digit code. Returns True if successful."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query("SELECT email FROM node_users WHERE email=%s AND verification_token=%s"), (email, code))
+                user = cur.fetchone()
+                if user:
+                    cur.execute(self._fix_query("UPDATE node_users SET email_verified=1, verification_token=NULL WHERE email=%s"), (email,))
+                    return True
+            return False
+        except Exception as e:
+            print(f"[DB] Node Verify Code Error: {e}")
             return False
 
     # --- Worker Operations ---
@@ -1214,6 +1328,16 @@ class ElysiumDB:
                 ), (notification_id, wallet_id))
             return True
         except Exception as e:
+            return False
+
+    def mark_all_notifications_read(self, wallet_id):
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "UPDATE notifications SET read=1 WHERE wallet_id=%s AND read=0"
+                ), (wallet_id,))
+            return True
+        except Exception:
             return False
 
     def count_unread_notifications(self, wallet_id):
@@ -1867,3 +1991,227 @@ class ElysiumDB:
                 return cur.fetchone()
         except Exception:
             return None
+
+    # ─── Worker Earnings ─────────────────────────────────────────
+
+    def get_worker_earnings_history(self, worker_id, limit=50):
+        """Get earnings history for a worker."""
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query("""
+                    SELECT amount, timestamp, description
+                    FROM transactions
+                    WHERE wallet_id = (
+                        SELECT owner_wallet_id FROM workers WHERE worker_id = %s
+                    )
+                    ORDER BY timestamp DESC
+                    LIMIT %s
+                """), (worker_id, limit))
+                rows = cur.fetchall()
+                return [dict(r) for r in rows] if rows else []
+        except Exception as e:
+            print(f"[DB] Error fetching earnings history: {e}")
+            return []
+
+    def get_worker_total_earned(self, worker_id):
+        """Get total lifetime earnings for a worker."""
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query("""
+                    SELECT COALESCE(SUM(amount), 0) as total_earned
+                    FROM transactions
+                    WHERE wallet_id = (
+                        SELECT owner_wallet_id FROM workers WHERE worker_id = %s
+                    )
+                    AND amount > 0
+                """), (worker_id,))
+                row = cur.fetchone()
+                return float(row['total_earned']) if row else 0.0
+        except Exception as e:
+            print(f"[DB] Error fetching total earned: {e}")
+            return 0.0
+
+    def get_worker_pending_withdrawal(self, worker_id):
+        """Get pending withdrawal amount for a worker."""
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query("""
+                    SELECT COALESCE(SUM(amount), 0) as pending
+                    FROM withdrawals
+                    WHERE wallet_id = (
+                        SELECT owner_wallet_id FROM workers WHERE worker_id = %s
+                    )
+                    AND status = 'pending'
+                """), (worker_id,))
+                row = cur.fetchone()
+                return float(row['pending']) if row else 0.0
+        except Exception as e:
+            print(f"[DB] Error fetching pending withdrawal: {e}")
+            return 0.0
+
+    def get_worker_job_count(self, worker_id):
+        """Get total number of jobs completed by a worker."""
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query("""
+                    SELECT total_steps FROM workers WHERE worker_id = %s
+                """), (worker_id,))
+                row = cur.fetchone()
+                return int(row['total_steps']) if row else 0
+        except Exception as e:
+            print(f"[DB] Error fetching job count: {e}")
+            return 0
+
+    # ── Referral System ──────────────────────────────────────────────
+
+    def create_referral_code(self, wallet_id):
+        """Generate a unique referral code for a user."""
+        import secrets
+        code = f"ELY-{secrets.token_hex(4).upper()}"
+        try:
+            with self.get_cursor(commit=True) as cur:
+                # Check if user already has a code
+                cur.execute(self._fix_query(
+                    "SELECT referral_code FROM referrals WHERE referrer_wallet_id = %s AND status = 'active' LIMIT 1"
+                ), (wallet_id,))
+                existing = cur.fetchone()
+                if existing:
+                    return existing['referral_code']
+
+                expires = time.time() + (365 * 24 * 3600)  # 1 year from now
+                cur.execute(self._fix_query("""
+                    INSERT INTO referrals (referrer_wallet_id, referral_code, created_at, expires_at)
+                    VALUES (%s, %s, %s, %s)
+                """), (wallet_id, code, time.time(), expires))
+                return code
+        except Exception as e:
+            print(f"[DB] Error creating referral code: {e}")
+            return None
+
+    def apply_referral_code(self, referred_wallet_id, referral_code):
+        """Apply a referral code during signup. Returns referrer wallet_id or None."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                # Find the referral
+                cur.execute(self._fix_query("""
+                    SELECT id, referrer_wallet_id, expires_at FROM referrals
+                    WHERE referral_code = %s AND status = 'active'
+                """), (referral_code,))
+                ref = cur.fetchone()
+                if not ref:
+                    return None
+
+                if ref['expires_at'] and time.time() > ref['expires_at']:
+                    return None
+
+                # Can't refer yourself
+                if ref['referrer_wallet_id'] == referred_wallet_id:
+                    return None
+
+                # Record the referral
+                cur.execute(self._fix_query("""
+                    UPDATE referrals SET referred_wallet_id = %s, status = 'active'
+                    WHERE id = %s
+                """), (referred_wallet_id, ref['id']))
+
+                # Credit signup bonus ($0.50) to referrer
+                if not ref.get('bonus_credited'):
+                    cur.execute(self._fix_query("""
+                        INSERT INTO transactions (wallet_id, amount, timestamp, description)
+                        VALUES (%s, 0.50, %s, %s)
+                    """), (ref['referrer_wallet_id'], time.time(),
+                           f"Referral signup bonus ({referral_code})"))
+                    cur.execute(self._fix_query("""
+                        UPDATE referrals SET bonus_credited = 1 WHERE id = %s
+                    """), (ref['id'],))
+                    # Update balance
+                    cur.execute(self._fix_query("""
+                        UPDATE users SET balance = balance + 0.50 WHERE wallet_id = %s
+                    """), (ref['referrer_wallet_id'],))
+
+                return ref['referrer_wallet_id']
+        except Exception as e:
+            print(f"[DB] Error applying referral: {e}")
+            return None
+
+    def process_referral_earnings(self, referred_wallet_id, earnings_amount, transaction_id=None):
+        """Credit referrer with 5% of referred user's earnings."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                # Find active referral for this user
+                cur.execute(self._fix_query("""
+                    SELECT id, referrer_wallet_id, created_at, expires_at
+                    FROM referrals
+                    WHERE referred_wallet_id = %s AND status = 'active'
+                """), (referred_wallet_id,))
+                ref = cur.fetchone()
+                if not ref:
+                    return
+
+                # Check 12-month window
+                twelve_months = 365 * 24 * 3600
+                if time.time() - ref['created_at'] > twelve_months:
+                    cur.execute(self._fix_query(
+                        "UPDATE referrals SET status = 'expired' WHERE id = %s"
+                    ), (ref['id'],))
+                    return
+
+                # Calculate 5% referral reward
+                reward = round(earnings_amount * 0.05, 6)
+                if reward < 0.000001:
+                    return
+
+                # Record referral reward
+                cur.execute(self._fix_query("""
+                    INSERT INTO referral_rewards
+                    (referral_id, referrer_wallet_id, referred_wallet_id, source_transaction_id, amount, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                """), (ref['id'], ref['referrer_wallet_id'], referred_wallet_id,
+                       transaction_id, reward, time.time()))
+
+                # Credit to referrer balance
+                cur.execute(self._fix_query("""
+                    INSERT INTO transactions (wallet_id, amount, timestamp, description)
+                    VALUES (%s, %s, %s, %s)
+                """), (ref['referrer_wallet_id'], reward, time.time(),
+                       f"Referral earnings (5% of ${earnings_amount:.4f})"))
+
+                cur.execute(self._fix_query("""
+                    UPDATE users SET balance = balance + %s WHERE wallet_id = %s
+                """), (reward, ref['referrer_wallet_id']))
+        except Exception as e:
+            print(f"[DB] Error processing referral earnings: {e}")
+
+    def get_referral_stats(self, wallet_id):
+        """Get referral statistics for a user."""
+        try:
+            with self.get_cursor() as cur:
+                # Get referral code
+                cur.execute(self._fix_query("""
+                    SELECT referral_code FROM referrals
+                    WHERE referrer_wallet_id = %s AND status = 'active' LIMIT 1
+                """), (wallet_id,))
+                code_row = cur.fetchone()
+
+                # Count referrals
+                cur.execute(self._fix_query("""
+                    SELECT COUNT(*) as count FROM referrals
+                    WHERE referrer_wallet_id = %s AND referred_wallet_id IS NOT NULL
+                """), (wallet_id,))
+                count_row = cur.fetchone()
+
+                # Total rewards earned
+                cur.execute(self._fix_query("""
+                    SELECT COALESCE(SUM(amount), 0) as total FROM referral_rewards
+                    WHERE referrer_wallet_id = %s
+                """), (wallet_id,))
+                rewards_row = cur.fetchone()
+
+                return {
+                    "referral_code": code_row['referral_code'] if code_row else None,
+                    "total_referrals": count_row['count'] if count_row else 0,
+                    "total_rewards": float(rewards_row['total']) if rewards_row else 0.0,
+                }
+        except Exception as e:
+            print(f"[DB] Error getting referral stats: {e}")
+            return {"referral_code": None, "total_referrals": 0, "total_rewards": 0.0}

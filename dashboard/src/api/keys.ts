@@ -20,7 +20,7 @@ export function useApiKeys() {
     queryKey: ['api-keys'],
     queryFn: async () => {
       const res = await api.get<{ keys: ApiKey[] } | ApiKey[]>('/keys')
-      return Array.isArray(res) ? res : res.keys ?? []
+      return Array.isArray(res) ? res : res?.keys ?? []
     },
   })
 }

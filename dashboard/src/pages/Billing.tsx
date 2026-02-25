@@ -3,6 +3,7 @@ import {
   Wallet, Plus, Zap, Crown, CreditCard,
   Shield, CheckCircle, XCircle, AlertTriangle,
   Sparkles, ArrowRight, Check, Minus, ChevronDown,
+  Send, Building2,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { loadStripe } from '@stripe/stripe-js'
@@ -15,6 +16,7 @@ import Input from '@/components/ui/Input'
 import Badge from '@/components/ui/Badge'
 import { useAuthStore } from '@/store/auth'
 import { useAccount } from '@/api/account'
+import { api } from '@/api/client'
 import {
   useBillingOverview,
   useSetupIntent,
@@ -76,7 +78,7 @@ const PLANS = [
     priceLabel: '$199',
     gpu_hours: 250,
     ctaCurrent: 'Current Plan',
-    ctaAction: 'Go Enterprise',
+    ctaAction: 'Contact Sales',
     icon: Shield,
     color: 'text-amber-600',
     bg: 'bg-amber-50',
@@ -248,7 +250,6 @@ function CardForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: ()
 
 import { fadeUp } from '@/utils/animations'
 import { useToast } from '@/hooks/useToast'
-import Toast from '@/components/ui/Toast'
 
 /* ─── Main Billing Page ──────────────────────────────────────────── */
 
@@ -271,8 +272,11 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
   const [selectedAmount, setSelectedAmount] = useState<number>(25)
   const [isCustomAmount, setIsCustomAmount] = useState(false)
   const [customAmount, setCustomAmount] = useState('25')
-  const { toast, showSuccess, showError } = useToast()
+  const { showSuccess, showError } = useToast()
   const [openFaq, setOpenFaq] = useState<number | null>(null)
+  const [showEnterpriseModal, setShowEnterpriseModal] = useState(false)
+  const [enterpriseForm, setEnterpriseForm] = useState({ company: '', email: user?.email ?? '', gpu_hours: '250', message: '' })
+  const [enterpriseLoading, setEnterpriseLoading] = useState(false)
 
   const currentPlan = billing?.plan || user?.plan || 'free'
   const balance = billing?.balance ?? user?.balance ?? 0
@@ -358,12 +362,28 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
     })
   }
 
+  const handleEnterpriseContact = async () => {
+    if (!enterpriseForm.email.trim()) {
+      showError('Email is required')
+      return
+    }
+    setEnterpriseLoading(true)
+    try {
+      await api.post('/client/billing/contact-sales', enterpriseForm)
+      showSuccess('Inquiry sent! Our team will reach out shortly.')
+      setShowEnterpriseModal(false)
+      setEnterpriseForm({ company: '', email: user?.email ?? '', gpu_hours: '250', message: '' })
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Failed to send inquiry')
+    } finally {
+      setEnterpriseLoading(false)
+    }
+  }
+
   return (
     <PageShell title="Plans & Pricing" subtitle="Choose the right plan for your workload and scale as you grow.">
-      <Toast toast={toast} />
-
       {/* ── Balance Strip ── */}
-      <motion.div {...fadeUp(0)} className="mb-24">
+      <motion.div {...fadeUp(0)} className="mb-10 sm:mb-24">
         <Card className="!p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
             <div className="flex items-center gap-5">
@@ -399,8 +419,8 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
       </motion.div>
 
       {/* ── Plan Cards ── */}
-      <motion.div {...fadeUp(0.08)} className="mb-[20rem]">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-7">
+      <motion.div {...fadeUp(0.08)} className="mb-16 sm:mb-[20rem]">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 sm:gap-7">
           {PLANS.map((plan) => {
             const isCurrent = currentPlan === plan.id
             const isDowngrade =
@@ -456,17 +476,24 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
                     size="lg"
                     className={`w-full mb-8 ${plan.popular && !isCurrent ? 'shadow-sm' : ''}`}
                     disabled={isCurrent || isDowngrade}
-                    loading={subscribe.isPending}
-                    onClick={() => isUpgrade && handleSubscribe(plan.id)}
+                    loading={plan.id !== 'enterprise' && subscribe.isPending}
+                    onClick={() => {
+                      if (!isUpgrade) return
+                      if (plan.id === 'enterprise') {
+                        setShowEnterpriseModal(true)
+                      } else {
+                        handleSubscribe(plan.id)
+                      }
+                    }}
                     icon={
                       isCurrent
                         ? <CheckCircle className="w-4 h-4" />
                         : isUpgrade
-                          ? <ArrowRight className="w-4 h-4" />
+                          ? plan.id === 'enterprise' ? <Send className="w-4 h-4" /> : <ArrowRight className="w-4 h-4" />
                           : undefined
                     }
                   >
-                    {isCurrent ? plan.ctaCurrent : isDowngrade ? 'Current plan is higher' : plan.ctaAction}
+                    {isCurrent ? plan.ctaCurrent : isDowngrade ? 'Current plan is higher' : plan.id === 'enterprise' ? 'Contact Sales' : plan.ctaAction}
                   </Button>
 
                   {/* Divider */}
@@ -780,6 +807,74 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
             </Button>
             <Button variant="danger" className="flex-1" loading={deleteCard.isPending} onClick={handleRemoveCard}>
               Remove Card
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Enterprise Contact Modal */}
+      <Modal open={showEnterpriseModal} onClose={() => setShowEnterpriseModal(false)} title="Enterprise Partnership" size="md">
+        <div className="space-y-6 pt-1">
+          <div className="flex items-start gap-3.5 p-4 bg-amber-50 rounded-xl border border-amber-200/60">
+            <Building2 className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-[14px] font-medium text-amber-800 mb-1">Custom enterprise solutions</p>
+              <p className="text-[13px] text-amber-700 leading-relaxed">
+                Our team will work with you on dedicated GPU clusters, custom SLAs, volume pricing, and team management features.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <label className="block text-[13px] font-semibold text-gray-700 mb-1.5">Company</label>
+              <Input
+                placeholder="Your company name"
+                value={enterpriseForm.company}
+                onChange={(e) => setEnterpriseForm((f) => ({ ...f, company: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="block text-[13px] font-semibold text-gray-700 mb-1.5">Email</label>
+              <Input
+                type="email"
+                placeholder="you@company.com"
+                value={enterpriseForm.email}
+                onChange={(e) => setEnterpriseForm((f) => ({ ...f, email: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="block text-[13px] font-semibold text-gray-700 mb-1.5">Estimated GPU hours / month</label>
+              <Input
+                placeholder="e.g. 250, 500, 1000+"
+                value={enterpriseForm.gpu_hours}
+                onChange={(e) => setEnterpriseForm((f) => ({ ...f, gpu_hours: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="block text-[13px] font-semibold text-gray-700 mb-1.5">Message (optional)</label>
+              <textarea
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent resize-none"
+                rows={3}
+                placeholder="Tell us about your use case, team size, or any specific requirements..."
+                value={enterpriseForm.message}
+                onChange={(e) => setEnterpriseForm((f) => ({ ...f, message: e.target.value }))}
+              />
+            </div>
+          </div>
+
+          <div className="flex gap-3 pt-1">
+            <Button variant="ghost" className="flex-1" onClick={() => setShowEnterpriseModal(false)}>
+              Cancel
+            </Button>
+            <Button
+              className="flex-1"
+              loading={enterpriseLoading}
+              disabled={!enterpriseForm.email.trim()}
+              onClick={handleEnterpriseContact}
+              icon={<Send className="w-4 h-4" />}
+            >
+              Send Inquiry
             </Button>
           </div>
         </div>

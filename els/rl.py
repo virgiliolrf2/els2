@@ -273,6 +273,61 @@ def setup_orpo_trainer(
     return trainer
 
 
+def setup_kto_trainer(
+    model: Any,
+    tokenizer: Any,
+    dataset: Any,
+    config: Optional[RLConfig] = None,
+    **kwargs
+) -> Any:
+    """
+    Setup KTO (Kahneman-Tversky Optimization) trainer.
+    KTO uses binary (good/bad) labels instead of preference pairs,
+    making it simpler than DPO — no reference model needed.
+
+    Args:
+        model: Model to train
+        tokenizer: Tokenizer
+        dataset: Binary feedback dataset with columns:
+                 {"prompt": str, "completion": str, "label": bool}
+                 where label=True means desirable
+        config: RL configuration
+
+    Returns:
+        KTOTrainer instance
+
+    Example:
+        >>> trainer = els.rl.setup_kto_trainer(model, tokenizer, dataset)
+        >>> trainer.train()
+    """
+    from trl import KTOTrainer, KTOConfig
+
+    if config is None:
+        config = RLConfig(algorithm="kto")
+
+    kto_config = KTOConfig(
+        output_dir="./kto_output",
+        learning_rate=config.learning_rate,
+        per_device_train_batch_size=config.batch_size,
+        gradient_accumulation_steps=config.gradient_accumulation_steps,
+        max_steps=config.max_steps,
+        max_length=config.max_length,
+        max_prompt_length=config.max_prompt_length,
+        beta=config.beta,
+        **kwargs
+    )
+
+    trainer = KTOTrainer(
+        model=model,
+        args=kto_config,
+        train_dataset=dataset,
+        tokenizer=tokenizer
+    )
+
+    print(f"[ELS-RL] ✅ KTO Trainer configured (beta={config.beta}, binary labels)")
+    return trainer
+
+
 def run_rl_training(trainer: Any, resume_from_checkpoint: Optional[str] = None) -> Any:
     """
     Execute RL training.
@@ -335,6 +390,7 @@ __all__ = [
     'setup_dpo_trainer',
     'setup_ppo_trainer',
     'setup_orpo_trainer',
+    'setup_kto_trainer',
     'run_rl_training',
     'create_reward_pipeline'
 ]

@@ -29,7 +29,10 @@ export interface TuningJob {
 export function useTuningJobs() {
   return useQuery({
     queryKey: ['tuning-jobs'],
-    queryFn: () => api.get<TuningJob[]>('/client/tuning'),
+    queryFn: async () => {
+      const res = await api.get<TuningJob[] | { jobs: TuningJob[] }>('/client/tuning')
+      return Array.isArray(res) ? res : res?.jobs ?? []
+    },
     refetchInterval: (query) => {
       const jobs = query.state.data
       if (jobs?.some((j) => j.status === 'running')) return 5000

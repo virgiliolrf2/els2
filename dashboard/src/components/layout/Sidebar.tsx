@@ -19,11 +19,13 @@ import {
   Workflow,
   GitMerge,
   Scale,
+  X,
   type LucideIcon,
 } from 'lucide-react'
 import ElysiumLogo from '@/components/ui/ElysiumLogo'
 import { useAuthStore } from '@/store/auth'
 import { useUIStore } from '@/store/ui'
+import { useTranslation } from '@/i18n/translations'
 
 interface NavItem {
   to: string
@@ -80,11 +82,12 @@ const navGroups: NavGroup[] = [
   },
 ]
 
-export default function Sidebar() {
+function SidebarContent() {
   const user = useAuthStore((s) => s.user)
   const logout = useAuthStore((s) => s.logout)
   const navigate = useNavigate()
   const location = useLocation()
+  const t = useTranslation()
   const displayName = user?.email?.split('@')[0] ?? 'User'
   const initial = displayName.charAt(0).toUpperCase()
 
@@ -92,6 +95,7 @@ export default function Sidebar() {
   const userPopoverOpen = useUIStore((s) => s.userPopoverOpen)
   const toggleUserPopover = useUIStore((s) => s.toggleUserPopover)
   const closeUserPopover = useUIStore((s) => s.closeUserPopover)
+  const closeSidebar = useUIStore((s) => s.closeSidebar)
   const collapsedGroups = useUIStore((s) => s.collapsedGroups)
   const toggleGroup = useUIStore((s) => s.toggleGroup)
 
@@ -115,17 +119,30 @@ export default function Sidebar() {
     )
 
   return (
-    <aside className="w-64 h-screen flex flex-col glass border-r border-gray-200/50 shrink-0">
+    <>
+      {/* Subtle ambient glow at top */}
+      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-32 h-32 bg-brand-500/5 rounded-full blur-3xl pointer-events-none" />
+
       {/* Logo */}
-      <div className="h-16 flex items-center px-6 border-b border-gray-200/50">
+      <div className="h-16 flex items-center justify-between px-6 border-b border-gray-200/50 relative">
         <div className="flex items-center gap-2.5">
           <ElysiumLogo size={32} />
-          <span className="text-lg font-semibold text-gray-900 tracking-tight">Elysium</span>
+          <span className="text-lg font-display font-semibold tracking-tight text-gradient">
+            Elysium
+          </span>
         </div>
+        {/* Close button for mobile */}
+        <button
+          onClick={closeSidebar}
+          className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors lg:hidden"
+          aria-label="Close navigation"
+        >
+          <X className="w-5 h-5" />
+        </button>
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+      <nav aria-label="Main navigation" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto relative">
         {navGroups.map((group) => {
           const hasLabel = !!group.label
           const isCollapsed = hasLabel && collapsedGroups.has(group.id) && !isGroupActive(group)
@@ -138,7 +155,7 @@ export default function Sidebar() {
                   onClick={() => toggleGroup(group.id)}
                   className="w-full flex items-center justify-between px-3 pt-4 pb-1.5 group"
                 >
-                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-[0.08em]">
+                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-[0.12em]">
                     {group.label}
                   </span>
                   <ChevronRight
@@ -165,10 +182,11 @@ export default function Sidebar() {
                           key={item.to}
                           to={item.to}
                           end={item.to === '/'}
+                          onClick={closeSidebar}
                           className={({ isActive }) =>
-                            `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors relative ${
+                            `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 relative ${
                               isActive
-                                ? 'text-brand-600 bg-brand-50'
+                                ? 'text-white'
                                 : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
                             }`
                           }
@@ -178,7 +196,7 @@ export default function Sidebar() {
                               {isActive && (
                                 <motion.div
                                   layoutId="sidebar-active"
-                                  className="absolute inset-0 bg-brand-50 rounded-xl"
+                                  className="absolute inset-0 bg-brand-gradient rounded-xl shadow-brand-sm"
                                   transition={{ type: 'spring', stiffness: 350, damping: 30 }}
                                 />
                               )}
@@ -197,18 +215,18 @@ export default function Sidebar() {
         })}
       </nav>
 
-      {/* Bottom user section — clickable */}
+      {/* Bottom user section */}
       <div className="px-4 py-4 border-t border-gray-200/50 relative">
         <button
           onClick={toggleUserPopover}
           className="w-full flex items-center gap-3 px-2 py-1.5 rounded-xl hover:bg-gray-100 transition-colors"
         >
-          <div className="w-8 h-8 rounded-full bg-brand-100 flex items-center justify-center shrink-0">
-            <span className="text-xs font-semibold text-brand-600">{initial}</span>
+          <div className="w-8 h-8 rounded-full bg-brand-gradient flex items-center justify-center shrink-0 shadow-brand-sm">
+            <span className="text-xs font-semibold text-white">{initial}</span>
           </div>
           <div className="flex-1 min-w-0 text-left">
             <p className="text-sm font-medium text-gray-900 truncate">{displayName}</p>
-            <p className="text-xs text-gray-500 truncate capitalize">{user?.plan ?? 'starter'}</p>
+            <p className="text-xs text-gray-500 truncate capitalize">{user?.plan ?? 'free'}</p>
           </div>
           <ChevronUp
             className={`w-4 h-4 text-gray-400 transition-transform duration-200 ${
@@ -234,8 +252,8 @@ export default function Sidebar() {
                 {/* User info header */}
                 <div className="px-4 py-3 border-b border-gray-100">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-brand-100 flex items-center justify-center shrink-0">
-                      <span className="text-sm font-semibold text-brand-600">{initial}</span>
+                    <div className="w-10 h-10 rounded-full bg-brand-gradient flex items-center justify-center shrink-0 shadow-brand-sm">
+                      <span className="text-sm font-semibold text-white">{initial}</span>
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-gray-900 truncate">{displayName}</p>
@@ -254,7 +272,7 @@ export default function Sidebar() {
                     className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
                   >
                     <Settings className="w-4 h-4 text-gray-400" />
-                    Configuracoes
+                    {t.sidebar.settings}
                   </button>
 
                   {(user?.plan === 'free' || !user?.plan) && (
@@ -263,10 +281,10 @@ export default function Sidebar() {
                         closeUserPopover()
                         openSettings('billing')
                       }}
-                      className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-brand-600 hover:bg-brand-50 transition-colors"
+                      className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-brand-500 hover:bg-brand-50 transition-colors"
                     >
                       <Crown className="w-4 h-4" />
-                      Fazer upgrade
+                      {t.sidebar.upgrade}
                     </button>
                   )}
                 </div>
@@ -277,7 +295,7 @@ export default function Sidebar() {
                     className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors"
                   >
                     <LogOut className="w-4 h-4" />
-                    Sair
+                    {t.sidebar.logout}
                   </button>
                 </div>
               </motion.div>
@@ -285,6 +303,44 @@ export default function Sidebar() {
           )}
         </AnimatePresence>
       </div>
-    </aside>
+    </>
+  )
+}
+
+export default function Sidebar() {
+  const sidebarOpen = useUIStore((s) => s.sidebarOpen)
+  const closeSidebar = useUIStore((s) => s.closeSidebar)
+
+  return (
+    <>
+      {/* Desktop sidebar — always visible on lg+ */}
+      <aside className="hidden lg:flex w-64 h-screen flex-col glass border-r border-gray-200/50 shrink-0 relative overflow-hidden">
+        <SidebarContent />
+      </aside>
+
+      {/* Mobile sidebar — overlay with backdrop */}
+      <AnimatePresence>
+        {sidebarOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm lg:hidden"
+              onClick={closeSidebar}
+            />
+            <motion.aside
+              initial={{ x: -280 }}
+              animate={{ x: 0 }}
+              exit={{ x: -280 }}
+              transition={{ duration: 0.25, ease: [0.25, 0.1, 0.25, 1] }}
+              className="fixed inset-y-0 left-0 z-50 w-64 flex flex-col glass border-r border-gray-200/50 overflow-hidden lg:hidden"
+            >
+              <SidebarContent />
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
+    </>
   )
 }

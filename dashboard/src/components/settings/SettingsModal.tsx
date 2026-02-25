@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   X,
@@ -8,26 +8,32 @@ import {
   CreditCard,
   BarChart3,
   Webhook,
+  Cloud,
   Key,
 } from 'lucide-react'
 import { useUIStore, type SettingsTab } from '@/store/ui'
+import { useTranslation } from '@/i18n/translations'
 import GeneralTab from './tabs/GeneralTab'
 import AccountTab from './tabs/AccountTab'
 import PrivacyTab from './tabs/PrivacyTab'
 import BillingTab from './tabs/BillingTab'
 import UsageTab from './tabs/UsageTab'
 import ConnectorsTab from './tabs/ConnectorsTab'
+import CloudAccountsTab from './tabs/CloudAccountsTab'
 import ApiKeysTab from './tabs/ApiKeysTab'
 
-const TAB_CONFIG: { id: SettingsTab; label: string; icon: typeof Settings }[] = [
-  { id: 'general', label: 'Geral', icon: Settings },
-  { id: 'account', label: 'Conta', icon: User },
-  { id: 'privacy', label: 'Privacidade', icon: Shield },
-  { id: 'billing', label: 'Cobranca', icon: CreditCard },
-  { id: 'usage', label: 'Uso', icon: BarChart3 },
-  { id: 'connectors', label: 'Conectores', icon: Webhook },
-  { id: 'api-keys', label: 'API Keys', icon: Key },
-]
+const TAB_ICONS: Record<SettingsTab, typeof Settings> = {
+  general: Settings,
+  account: User,
+  privacy: Shield,
+  billing: CreditCard,
+  usage: BarChart3,
+  connectors: Webhook,
+  'cloud-accounts': Cloud,
+  'api-keys': Key,
+}
+
+const TAB_IDS: SettingsTab[] = ['general', 'account', 'privacy', 'billing', 'usage', 'connectors', 'cloud-accounts', 'api-keys']
 
 const TAB_PANELS: Record<SettingsTab, React.FC> = {
   general: GeneralTab,
@@ -36,6 +42,7 @@ const TAB_PANELS: Record<SettingsTab, React.FC> = {
   billing: BillingTab,
   usage: UsageTab,
   connectors: ConnectorsTab,
+  'cloud-accounts': CloudAccountsTab,
   'api-keys': ApiKeysTab,
 }
 
@@ -44,22 +51,62 @@ export default function SettingsModal() {
   const activeTab = useUIStore((s) => s.settingsTab)
   const closeSettings = useUIStore((s) => s.closeSettings)
   const setSettingsTab = useUIStore((s) => s.setSettingsTab)
+  const t = useTranslation()
+
+  const dialogRef = useRef<HTMLDivElement>(null)
+
+  // Map tab IDs to their translated labels
+  const tabLabels: Record<SettingsTab, string> = {
+    general: t.settings.tabs.general,
+    account: t.settings.tabs.account,
+    privacy: t.settings.tabs.privacy,
+    billing: t.settings.tabs.billing,
+    usage: t.settings.tabs.usage,
+    connectors: t.settings.tabs.connectors,
+    'cloud-accounts': t.settings.tabs.cloudAccounts,
+    'api-keys': t.settings.tabs.apiKeys,
+  }
 
   // Escape key
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && open) closeSettings()
+    if (!open) return
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeSettings()
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
   }, [open, closeSettings])
+
+  // Body scroll lock
+  useEffect(() => {
+    if (!open) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = prev }
+  }, [open])
+
+  // Focus trap
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || !dialogRef.current) return
+    const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), textarea, input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )
+    if (focusable.length === 0) return
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (e.shiftKey) {
+      if (document.activeElement === first) { e.preventDefault(); last.focus() }
+    } else {
+      if (document.activeElement === last) { e.preventDefault(); first.focus() }
+    }
+  }, [])
 
   const ActivePanel = TAB_PANELS[activeTab]
 
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6" role="dialog" aria-modal="true" aria-labelledby="settings-title">
           {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -75,46 +122,52 @@ export default function SettingsModal() {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 10 }}
             transition={{ duration: 0.2 }}
+            ref={dialogRef}
             className="relative bg-white rounded-2xl shadow-elevated w-full max-w-4xl flex overflow-hidden max-h-[85vh]"
+            onKeyDown={handleKeyDown}
           >
             {/* Left sidebar tabs */}
             <div className="w-52 shrink-0 border-r border-gray-100 bg-gray-50/50 py-4 flex flex-col max-sm:hidden">
-              <h2 className="px-5 pb-3 text-sm font-semibold text-gray-900">Configuracoes</h2>
+              <h2 id="settings-title" className="px-5 pb-3 text-sm font-semibold text-gray-900">{t.settings.title}</h2>
               <nav className="flex-1 px-3 space-y-0.5 overflow-y-auto">
-                {TAB_CONFIG.map((tab) => (
-                  <button
-                    key={tab.id}
-                    onClick={() => setSettingsTab(tab.id)}
-                    className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors text-left ${
-                      activeTab === tab.id
-                        ? 'bg-brand-50 text-brand-600'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-                    }`}
-                  >
-                    <tab.icon className="w-4 h-4 shrink-0" />
-                    {tab.label}
-                  </button>
-                ))}
+                {TAB_IDS.map((id) => {
+                  const Icon = TAB_ICONS[id]
+                  return (
+                    <button
+                      key={id}
+                      onClick={() => setSettingsTab(id)}
+                      className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors text-left ${activeTab === id
+                          ? 'bg-brand-50 text-brand-600'
+                          : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                        }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {tabLabels[id]}
+                    </button>
+                  )
+                })}
               </nav>
             </div>
 
             {/* Mobile tab bar */}
             <div className="hidden max-sm:block border-b border-gray-100 shrink-0">
               <div className="flex px-3 py-2 gap-1 overflow-x-auto">
-                {TAB_CONFIG.map((tab) => (
-                  <button
-                    key={tab.id}
-                    onClick={() => setSettingsTab(tab.id)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
-                      activeTab === tab.id
-                        ? 'bg-brand-50 text-brand-600'
-                        : 'text-gray-500 hover:bg-gray-100'
-                    }`}
-                  >
-                    <tab.icon className="w-3.5 h-3.5" />
-                    {tab.label}
-                  </button>
-                ))}
+                {TAB_IDS.map((id) => {
+                  const Icon = TAB_ICONS[id]
+                  return (
+                    <button
+                      key={id}
+                      onClick={() => setSettingsTab(id)}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${activeTab === id
+                          ? 'bg-brand-50 text-brand-600'
+                          : 'text-gray-500 hover:bg-gray-100'
+                        }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {tabLabels[id]}
+                    </button>
+                  )
+                })}
               </div>
             </div>
 
@@ -123,7 +176,7 @@ export default function SettingsModal() {
               {/* Header */}
               <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 shrink-0">
                 <h2 className="text-lg font-semibold text-gray-900">
-                  {TAB_CONFIG.find((t) => t.id === activeTab)?.label}
+                  {tabLabels[activeTab]}
                 </h2>
                 <button
                   onClick={closeSettings}

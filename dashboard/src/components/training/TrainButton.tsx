@@ -31,16 +31,16 @@ export default function TrainButton({ disabled, onClick }: Props) {
       onClick={handleClick}
       disabled={disabled || state !== 'idle'}
       className={`
-        w-full py-4 px-8 rounded-2xl text-lg font-semibold transition-all duration-300
+        w-full py-4 px-8 rounded-2xl text-lg font-display font-semibold transition-all duration-300
         flex items-center justify-center gap-3
         focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-brand-500
         ${state === 'success'
-          ? 'bg-emerald-500 text-white shadow-lg'
+          ? 'bg-brand-gradient text-white shadow-brand-lg'
           : state === 'loading'
-          ? 'bg-brand-400 text-white cursor-wait'
+          ? 'bg-brand-gradient text-white cursor-wait opacity-80'
           : disabled
           ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-          : 'bg-brand-500 text-white hover:bg-brand-600 shadow-lg shadow-brand-500/25'
+          : 'bg-brand-gradient text-white hover:brightness-110 shadow-brand-lg hover:shadow-brand-lg'
         }
       `}
     >

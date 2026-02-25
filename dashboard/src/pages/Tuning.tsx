@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
-  SlidersHorizontal, Plus, Trophy, CheckCircle, XCircle, Play,
+  SlidersHorizontal, Plus, Trophy, Target, Zap,
+  Clock, Hash, CheckCircle, XCircle, Loader2,
 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import {
@@ -13,9 +14,9 @@ import Button from '@/components/ui/Button'
 import Modal from '@/components/ui/Modal'
 import Input from '@/components/ui/Input'
 import Badge from '@/components/ui/Badge'
-import Spinner from '@/components/ui/Spinner'
+import { SkeletonCard, SkeletonStatsRow } from '@/components/ui/Skeleton'
+import QueryErrorState from '@/components/ui/QueryErrorState'
 import EmptyState from '@/components/ui/EmptyState'
-import Toast from '@/components/ui/Toast'
 import { useToast } from '@/hooks/useToast'
 import { fadeScale } from '@/utils/animations'
 import { useTuningJobs, useTuningJob, useCreateTuningJob } from '@/api/tuning'
@@ -26,10 +27,16 @@ const STRATEGY_LABELS: Record<string, string> = {
   grid: 'Grid',
 }
 
+const STRATEGY_ICONS: Record<string, string> = {
+  bayesian: 'Gaussian Process optimization',
+  random: 'Uniform random sampling',
+  grid: 'Exhaustive grid search',
+}
+
 export default function Tuning() {
-  const { data: jobs = [], isLoading } = useTuningJobs()
+  const { data: jobs = [], isLoading, isError, error, refetch } = useTuningJobs()
   const createJob = useCreateTuningJob()
-  const { toast, showSuccess, showError } = useToast()
+  const { showSuccess, showError } = useToast()
 
   const [showCreate, setShowCreate] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null)
@@ -39,9 +46,8 @@ export default function Tuning() {
   const [strategy, setStrategy] = useState('bayesian')
   const [maxTrials, setMaxTrials] = useState('20')
 
-  // Auto-select first job if none selected
   const activeJobId = selectedJobId ?? (jobs.length > 0 ? jobs[0].id : null)
-  const { data: detailJob } = useTuningJob(activeJobId || 0)
+  const { data: detailJob } = useTuningJob(activeJobId ?? 0)
   const detail = detailJob || jobs.find((j) => j.id === activeJobId) || null
 
   const handleCreate = () => {
@@ -49,19 +55,12 @@ export default function Tuning() {
     createJob.mutate(
       { name, base_model: baseModel, dataset, strategy, max_trials: parseInt(maxTrials) || 20 },
       {
-        onSuccess: () => {
-          setShowCreate(false)
-          setName('')
-          setBaseModel('')
-          setDataset('')
-          showSuccess('Tuning job started')
-        },
+        onSuccess: () => { setShowCreate(false); setName(''); setBaseModel(''); setDataset(''); showSuccess('Tuning job started') },
         onError: (err) => showError(err.message),
       },
     )
   }
 
-  // Build scatter data from trials
   const scatterData = (detailJob?.trials ?? []).map((t) => ({
     trial: t.trial_number,
     loss: t.metrics?.loss != null ? Number(t.metrics.loss) : null,
@@ -70,11 +69,23 @@ export default function Tuning() {
   })).filter((d) => d.loss != null)
 
   const bestTrial = detail?.best_trial
+  const totalTrials = detailJob?.trials?.length ?? 0
+  const completedTrials = detailJob?.trials?.filter((t) => t.status === 'completed').length ?? 0
+  const progressPct = totalTrials > 0 ? Math.round((completedTrials / totalTrials) * 100) : 0
+
+  if (isError) {
+    return (
+      <PageShell title="Hyperparameter Tuning" subtitle="Automatically find the best hyperparameters for your models.">
+        <QueryErrorState error={error} onRetry={refetch} />
+      </PageShell>
+    )
+  }
 
   if (isLoading) {
     return (
       <PageShell title="Hyperparameter Tuning" subtitle="Automatically find the best hyperparameters for your models.">
-        <div className="flex items-center justify-center py-32"><Spinner size="lg" /></div>
+        <SkeletonStatsRow count={2} className="mb-6" />
+        <SkeletonCard />
       </PageShell>
     )
   }
@@ -89,8 +100,6 @@ export default function Tuning() {
         </Button>
       }
     >
-      <Toast toast={toast} />
-
       {jobs.length === 0 ? (
         <EmptyState
           icon={<SlidersHorizontal className="w-7 h-7" />}
@@ -108,12 +117,12 @@ export default function Tuning() {
                 onClick={() => setSelectedJobId(job.id)}
                 className={`px-4 py-2 rounded-xl text-sm font-medium transition-all whitespace-nowrap ${
                   (activeJobId === job.id)
-                    ? 'bg-brand-50 text-brand-700 border border-brand-200'
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-lg shadow-amber-500/20'
                     : 'bg-gray-100 text-gray-600 hover:bg-gray-200 border border-transparent'
                 }`}
               >
                 {job.name}
-                <span className="ml-2 text-xs opacity-60">
+                <span className="ml-2 text-xs opacity-70">
                   {job.status === 'running' ? '...' : job.status === 'completed' ? '\u2713' : '\u2717'}
                 </span>
               </button>
@@ -122,130 +131,188 @@ export default function Tuning() {
 
           {detail && (
             <div className="space-y-6">
-              {/* Scatter Chart Hero */}
-              {scatterData.length > 0 && (
-                <motion.div {...fadeScale(0.05)}>
-                  <Card>
-                    <h3 className="text-sm font-semibold text-gray-900 mb-4">Trial Results</h3>
-                    <ResponsiveContainer width="100%" height={320}>
-                      <ScatterChart margin={{ top: 10, right: 20, bottom: 20, left: 20 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" />
-                        <XAxis
-                          dataKey="trial"
-                          name="Trial"
-                          tick={{ fontSize: 11, fill: '#9ca3af' }}
-                          axisLine={{ stroke: '#e5e7eb' }}
-                          tickLine={false}
-                          label={{ value: 'Trial', position: 'bottom', offset: 0, fontSize: 11, fill: '#9ca3af' }}
-                        />
-                        <YAxis
-                          dataKey="loss"
-                          name="Loss"
-                          tick={{ fontSize: 11, fill: '#9ca3af' }}
-                          axisLine={{ stroke: '#e5e7eb' }}
-                          tickLine={false}
-                          width={50}
-                          label={{ value: 'Loss', angle: -90, position: 'insideLeft', offset: 10, fontSize: 11, fill: '#9ca3af' }}
-                        />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: 'white',
-                            border: '1px solid #e5e7eb',
-                            borderRadius: '12px',
-                            fontSize: '12px',
-                            boxShadow: '0 4px 12px rgba(0,0,0,0.05)',
-                          }}
-                          formatter={(value: number) => [value.toFixed(4), 'Loss']}
-                        />
-                        <Scatter data={scatterData}>
-                          {scatterData.map((entry, i) => (
-                            <Cell
-                              key={i}
-                              fill={entry.isBest ? '#f59e0b' : '#8b5cf6'}
-                              r={entry.isBest ? 8 : 5}
-                            />
-                          ))}
-                        </Scatter>
-                      </ScatterChart>
-                    </ResponsiveContainer>
-                    <div className="flex items-center gap-4 mt-2 text-xs text-gray-500">
-                      <span className="flex items-center gap-1.5">
-                        <div className="w-2.5 h-2.5 rounded-full bg-amber-500" /> Best trial
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <div className="w-2 h-2 rounded-full bg-violet-500" /> Other trials
-                      </span>
-                    </div>
-                  </Card>
-                </motion.div>
-              )}
-
-              {/* Best Trial Banner */}
+              {/* Compact Best Trial + Progress Strip */}
               {bestTrial && (
-                <motion.div {...fadeScale(0.1)}>
-                  <div className="bg-gradient-to-r from-amber-50 to-amber-100/50 border border-amber-200 rounded-xl p-5">
-                    <div className="flex items-center gap-3 flex-wrap">
-                      <Trophy className="w-5 h-5 text-amber-600" />
-                      <span className="text-sm font-bold text-amber-800">Best Trial #{bestTrial.trial_number}</span>
-                      <span className="text-xs text-amber-600 font-mono">
-                        loss: {bestTrial.metrics?.loss != null ? Number(bestTrial.metrics.loss).toFixed(4) : '--'}
-                      </span>
-                      {Object.entries(bestTrial.params || {}).map(([k, v]) => (
-                        <span key={k} className="text-xs text-amber-700">
-                          {k}: <span className="font-mono font-semibold">{String(v)}</span>
-                        </span>
-                      ))}
+                <motion.div {...fadeScale(0.03)}>
+                  <div className="flex items-stretch gap-4">
+                    {/* Best Trial Card */}
+                    <div className="flex-1 relative overflow-hidden rounded-2xl border border-amber-200/50 bg-gradient-to-r from-amber-50 via-amber-100/30 to-amber-50">
+                      <div className="absolute top-0 right-0 w-32 h-32 bg-amber-300/10 rounded-full blur-[50px]" />
+                      <div className="relative p-5 flex items-center gap-4">
+                        <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
+                          <Trophy className="w-6 h-6 text-white" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-1">
+                            <span className="text-sm font-display font-bold text-amber-800">Best Trial #{bestTrial.trial_number}</span>
+                            <Badge variant="warning">winner</Badge>
+                          </div>
+                          <div className="flex items-center gap-4 flex-wrap">
+                            <span className="text-sm text-amber-700">
+                              Loss: <span className="font-mono font-bold">{bestTrial.metrics?.loss != null ? Number(bestTrial.metrics.loss).toFixed(4) : '--'}</span>
+                            </span>
+                            {Object.entries(bestTrial.params || {}).slice(0, 3).map(([k, v]) => (
+                              <span key={k} className="text-xs text-amber-600 bg-amber-100/60 px-2 py-0.5 rounded-lg">
+                                {k}: <span className="font-mono font-semibold">{String(v)}</span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Progress Ring Card */}
+                    <div className="w-40 shrink-0 rounded-2xl border border-gray-200 bg-white flex flex-col items-center justify-center p-4">
+                      <div className="relative w-20 h-20">
+                        <svg className="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
+                          <circle cx="40" cy="40" r="34" fill="none" stroke="#f3f4f6" strokeWidth="6" />
+                          <motion.circle
+                            cx="40" cy="40" r="34" fill="none"
+                            stroke="url(#amber-gradient)"
+                            strokeWidth="6" strokeLinecap="round"
+                            strokeDasharray={`${2 * Math.PI * 34}`}
+                            initial={{ strokeDashoffset: 2 * Math.PI * 34 }}
+                            animate={{ strokeDashoffset: 2 * Math.PI * 34 * (1 - progressPct / 100) }}
+                            transition={{ duration: 1, ease: 'easeOut' }}
+                          />
+                          <defs>
+                            <linearGradient id="amber-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
+                              <stop offset="0%" stopColor="#f59e0b" />
+                              <stop offset="100%" stopColor="#ea580c" />
+                            </linearGradient>
+                          </defs>
+                        </svg>
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <span className="text-lg font-display font-bold text-gray-900">{progressPct}%</span>
+                        </div>
+                      </div>
+                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mt-2">
+                        {completedTrials}/{totalTrials} trials
+                      </p>
                     </div>
                   </div>
                 </motion.div>
               )}
 
-              {/* Trials Table */}
-              {detailJob?.trials && detailJob.trials.length > 0 && (
-                <motion.div {...fadeScale(0.15)}>
-                  <Card>
-                    <h3 className="text-sm font-semibold text-gray-900 mb-4">All Trials</h3>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="border-b border-gray-200">
-                            <th className="py-2 px-3 text-left text-xs font-semibold text-gray-500 uppercase">#</th>
-                            <th className="py-2 px-3 text-left text-xs font-semibold text-gray-500 uppercase">Status</th>
-                            <th className="py-2 px-3 text-right text-xs font-semibold text-gray-500 uppercase">Loss</th>
-                            <th className="py-2 px-3 text-right text-xs font-semibold text-gray-500 uppercase">Accuracy</th>
-                            <th className="py-2 px-3 text-right text-xs font-semibold text-gray-500 uppercase">Duration</th>
-                            <th className="py-2 px-3 text-left text-xs font-semibold text-gray-500 uppercase">Params</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                          {detailJob.trials.map((trial) => {
-                            const isBest = bestTrial?.id === trial.id
-                            return (
-                              <tr key={trial.id} className={`hover:bg-gray-50 ${isBest ? 'bg-amber-50/40' : ''}`}>
-                                <td className="py-2 px-3 font-mono text-gray-600">
-                                  {trial.trial_number}
-                                  {isBest && <span className="ml-1 text-amber-500">★</span>}
-                                </td>
-                                <td className="py-2 px-3">
-                                  <Badge variant={trial.status === 'completed' ? 'success' : trial.status === 'cancelled' ? 'error' : 'default'}>
-                                    {trial.status}
-                                  </Badge>
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono">{trial.metrics?.loss != null ? Number(trial.metrics.loss).toFixed(4) : '--'}</td>
-                                <td className="py-2 px-3 text-right font-mono">{trial.metrics?.accuracy != null ? `${(Number(trial.metrics.accuracy) * 100).toFixed(1)}%` : '--'}</td>
-                                <td className="py-2 px-3 text-right font-mono text-gray-500">{trial.duration ? `${Number(trial.duration).toFixed(1)}s` : '--'}</td>
-                                <td className="py-2 px-3 text-xs text-gray-500 max-w-[200px] truncate">
-                                  {Object.entries(trial.params || {}).map(([k, v]) => `${k}=${v}`).join(', ')}
-                                </td>
-                              </tr>
-                            )
-                          })}
-                        </tbody>
-                      </table>
+              {/* Two-Column: Chart + Trial Cards */}
+              <div className="flex flex-col lg:flex-row gap-6">
+                {/* Left — Scatter Chart */}
+                {scatterData.length > 0 && (
+                  <motion.div {...fadeScale(0.06)} className="flex-1">
+                    <Card className="!p-0 overflow-hidden h-full">
+                      <div className="px-6 pt-5 pb-2 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Target className="w-4 h-4 text-gray-400" />
+                          <h3 className="text-sm font-display font-semibold text-gray-900">Search Space</h3>
+                        </div>
+                        <div className="flex items-center gap-4 text-xs text-gray-500">
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded-full bg-gradient-to-r from-amber-400 to-amber-500" /> Best
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-2.5 h-2.5 rounded-full bg-brand-500" /> Trials
+                          </span>
+                        </div>
+                      </div>
+                      <ResponsiveContainer width="100%" height={380}>
+                        <ScatterChart margin={{ top: 10, right: 30, bottom: 25, left: 20 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" />
+                          <XAxis
+                            dataKey="trial" name="Trial"
+                            tick={{ fontSize: 11, fill: '#9ca3af' }}
+                            axisLine={{ stroke: '#e5e7eb' }}
+                            tickLine={false}
+                            label={{ value: 'Trial', position: 'bottom', offset: 0, fontSize: 11, fill: '#9ca3af' }}
+                          />
+                          <YAxis
+                            dataKey="loss" name="Loss"
+                            tick={{ fontSize: 11, fill: '#9ca3af' }}
+                            axisLine={{ stroke: '#e5e7eb' }}
+                            tickLine={false} width={50}
+                            label={{ value: 'Loss', angle: -90, position: 'insideLeft', offset: 10, fontSize: 11, fill: '#9ca3af' }}
+                          />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: 'white', border: '1px solid #e5e7eb',
+                              borderRadius: '12px', fontSize: '12px', boxShadow: '0 4px 12px rgba(0,0,0,0.05)',
+                            }}
+                            formatter={(value: number) => [value.toFixed(4), 'Loss']}
+                          />
+                          <Scatter data={scatterData}>
+                            {scatterData.map((entry, i) => (
+                              <Cell key={i} fill={entry.isBest ? '#f59e0b' : '#10b981'} r={entry.isBest ? 9 : 5} />
+                            ))}
+                          </Scatter>
+                        </ScatterChart>
+                      </ResponsiveContainer>
+                    </Card>
+                  </motion.div>
+                )}
+
+                {/* Right — Scrollable Trial Cards */}
+                {detailJob?.trials && detailJob.trials.length > 0 && (
+                  <motion.div {...fadeScale(0.09)} className="lg:w-80 shrink-0">
+                    <div className="flex items-center gap-2 mb-3">
+                      <Zap className="w-4 h-4 text-gray-400" />
+                      <h3 className="text-sm font-display font-semibold text-gray-900">All Trials</h3>
+                      <span className="text-xs text-gray-400 ml-auto font-mono">{detailJob.trials.length}</span>
                     </div>
-                  </Card>
-                </motion.div>
-              )}
+                    <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1 scrollbar-thin">
+                      {detailJob.trials.map((trial) => {
+                        const isBest = bestTrial?.id === trial.id
+                        const isCompleted = trial.status === 'completed'
+                        const isFailed = trial.status === 'cancelled' || trial.status === 'failed'
+                        return (
+                          <Card
+                            key={trial.id}
+                            padding="sm"
+                            className={`!p-3.5 relative overflow-hidden ${isBest ? '!border-amber-300 !shadow-amber-100' : ''}`}
+                          >
+                            {isBest && <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-amber-400 to-orange-400" />}
+                            <div className="flex items-center justify-between mb-2">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-mono font-bold text-gray-500">#{trial.trial_number}</span>
+                                {isBest && <Trophy className="w-3.5 h-3.5 text-amber-500" />}
+                              </div>
+                              <span className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                                isCompleted ? 'bg-emerald-50 text-emerald-600' :
+                                isFailed ? 'bg-red-50 text-red-600' :
+                                'bg-blue-50 text-blue-600'
+                              }`}>
+                                {isCompleted ? <CheckCircle className="w-3 h-3" /> :
+                                 isFailed ? <XCircle className="w-3 h-3" /> :
+                                 <Loader2 className="w-3 h-3 animate-spin" />}
+                                {trial.status}
+                              </span>
+                            </div>
+                            <div className="flex items-baseline justify-between mb-2">
+                              <span className="text-xs text-gray-500">Loss</span>
+                              <span className={`font-mono text-sm font-bold ${isBest ? 'text-amber-600' : 'text-gray-900'}`}>
+                                {trial.metrics?.loss != null ? Number(trial.metrics.loss).toFixed(4) : '--'}
+                              </span>
+                            </div>
+                            {trial.duration && (
+                              <div className="flex items-baseline justify-between mb-2">
+                                <span className="text-xs text-gray-500">Duration</span>
+                                <span className="font-mono text-xs text-gray-600">{Number(trial.duration).toFixed(1)}s</span>
+                              </div>
+                            )}
+                            {Object.keys(trial.params || {}).length > 0 && (
+                              <div className="flex flex-wrap gap-1 mt-1">
+                                {Object.entries(trial.params || {}).map(([k, v]) => (
+                                  <span key={k} className="text-[10px] font-mono bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">
+                                    {k}={String(v)}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </Card>
+                        )
+                      })}
+                    </div>
+                  </motion.div>
+                )}
+              </div>
             </div>
           )}
         </>
@@ -264,11 +331,14 @@ export default function Tuning() {
                 <button
                   key={s}
                   onClick={() => setStrategy(s)}
-                  className={`py-2.5 rounded-xl border-2 text-sm font-semibold transition-all ${
-                    strategy === s ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-gray-200 text-gray-600 hover:border-gray-300'
+                  className={`py-3 rounded-xl border-2 text-sm font-semibold transition-all ${
+                    strategy === s ? 'border-amber-500 bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-lg shadow-amber-500/20' : 'border-gray-200 text-gray-600 hover:border-gray-300'
                   }`}
                 >
                   {STRATEGY_LABELS[s]}
+                  <p className={`text-[10px] font-normal mt-0.5 ${strategy === s ? 'text-white/70' : 'text-gray-400'}`}>
+                    {STRATEGY_ICONS[s]}
+                  </p>
                 </button>
               ))}
             </div>

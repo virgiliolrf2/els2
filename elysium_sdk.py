@@ -209,6 +209,40 @@ class ExportConfig:
     hub_private: bool = False
 
 
+@dataclass
+class PipelineConfig:
+    """
+    SWARM pipeline parallelism configuration for large models.
+
+    Enables distributed pipeline-parallel training across multiple nodes,
+    with 7 layers of latency optimization (topology-aware assignment,
+    multi-path stages, double-buffered comm, activation compression,
+    zero-bubble scheduling, stale fallback, adaptive microbatch sizing).
+
+    Attributes:
+        min_workers:             Minimum workers to form a pipeline.
+        redundancy_factor:       Workers per stage for fault tolerance (SWARM).
+        activation_compression:  Rank ratio for SVD compression (0.1 = 90% compression).
+        stale_fallback:          Use stale activations on timeout.
+        zero_bubble:             Enable B/W split scheduling for fewer bubbles.
+        streaming_sync_subsets:  Number of Streaming DiLoCo subsets (inter-cluster sync).
+        adaptive_microbatch:     Auto-adjust microbatch config by network conditions.
+        num_microbatches:        Number of microbatches per pipeline fill.
+        total_layers:            Override total model layers (auto-detected if 0).
+        latency_threshold_ms:    Max latency to group workers in same cluster.
+    """
+    min_workers: int = 4
+    redundancy_factor: int = 2
+    activation_compression: float = 0.1
+    stale_fallback: bool = True
+    zero_bubble: bool = True
+    streaming_sync_subsets: int = 10
+    adaptive_microbatch: bool = True
+    num_microbatches: int = 8
+    total_layers: int = 0
+    latency_threshold_ms: float = 50.0
+
+
 # ==================== TERMINAL REPORTER ====================
 
 class TerminalReporter:
@@ -608,6 +642,7 @@ class Client:
         scheduler: Optional[SchedulerConfig] = None,
         pretrain: Optional[PreTrainingConfig] = None,
         export: Optional[ExportConfig] = None,
+        pipeline: Optional[PipelineConfig] = None,
         **kwargs,
     ) -> Job:
         """
@@ -687,6 +722,23 @@ class Client:
                 'hub_repo': export.hub_repo,
                 'hub_token': export.hub_token,
                 'hub_private': export.hub_private,
+            }
+
+        # Resolve PipelineConfig → kwargs
+        if isinstance(pipeline, PipelineConfig):
+            kwargs['strategy'] = 'swarm_pipeline'
+            kwargs['pipeline'] = {
+                'min_workers': pipeline.min_workers,
+                'redundancy_factor': pipeline.redundancy_factor,
+                'activation_compression': pipeline.activation_compression,
+                'stale_fallback': pipeline.stale_fallback,
+                'zero_bubble': pipeline.zero_bubble,
+                'streaming_sync_subsets': pipeline.streaming_sync_subsets,
+                'adaptive_microbatch': pipeline.adaptive_microbatch,
+                'num_microbatches': pipeline.num_microbatches,
+                'total_layers': pipeline.total_layers,
+                'latency_threshold_ms': pipeline.latency_threshold_ms,
+                'strategy': 'swarm_pipeline',
             }
 
         result = self.launch(model_id=model_id, **kwargs)
@@ -1588,6 +1640,7 @@ def train(
     scheduler: Optional[SchedulerConfig] = None,
     pretrain: Optional[PreTrainingConfig] = None,
     export: Optional[ExportConfig] = None,
+    pipeline: Optional[PipelineConfig] = None,
     **kwargs,
 ) -> Job:
     """
@@ -1601,6 +1654,7 @@ def train(
         lora:      LoRAConfig for fine-tuning.
         scheduler: SchedulerConfig for LR scheduling.
         pretrain:  PreTrainingConfig for continual pre-training.
+        pipeline:  PipelineConfig for SWARM pipeline parallelism.
         **kwargs:  Forwarded to Client.train() → Client.launch().
 
     Returns:
@@ -1612,7 +1666,7 @@ def train(
     return _global_client.train(
         model_id=model_id, dataset=dataset,
         lora=lora, scheduler=scheduler, pretrain=pretrain,
-        export=export,
+        export=export, pipeline=pipeline,
         **kwargs,
     )
 

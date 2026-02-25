@@ -20,14 +20,20 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     stripe.api_key = os.environ.get('STRIPE_SECRET_KEY', '')
 
     PLAN_CATALOG = {
+        'free': {
+            'name': 'Starter',
+            'amount': 0,
+            'gpu_hours_included': 5,
+            'price_per_extra_hour': 0.60,
+        },
         'pro': {
-            'name': 'Pro Plan',
+            'name': 'Pro',
             'amount': 2900,            # $29.00/mo
             'gpu_hours_included': 50,
             'price_per_extra_hour': 0.45,
         },
         'enterprise': {
-            'name': 'Enterprise Plan',
+            'name': 'Enterprise',
             'amount': 19900,           # $199.00/mo
             'gpu_hours_included': 250,
             'price_per_extra_hour': 0.35,
@@ -330,7 +336,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     # ──────────────────── Billing Overview ────────────────────
 
     @app.route('/api/client/billing/overview')
-    def api_billing_overview():
+    def api_billing_overview_full():
         """Complete billing overview for the dashboard."""
         user = _resolve_user()
         if not user:
@@ -342,20 +348,33 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
         txs = db.get_user_transactions(wallet_id) if hasattr(db, 'get_user_transactions') else []
         pm = db.get_payment_method(wallet_id)
 
-        gpu_hours_used = sub.get('gpu_hours_used', 0) if sub else 0
-        gpu_hours_included = plan.get('gpu_hours_included', 0) if plan else 0
         current_plan = user.get('plan', 'free')
+        catalog_entry = PLAN_CATALOG.get(current_plan, PLAN_CATALOG['free'])
+        gpu_hours_used = sub.get('gpu_hours_used', 0) if sub else 0
+        gpu_hours_included = plan.get('gpu_hours_included', catalog_entry['gpu_hours_included']) if plan else catalog_entry['gpu_hours_included']
 
         # Calculate extra-training cost
         extra_hours = max(0, gpu_hours_used - gpu_hours_included) if gpu_hours_included > 0 else 0
         extra_rate = PLAN_CATALOG.get(current_plan, {}).get('price_per_extra_hour', 0.50)
         extra_cost = round(extra_hours * extra_rate, 2)
 
+        if plan:
+            plan_details = dict(plan)
+            # Ensure price_monthly is always correct from catalog
+            if not plan_details.get('price_monthly'):
+                plan_details['price_monthly'] = catalog_entry['amount'] / 100
+        else:
+            plan_details = {
+                'name': catalog_entry['name'],
+                'gpu_hours_included': catalog_entry['gpu_hours_included'],
+                'price_monthly': catalog_entry['amount'] / 100,
+            }
+
         return jsonify({
             'balance': float(user.get('balance', 0) or 0),
             'plan': current_plan,
             'subscription': dict(sub) if sub else None,
-            'plan_details': dict(plan) if plan else None,
+            'plan_details': plan_details,
             'gpu_hours_used': gpu_hours_used,
             'gpu_hours_included': gpu_hours_included,
             'extra_hours': extra_hours,
@@ -384,7 +403,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     # ──────────────────── Spending Limit ────────────────────
 
     @app.route('/api/client/billing/spending-limit', methods=['GET', 'POST'])
-    def api_spending_limit():
+    def api_billing_spending_limit():
         user = _resolve_user()
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
@@ -518,6 +537,177 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     def api_billing_plans():
         plans = db.get_all_plans() if hasattr(db, 'get_all_plans') else []
         return jsonify({'plans': [dict(p) for p in plans]})
+
+    # ──────────────────── Backward-compat billing routes (v1 parity) ────────────────────
+
+    @app.route('/api/billing/checkout', methods=['POST'])
+    def api_billing_checkout():
+        """Create Stripe checkout session for subscription (v1-compat)."""
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Unauthorized'}), 401
+        try:
+            import stripe as _stripe
+            if not _stripe.api_key:
+                return jsonify({'error': 'Stripe not configured'}), 500
+        except ImportError:
+            return jsonify({'error': 'Stripe not available'}), 500
+
+        data = request.json or {}
+        plan_name = data.get('plan', 'pro')
+        stripe_price_ids = {
+            'pro': os.environ.get('STRIPE_PRICE_PRO', ''),
+            'enterprise': os.environ.get('STRIPE_PRICE_ENTERPRISE', ''),
+        }
+        if plan_name not in stripe_price_ids or not stripe_price_ids[plan_name]:
+            return jsonify({'error': 'Invalid plan'}), 400
+        user = db.get_user_by_email(flask.session['user_id'])
+        try:
+            session = _stripe.checkout.Session.create(
+                mode='subscription',
+                payment_method_types=['card'],
+                line_items=[{'price': stripe_price_ids[plan_name], 'quantity': 1}],
+                success_url=request.host_url + 'client/dashboard?payment=success',
+                cancel_url=request.host_url + 'client/pricing?payment=canceled',
+                client_reference_id=user['wallet_id'],
+                metadata={'plan': plan_name},
+            )
+            return jsonify({'checkout_url': session.url})
+        except Exception as e:
+            log_master(f"Stripe checkout error: {e}", type="ERROR")
+            return jsonify({'error': str(e)}), 500
+
+    @app.route('/api/billing/create-checkout-session', methods=['POST'])
+    def api_billing_create_checkout_session():
+        """Create Stripe checkout session with dynamic pricing (v1-compat)."""
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Unauthorized'}), 401
+        data = request.json or {}
+        plan_id = data.get('plan_id', 'pro')
+        plans = {
+            'pro': {'amount': 2900, 'name': 'Pro Plan - 50 GPU Hours @ $0.45/hr'},
+            'enterprise': {'amount': 19900, 'name': 'Enterprise Plan - 250 GPU Hours @ $0.35/hr'},
+        }
+        if plan_id not in plans:
+            return jsonify({'error': 'Invalid plan'}), 400
+        user = db.get_user_by_email(flask.session['user_id'])
+        try:
+            import stripe as _stripe
+            session = _stripe.checkout.Session.create(
+                payment_method_types=['card'],
+                line_items=[{
+                    'price_data': {
+                        'currency': 'usd',
+                        'product_data': {'name': plans[plan_id]['name']},
+                        'unit_amount': plans[plan_id]['amount'],
+                        'recurring': {'interval': 'month'},
+                    },
+                    'quantity': 1,
+                }],
+                mode='subscription',
+                success_url=request.host_url + 'client/dashboard?payment=success',
+                cancel_url=request.host_url + 'client/dashboard?payment=cancelled',
+                client_reference_id=user['wallet_id'],
+                metadata={'plan_id': plan_id, 'user_email': user['email']},
+            )
+            return jsonify({'id': session.id, 'url': session.url})
+        except Exception as e:
+            return jsonify({'error': str(e)}), 500
+
+    @app.route('/api/billing/subscription')
+    def api_billing_subscription():
+        """Get current user subscription (v1-compat)."""
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Unauthorized'}), 401
+        user = db.get_user_by_email(flask.session['user_id'])
+        if not user:
+            return jsonify({'error': 'User not found'}), 404
+        sub = db.get_user_subscription(user['wallet_id']) if hasattr(db, 'get_user_subscription') else None
+        if not sub and hasattr(db, 'get_plan_by_name') and hasattr(db, 'create_subscription'):
+            free_plan = db.get_plan_by_name('free')
+            if free_plan:
+                db.create_subscription(user['wallet_id'], free_plan['id'])
+                sub = db.get_user_subscription(user['wallet_id'])
+        return jsonify({'subscription': dict(sub) if sub else None})
+
+    @app.route('/api/billing/usage')
+    def api_billing_usage():
+        """Get GPU usage for current billing period (v1-compat)."""
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Unauthorized'}), 401
+        user = db.get_user_by_email(flask.session['user_id'])
+        sub = db.get_user_subscription(user['wallet_id']) if hasattr(db, 'get_user_subscription') else None
+        if not sub:
+            return jsonify({'hours_used': 0, 'hours_included': 0})
+        sub = dict(sub) if sub else {}
+        return jsonify({
+            'hours_used': sub.get('gpu_hours_used', 0),
+            'hours_included': sub.get('gpu_hours_included', 0),
+            'overage_rate': sub.get('price_per_extra_hour', 0),
+            'period_end': sub.get('current_period_end'),
+        })
+
+    @app.route('/api/client/billing/contact-sales', methods=['POST'])
+    def api_contact_sales():
+        """Enterprise sales inquiry (v1-compat)."""
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Not authenticated'}), 401
+        data = request.json or {}
+        company = data.get('company', '').strip()
+        email = data.get('email', '').strip()
+        gpu_hours = data.get('gpu_hours', '')
+        message = data.get('message', '').strip()
+        if not email:
+            return jsonify({'error': 'Email is required'}), 400
+        user = db.get_user_by_email(flask.session['user_id'])
+        wallet_id = user['wallet_id'] if user else 'unknown'
+        try:
+            with db.get_cursor(commit=True) as cur:
+                cur.execute(db._fix_query(
+                    "CREATE TABLE IF NOT EXISTS sales_inquiries "
+                    "(id INTEGER PRIMARY KEY AUTOINCREMENT, wallet_id TEXT, email TEXT, "
+                    "company TEXT, gpu_hours TEXT, message TEXT, created_at REAL, "
+                    "status TEXT DEFAULT 'new')"
+                ))
+                cur.execute(db._fix_query(
+                    "INSERT INTO sales_inquiries (wallet_id, email, company, gpu_hours, message, created_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)"
+                ), (wallet_id, email, company, gpu_hours, message, time.time()))
+        except Exception as e:
+            log_master(f"Sales inquiry DB error: {e}", type="ERROR")
+        log_master(f"Enterprise inquiry from {email} ({company}) - {gpu_hours} GPU hrs/mo")
+        return jsonify({'success': True, 'message': 'Inquiry received'})
+
+    @app.route('/api/client/billing/create-checkout-session', methods=['POST'])
+    def api_client_create_checkout_session():
+        """Create Stripe one-time payment checkout for credits (v1-compat)."""
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Not authenticated'}), 401
+        data = request.json or {}
+        amount = float(data.get('amount', 10))
+        try:
+            import stripe as _stripe
+            session = _stripe.checkout.Session.create(
+                payment_method_types=['card'],
+                line_items=[{
+                    'price_data': {
+                        'currency': 'usd',
+                        'product_data': {
+                            'name': 'Elysium Compute Credits',
+                            'description': 'Pay-per-use credits for AI Training',
+                        },
+                        'unit_amount': int(amount * 100),
+                    },
+                    'quantity': 1,
+                }],
+                mode='payment',
+                success_url=request.host_url + 'client/billing?session_id={CHECKOUT_SESSION_ID}',
+                cancel_url=request.host_url + 'client/billing',
+                client_reference_id=flask.session['user_id'],
+            )
+            return jsonify({'id': session.id})
+        except Exception as e:
+            log_master(f"Stripe checkout error: {e}", type="ERROR")
+            return jsonify({'error': str(e)}), 500
 
     # ──────────────────── Legacy SSR client billing page ────────────────────
 

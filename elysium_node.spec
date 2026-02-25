@@ -17,6 +17,12 @@ a = Analysis(
     datas=[
         ('elysium_config.json', '.'),
         ('els', 'els'),  # Include ELS library
+        ('images', 'images'),  # Logo and icons
+        ('elysium_app.py', '.'),
+        ('elysium_node.py', '.'),
+        ('elysium_runner.py', '.'),
+        ('elysium_crypto.py', '.'),
+        ('elysium_logging.py', '.'),
     ],
     hiddenimports=[
         'elysium_node',
@@ -71,6 +77,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon='images/elysium_icon.ico' if os.path.exists('images/elysium_icon.ico') else None,
-    version='file_version_info.txt' if os.path.exists('file_version_info.txt') else None,
+    icon='images/elysium_icon.ico',
+    version='file_version_info.txt',
 )

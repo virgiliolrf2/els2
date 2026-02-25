@@ -12,5 +12,13 @@ const sizes = {
 }
 
 export default function Spinner({ size = 'md', className = '' }: SpinnerProps) {
-  return <Loader2 className={`animate-spin text-brand-500 ${sizes[size]} ${className}`} />
+  return (
+    <div role="status" className={`relative ${sizes[size]} ${className}`}>
+      <Loader2 className={`animate-spin ${sizes[size]} text-brand-500`} />
+      <div className="absolute inset-0 animate-ping opacity-20">
+        <Loader2 className={`${sizes[size]} text-cyan-500`} />
+      </div>
+      <span className="sr-only">Loading...</span>
+    </div>
+  )
 }

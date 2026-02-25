@@ -189,21 +189,71 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
                 'wallet_id': wallet_id,
                 'model': data.get('model', 'TinyLlama/TinyLlama-1.1B-Chat-v1.0'),
                 'dataset': data.get('dataset'),
+                'hf_dataset_id': data.get('hf_dataset_id'),
+                'hf_dataset_config': data.get('dataset_config'),
+                'model_type': data.get('model_type', 'llm'),
                 'preset': data.get('preset', 'chatbot'),
-                'epochs': data.get('epochs', 1),
-                'batch_size': data.get('batch_size', 2),
-                'learning_rate': data.get('learning_rate', 2e-4),
+                'training_method': data.get('training_method', 'lora'),
+                'epochs': int(data.get('epochs', 1)),
+                'batch_size': int(data.get('batch_size', 2)),
+                'learning_rate': float(data.get('learning_rate', 2e-4)),
+                'max_steps': int(data.get('max_steps', 100)) if data.get('max_steps') else 100,
+                'optimizer': data.get('optimizer', 'adamw_8bit'),
+                'precision': data.get('precision', 'auto'),
+                'quantization': data.get('quantization', '4bit'),
+                'lora_r': int(data.get('lora_r', 16)),
+                'lora_alpha': int(data.get('lora_alpha', 32)),
+                'lora_dropout': float(data.get('lora_dropout', 0.05)),
+                'scheduler': data.get('scheduler', 'cosine'),
+                'gradient_accumulation': int(data.get('gradient_accumulation', 4)),
+                'max_seq_length': int(data.get('max_seq_length', 2048)),
+                'warmup_steps': int(data.get('warmup_steps', 0)),
+                'gradient_clipping': float(data.get('gradient_clipping', 1.0)),
+                'seed': int(data.get('seed', 42)),
+                'weight_decay': float(data.get('weight_decay', 0.01)),
+                'dpo_beta': float(data.get('dpo_beta')) if data.get('dpo_beta') else None,
+                'max_prompt_length': int(data.get('max_prompt_length')) if data.get('max_prompt_length') else None,
+                'privacy_level': data.get('privacy_level', 'standard'),
                 'status': 'QUEUED',
                 'progress': 0,
+                'step': 0,
+                'current_loss': None,
+                'current_lr': None,
+                'tokens_per_sec': None,
+                'estimated_cost': 0,
+                'created_at': time.time(),
                 'created': time.time(),
                 'logs': []
             }
 
             CLIENT_JOBS[job_id] = job
+
+            # Persist to DB with training_params
+            training_params = {k: v for k, v in data.items() if k not in ('model', 'dataset', 'preset', 'epochs', 'batch_size', 'learning_rate') and v is not None}
+            try:
+                db.create_client_job(
+                    job_id=job_id,
+                    wallet_id=wallet_id,
+                    model=job['model'],
+                    dataset=job.get('hf_dataset_id') or job.get('dataset', ''),
+                    preset=job.get('preset', 'chatbot'),
+                    epochs=job.get('epochs', 1),
+                    batch_size=job.get('batch_size', 2),
+                    learning_rate=job.get('learning_rate', 2e-4),
+                    training_params=training_params,
+                )
+                db.add_job_log(job_id, f"Job created: {job['model']} on {job.get('hf_dataset_id') or job.get('dataset', 'N/A')}")
+            except Exception as e:
+                log_master(f"DB persist error: {e}")
+
             log_master(f"API Job: {job_id} by {wallet_id[:8]}")
             return jsonify({'success': True, 'job': job})
 
         user_jobs = [j for j in CLIENT_JOBS.values() if j.get('wallet_id') == wallet_id]
+        # Ensure created_at on all jobs
+        for j in user_jobs:
+            if 'created_at' not in j:
+                j['created_at'] = j.get('created', 0)
         return jsonify({'jobs': user_jobs})
 
     @app.route('/api/v1/jobs/<job_id>', methods=['GET'])
@@ -214,12 +264,22 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
 
         CLIENT_JOBS = client_jobs_ref()
         job = CLIENT_JOBS.get(job_id)
+
+        # Fallback to DB if not in memory
         if not job:
-            return jsonify({'error': 'Job not found'}), 404
+            db_job = db.get_client_job(job_id)
+            if db_job:
+                job = dict(db_job)
+                CLIENT_JOBS[job_id] = job
+            else:
+                return jsonify({'error': 'Job not found'}), 404
 
         metrics = training_metrics_ref().get(job_id, [])
         job_response = job.copy()
         job_response['metrics'] = metrics[-50:]
+        # Ensure created_at field exists (frontend expects it)
+        if 'created_at' not in job_response:
+            job_response['created_at'] = job_response.get('created', time.time())
         return jsonify({'job': job_response})
 
     @app.route('/api/v1/jobs/<job_id>/download', methods=['GET'])
@@ -289,6 +349,14 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
         if not wallet_id:
             return jsonify({'error': 'Unauthorized'}), 401
         db.mark_notification_read(notif_id, wallet_id)
+        return jsonify({'success': True})
+
+    @app.route('/api/notifications/read-all', methods=['POST'])
+    def api_notifications_read_all():
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({'error': 'Unauthorized'}), 401
+        db.mark_all_notifications_read(wallet_id)
         return jsonify({'success': True})
 
     # --- WEBHOOKS ---

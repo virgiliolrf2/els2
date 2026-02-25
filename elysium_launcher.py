@@ -1,13 +1,20 @@
 """
 Elysium Launcher - Minimal Apple/Tesla Inspired Design
+Downloads and configures the entire environment automatically.
+Non-technical users: just double-click the .exe.
 """
 
 import os
 import sys
+import re
+import shutil
+import subprocess
 import threading
 import time
 import json
 import hashlib
+import zipfile
+import platform
 from pathlib import Path
 
 if getattr(sys, 'frozen', False):
@@ -19,8 +26,26 @@ sys.path.insert(0, str(EXEC_DIR))
 
 CONFIG_FILE = EXEC_DIR / "elysium_config.json"
 FIRST_RUN_FILE = EXEC_DIR / ".first_run_complete"
+RUNTIME_DIR = EXEC_DIR / "elysium_runtime"
 MASTER_URL_DEFAULT = "http://127.0.0.1:5000"
 LOGO_PATH = EXEC_DIR / "images" / "els_logo_cropped.png"
+
+# Same URLs as elysium_node.py — single source of truth
+PYTHON_EMBED_URL = "https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip"
+GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
+
+# Packages installed into the embedded runtime (NOT system Python)
+RUNTIME_PACKAGES = [
+    "pynvml",
+    "transformers",
+    "accelerate",
+    "datasets",
+    "peft",
+    "trl",
+    "requests",
+    "psutil",
+    "dill",
+]
 
 # Minimal color palette
 COLORS = {
@@ -32,6 +57,7 @@ COLORS = {
     'muted': '#86868B',
     'border': '#E5E5E5',
     'success': '#34C759',
+    'error': '#FF3B30',
 }
 
 
@@ -47,203 +73,41 @@ def save_config(config):
         json.dump(config, f, indent=2)
 
 
-# --- REAL INSTALLATION FUNCTIONS ---
+# ─── NVIDIA-SMI HELPER ──────────────────────────────────────────────
 
-REQUIRED_PACKAGES = [
-    "torch",
-    "transformers",
-    "accelerate",
-    "requests",
-    "Pillow",
-    "PyQt5",
-    "psutil",
-    "datasets",
-    "peft",
-]
-
-def check_package_installed(package):
-    """Check if a pip package is installed."""
-    import subprocess
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "show", package],
-            capture_output=True, text=True, timeout=10
-        )
-        return result.returncode == 0
-    except:
-        return False
-
-
-def install_package(package, callback=None):
-    """Install a pip package."""
-    import subprocess
-    
-    # Special case for torch with CUDA
-    if package == "torch":
-        # Detect CUDA version for proper PyTorch installation
-        cuda_ver = None
-        try:
-            result = subprocess.run(
-                ['nvidia-smi', '--query-gpu=driver_version', '--format=csv,noheader'],
-                capture_output=True, text=True, timeout=5
-            )
-            if result.returncode == 0:
-                # Get CUDA version from nvidia-smi
-                result2 = subprocess.run(['nvidia-smi'], capture_output=True, text=True, timeout=5)
-                if "CUDA Version:" in result2.stdout:
-                    for line in result2.stdout.split('\n'):
-                        if "CUDA Version:" in line:
-                            cuda_ver = line.split("CUDA Version:")[1].strip().split()[0]
-                            break
-        except:
-            pass
-        
-        # Choose the right CUDA version for PyTorch
-        if cuda_ver:
-            major = int(cuda_ver.split('.')[0])
-            if major >= 12:
-                index_url = "https://download.pytorch.org/whl/cu121"
-            elif major >= 11:
-                index_url = "https://download.pytorch.org/whl/cu118"
-            else:
-                index_url = "https://download.pytorch.org/whl/cu117"
-        else:
-            # Fallback to CPU version if no CUDA
-            index_url = "https://download.pytorch.org/whl/cpu"
-        
-        cmd = [sys.executable, "-m", "pip", "install", "torch", "torchvision", "torchaudio", "--index-url", index_url]
-    else:
-        cmd = [sys.executable, "-m", "pip", "install", package]
-    
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-        return result.returncode == 0
-    except Exception as e:
-        if callback:
-            callback(f"Erro ao instalar {package}: {e}")
-        return False
-
-
-def install_dependencies(progress_callback=None):
-    """Install all required packages."""
-    installed = 0
-    total = len(REQUIRED_PACKAGES)
-    
-    for i, pkg in enumerate(REQUIRED_PACKAGES):
-        if progress_callback:
-            progress_callback(f"Verificando {pkg}...", int((i / total) * 100))
-        
-        if not check_package_installed(pkg):
-            if progress_callback:
-                progress_callback(f"Instalando {pkg}...", int((i / total) * 100))
-            install_package(pkg)
-            installed += 1
-        
-    return installed
-
-
-def check_cuda():
-    """Check CUDA/NVIDIA installation."""
-    import subprocess
-    
-    cuda_info = {
-        "has_gpu": False,
-        "gpu_name": "Nenhuma GPU detectada",
-        "cuda_version": None,
-        "driver_version": None
-    }
-    
-    try:
-        result = subprocess.run(
-            ['nvidia-smi', '--query-gpu=name,driver_version', '--format=csv,noheader'],
-            capture_output=True, text=True, timeout=5
-        )
-        if result.returncode == 0:
-            parts = result.stdout.strip().split(',')
-            cuda_info["has_gpu"] = True
-            cuda_info["gpu_name"] = parts[0].strip()
-            cuda_info["driver_version"] = parts[1].strip() if len(parts) > 1 else "Unknown"
-        
-        # Check CUDA version
-        result2 = subprocess.run(
-            ['nvidia-smi', '--query-gpu=cuda_version', '--format=csv,noheader'],
-            capture_output=True, text=True, timeout=5
-        )
-        if result2.returncode == 0:
-            cuda_info["cuda_version"] = result2.stdout.strip()
-    except:
-        pass
-    
-    return cuda_info
-
-
-def create_shortcuts():
-    """Create Windows shortcuts for Desktop and Start Menu."""
-    shortcuts_created = []
-    
-    try:
-        import subprocess
-        
-        # Paths
-        app_path = str(EXEC_DIR / "elysium_app.py")
-        icon_path = str(LOGO_PATH) if LOGO_PATH.exists() else ""
-        python_exe = sys.executable
-        
-        # PowerShell commands to create shortcuts
-        desktop = Path.home() / "Desktop" / "Elysium.lnk"
-        start_menu = Path.home() / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Elysium.lnk"
-        
-        ps_script = f'''
-$WshShell = New-Object -ComObject WScript.Shell
-
-# Desktop shortcut
-$Shortcut = $WshShell.CreateShortcut("{desktop}")
-$Shortcut.TargetPath = "{python_exe}"
-$Shortcut.Arguments = '"{app_path}"'
-$Shortcut.WorkingDirectory = "{EXEC_DIR}"
-$Shortcut.Description = "Elysium Node - Compute Network"
-$Shortcut.Save()
-
-# Start Menu shortcut
-$Shortcut2 = $WshShell.CreateShortcut("{start_menu}")
-$Shortcut2.TargetPath = "{python_exe}"
-$Shortcut2.Arguments = '"{app_path}"'
-$Shortcut2.WorkingDirectory = "{EXEC_DIR}"
-$Shortcut2.Description = "Elysium Node - Compute Network"
-$Shortcut2.Save()
-'''
-        
-        result = subprocess.run(
-            ["powershell", "-Command", ps_script],
-            capture_output=True, text=True, timeout=30
-        )
-        
-        if desktop.exists():
-            shortcuts_created.append("Desktop")
-        if start_menu.exists():
-            shortcuts_created.append("Menu Iniciar")
-            
-    except Exception as e:
-        print(f"[SHORTCUT ERROR] {e}")
-    
-    return shortcuts_created
+def _find_nvidia_smi():
+    """Find nvidia-smi, checking common Windows paths."""
+    if shutil.which("nvidia-smi"):
+        return "nvidia-smi"
+    candidates = [
+        r"C:\Windows\System32\nvidia-smi.exe",
+        r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+        os.path.join(os.environ.get("ProgramFiles", ""), "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe"),
+    ]
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    return None
 
 
 def detect_gpu():
     """Detect GPU and estimate monthly earnings."""
     gpu_name = "CPU Only"
     estimate_min, estimate_max = 15, 40
-    
+
+    nvsmi = _find_nvidia_smi()
+    if not nvsmi:
+        return gpu_name, estimate_min, estimate_max
+
     try:
-        import subprocess
         result = subprocess.run(
-            ['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'],
+            [nvsmi, '--query-gpu=name', '--format=csv,noheader'],
             capture_output=True, text=True, timeout=5
         )
         if result.returncode == 0:
             gpu_name = result.stdout.strip().split('\n')[0]
             gpu = gpu_name.upper()
-            
+
             if any(x in gpu for x in ['H100', 'H200', 'B100']):
                 estimate_min, estimate_max = 2500, 4500
             elif any(x in gpu for x in ['A100', 'A6000', 'L40']):
@@ -264,30 +128,299 @@ def detect_gpu():
             elif any(x in gpu for x in ['7900', 'RX 79']): estimate_min, estimate_max = 400, 750
             elif any(x in gpu for x in ['7800', '7700']): estimate_min, estimate_max = 200, 400
             else: estimate_min, estimate_max = 40, 100
-    except:
+    except Exception:
         pass
-    
+
     return gpu_name, estimate_min, estimate_max
 
+
+def check_cuda():
+    """Check CUDA/NVIDIA installation details."""
+    cuda_info = {
+        "has_gpu": False,
+        "gpu_name": "Nenhuma GPU detectada",
+        "cuda_version": None,
+        "driver_version": None
+    }
+
+    nvsmi = _find_nvidia_smi()
+    if not nvsmi:
+        return cuda_info
+
+    try:
+        result = subprocess.run(
+            [nvsmi, '--query-gpu=name,driver_version', '--format=csv,noheader'],
+            capture_output=True, text=True, timeout=5
+        )
+        if result.returncode == 0:
+            parts = result.stdout.strip().split(',')
+            cuda_info["has_gpu"] = True
+            cuda_info["gpu_name"] = parts[0].strip()
+            cuda_info["driver_version"] = parts[1].strip() if len(parts) > 1 else "Unknown"
+
+        result2 = subprocess.run(
+            [nvsmi], capture_output=True, text=True, timeout=5
+        )
+        if result2.returncode == 0:
+            match = re.search(r'CUDA Version:\s*([\d.]+)', result2.stdout)
+            if match:
+                cuda_info["cuda_version"] = match.group(1)
+    except Exception:
+        pass
+
+    return cuda_info
+
+
+# ─── EMBEDDED RUNTIME SETUP ─────────────────────────────────────────
+# This is the core installer. Downloads Python embeddable → pip → PyTorch → deps
+# all into RUNTIME_DIR. The elysium_node.py RuntimeManager will find it ready.
+
+def _download_file(url, dest_path, progress_cb=None, retries=3):
+    """Download with retry, progress callback, and cleanup on failure."""
+    import requests as req
+
+    for attempt in range(1, retries + 1):
+        try:
+            if progress_cb:
+                progress_cb(f"Baixando {Path(dest_path).name}...")
+            with req.get(url, stream=True, timeout=30) as r:
+                r.raise_for_status()
+                total = int(r.headers.get('content-length', 0))
+                downloaded = 0
+                with open(dest_path, 'wb') as f:
+                    for chunk in r.iter_content(chunk_size=65536):
+                        f.write(chunk)
+                        downloaded += len(chunk)
+                        if total > 0 and progress_cb:
+                            pct = int(downloaded / total * 100)
+                            mb_done = downloaded // (1024 * 1024)
+                            mb_total = total // (1024 * 1024)
+                            progress_cb(f"Baixando {Path(dest_path).name}... {pct}% ({mb_done}/{mb_total} MB)")
+            return True
+        except Exception as e:
+            if os.path.exists(dest_path):
+                try: os.remove(dest_path)
+                except OSError: pass
+            if attempt == retries:
+                raise
+            time.sleep(2 * attempt)
+    return False
+
+
+def _detect_cuda_version():
+    """Detect CUDA version string for PyTorch index URL selection."""
+    nvsmi = _find_nvidia_smi()
+    if not nvsmi:
+        return None
+
+    try:
+        result = subprocess.run([nvsmi], capture_output=True, text=True, timeout=10)
+        if result.returncode != 0:
+            return None
+        match = re.search(r'CUDA Version:\s*(\d+)\.(\d+)', result.stdout)
+        if not match:
+            return None
+
+        major = int(match.group(1))
+        minor = int(match.group(2))
+
+        if major >= 12 and minor >= 8:
+            return "cu128"   # Blackwell (RTX 50xx)
+        elif major >= 12 and minor >= 4:
+            return "cu124"   # Ada Lovelace (RTX 40xx)
+        elif major >= 12:
+            return "cu121"   # Ampere (RTX 30xx)
+        elif major >= 11 and minor >= 8:
+            return "cu118"   # Turing (RTX 20xx)
+        else:
+            return "cu118"   # Safe fallback
+    except Exception:
+        return None
+
+
+def setup_embedded_runtime(progress_cb=None):
+    """
+    Full runtime setup for Windows — called by the GUI installer.
+    Downloads Python embeddable, installs pip, PyTorch (CUDA or CPU), and ML deps.
+    Returns (success: bool, python_exe: str, error: str|None).
+    """
+    if platform.system() != "Windows":
+        return True, sys.executable, None
+
+    python_exe = RUNTIME_DIR / "python.exe"
+
+    # Already set up?
+    setup_marker = RUNTIME_DIR / ".setup_complete"
+    if python_exe.exists() and setup_marker.exists():
+        if progress_cb: progress_cb("Runtime ja configurado")
+        return True, str(python_exe), None
+
+    # Clean up any previous failed attempt
+    if RUNTIME_DIR.exists() and not setup_marker.exists():
+        shutil.rmtree(RUNTIME_DIR, ignore_errors=True)
+
+    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+
+    try:
+        # Step 1: Download Python embeddable zip
+        if progress_cb: progress_cb("Baixando Python embarcado...")
+        zip_path = RUNTIME_DIR / "python.zip"
+        _download_file(PYTHON_EMBED_URL, zip_path, progress_cb)
+
+        if progress_cb: progress_cb("Extraindo Python...")
+        with zipfile.ZipFile(zip_path, 'r') as zf:
+            zf.extractall(RUNTIME_DIR)
+        os.remove(zip_path)
+
+        # Step 2: Enable 'import site' in ._pth (required for pip)
+        for pth in RUNTIME_DIR.glob("*._pth"):
+            content = pth.read_text()
+            if "#import site" in content:
+                pth.write_text(content.replace("#import site", "import site"))
+            break
+
+        # Step 3: Install pip
+        if progress_cb: progress_cb("Instalando pip...")
+        get_pip = RUNTIME_DIR / "get-pip.py"
+        _download_file(GET_PIP_URL, get_pip, progress_cb)
+        result = subprocess.run(
+            [str(python_exe), str(get_pip)],
+            capture_output=True, text=True, timeout=120
+        )
+        if result.returncode != 0:
+            return False, None, f"pip install failed: {result.stderr[-300:]}"
+
+        # Step 4: Detect GPU and install PyTorch
+        cuda_tag = _detect_cuda_version()
+        if cuda_tag:
+            if progress_cb: progress_cb(f"Instalando PyTorch CUDA ({cuda_tag})... isso pode levar alguns minutos")
+            torch_cmd = [
+                str(python_exe), "-m", "pip", "install",
+                "torch", "torchvision", "torchaudio",
+                "--index-url", f"https://download.pytorch.org/whl/{cuda_tag}"
+            ]
+        else:
+            if progress_cb: progress_cb("Instalando PyTorch CPU...")
+            torch_cmd = [
+                str(python_exe), "-m", "pip", "install",
+                "torch", "torchvision", "torchaudio",
+                "--index-url", "https://download.pytorch.org/whl/cpu"
+            ]
+
+        result = subprocess.run(torch_cmd, capture_output=True, text=True, timeout=900)
+        if result.returncode != 0:
+            # If CUDA failed, try CPU as fallback
+            if cuda_tag:
+                if progress_cb: progress_cb("CUDA falhou, instalando PyTorch CPU...")
+                cpu_cmd = [
+                    str(python_exe), "-m", "pip", "install",
+                    "torch", "torchvision", "torchaudio",
+                    "--index-url", "https://download.pytorch.org/whl/cpu"
+                ]
+                result = subprocess.run(cpu_cmd, capture_output=True, text=True, timeout=600)
+                if result.returncode != 0:
+                    return False, None, f"PyTorch install failed: {result.stderr[-300:]}"
+            else:
+                return False, None, f"PyTorch install failed: {result.stderr[-300:]}"
+
+        # Step 5: Install remaining ML packages
+        if progress_cb: progress_cb("Instalando dependencias ML...")
+        for pkg in RUNTIME_PACKAGES:
+            if progress_cb: progress_cb(f"Instalando {pkg}...")
+            subprocess.run(
+                [str(python_exe), "-m", "pip", "install", pkg],
+                capture_output=True, timeout=300
+            )
+
+        # Step 6: Mark as complete so node's RuntimeManager skips setup
+        setup_marker.touch()
+
+        if progress_cb: progress_cb("Runtime pronto!")
+        return True, str(python_exe), None
+
+    except Exception as e:
+        # Clean up broken install
+        if RUNTIME_DIR.exists():
+            marker = RUNTIME_DIR / ".setup_complete"
+            if not marker.exists():
+                shutil.rmtree(RUNTIME_DIR, ignore_errors=True)
+        return False, None, str(e)
+
+
+# ─── SHORTCUTS ───────────────────────────────────────────────────────
+
+def create_shortcuts():
+    """Create Windows shortcuts for Desktop and Start Menu."""
+    shortcuts_created = []
+
+    try:
+        # In frozen mode, the shortcut should point to the .exe directly
+        if getattr(sys, 'frozen', False):
+            target_path = str(Path(sys.executable))
+            arguments = ""
+        else:
+            target_path = sys.executable
+            arguments = f'"{EXEC_DIR / "elysium_launcher.py"}"'
+
+        icon_path = str(LOGO_PATH) if LOGO_PATH.exists() else ""
+
+        desktop = Path.home() / "Desktop" / "Elysium.lnk"
+        start_menu = Path.home() / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Elysium.lnk"
+
+        # Escape backslashes for PowerShell
+        ps_script = f'''
+$WshShell = New-Object -ComObject WScript.Shell
+
+$Shortcut = $WshShell.CreateShortcut("{desktop}")
+$Shortcut.TargetPath = "{target_path}"
+$Shortcut.Arguments = '{arguments}'
+$Shortcut.WorkingDirectory = "{EXEC_DIR}"
+$Shortcut.Description = "Elysium Node - Compute Network"
+$Shortcut.Save()
+
+$Shortcut2 = $WshShell.CreateShortcut("{start_menu}")
+$Shortcut2.TargetPath = "{target_path}"
+$Shortcut2.Arguments = '{arguments}'
+$Shortcut2.WorkingDirectory = "{EXEC_DIR}"
+$Shortcut2.Description = "Elysium Node - Compute Network"
+$Shortcut2.Save()
+'''
+        subprocess.run(
+            ["powershell", "-Command", ps_script],
+            capture_output=True, text=True, timeout=30
+        )
+
+        if desktop.exists():
+            shortcuts_created.append("Desktop")
+        if start_menu.exists():
+            shortcuts_created.append("Menu Iniciar")
+
+    except Exception as e:
+        print(f"[SHORTCUT ERROR] {e}")
+
+    return shortcuts_created
+
+
+# ─── GUI INSTALLER ───────────────────────────────────────────────────
 
 class Installer:
     def __init__(self):
         import tkinter as tk
-        
-        # IMPORTANT: Set Windows AppUserModelID FIRST for taskbar icon
+
+        # Set Windows AppUserModelID for taskbar icon
         try:
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Elysium.Launcher.1.0")
-        except:
+        except Exception:
             pass
-        
+
         self.root = tk.Tk()
         self.root.title("Elysium")
-        self.root.geometry("460x600")
+        self.root.geometry("460x640")
         self.root.configure(bg=COLORS['bg'])
         self.root.resizable(False, False)
         self.root.eval('tk::PlaceWindow . center')
-        
+
         # Set icon
         self.logo = None
         self.icon = None
@@ -298,36 +431,36 @@ class Installer:
                 self.logo = ImageTk.PhotoImage(img.resize((50, 50), Image.Resampling.LANCZOS))
                 self.icon = ImageTk.PhotoImage(img.resize((32, 32), Image.Resampling.LANCZOS))
                 self.root.iconphoto(True, self.icon)
-            except:
+            except Exception:
                 pass
-        
+
         self.gpu_name, self.est_min, self.est_max = detect_gpu()
         self.email = tk.StringVar()
         self.password = tk.StringVar()
         self.step = 0
         self.result = {"accepted": False}
-        
+
         self.content = tk.Frame(self.root, bg=COLORS['bg'])
         self.content.pack(fill='both', expand=True, padx=45, pady=35)
-        
+
         self._show(0)
-    
+
     def _clear(self):
         for w in self.content.winfo_children():
             w.destroy()
-    
+
     def _show(self, step):
         self.step = step
         self._clear()
-        
+
         if step == 0: self._welcome()
         elif step == 1: self._features()
         elif step == 2: self._signup()
         elif step == 3: self._setup()
-    
+
     def _btn(self, parent, text, cmd, primary=True, **kw):
         import tkinter as tk
-        
+
         if primary:
             b = tk.Button(parent, text=text, command=cmd,
                 font=("Segoe UI", 12, "bold"), bg=COLORS['primary'], fg='white',
@@ -341,367 +474,523 @@ class Installer:
                 activebackground=COLORS['bg'], relief='flat', cursor='hand2',
                 bd=0, highlightthickness=0, **kw)
         return b
-    
+
     def _welcome(self):
         import tkinter as tk
-        
-        # Logo + Title
+
         if self.logo:
             tk.Label(self.content, image=self.logo, bg=COLORS['bg']).pack(pady=(20, 10))
-        
+
         tk.Label(self.content, text="Elysium",
             font=("Segoe UI", 26, "bold"), bg=COLORS['bg'], fg=COLORS['text']
         ).pack()
-        
-        tk.Label(self.content, text="Seu computador trabalhando para você.",
+
+        tk.Label(self.content, text="Seu computador trabalhando para voce.",
             font=("Segoe UI", 11), bg=COLORS['bg'], fg=COLORS['muted']
         ).pack(pady=(5, 25))
-        
+
         # GPU Card
         card = tk.Frame(self.content, bg=COLORS['card'], padx=22, pady=16)
         card.pack(fill='x', pady=(0, 10))
-        
+
         tk.Label(card, text="HARDWARE DETECTADO", font=("Segoe UI", 8),
             bg=COLORS['card'], fg=COLORS['muted']).pack(anchor='w')
         tk.Label(card, text=self.gpu_name, font=("Segoe UI", 12, "bold"),
             bg=COLORS['card'], fg=COLORS['text']).pack(anchor='w', pady=(3, 0))
-        
+
         # Earnings Card
         card2 = tk.Frame(self.content, bg=COLORS['card'], padx=22, pady=16)
         card2.pack(fill='x')
-        
+
         tk.Label(card2, text="ESTIMATIVA MENSAL", font=("Segoe UI", 8),
             bg=COLORS['card'], fg=COLORS['muted']).pack(anchor='w')
-        tk.Label(card2, text=f"R$ {self.est_min} – {self.est_max}",
+        tk.Label(card2, text=f"R$ {self.est_min} - {self.est_max}",
             font=("Segoe UI", 22, "bold"), bg=COLORS['card'], fg=COLORS['success']
         ).pack(anchor='w', pady=(3, 0))
-        
-        self._btn(self.content, "Começar", lambda: self._show(1), pady=14).pack(fill='x', pady=(35, 0))
-    
+
+        self._btn(self.content, "Comecar", lambda: self._show(1), pady=14).pack(fill='x', pady=(35, 0))
+
     def _features(self):
         import tkinter as tk
-        
+
         tk.Label(self.content, text="Como funciona",
             font=("Segoe UI", 22, "bold"), bg=COLORS['bg'], fg=COLORS['text']
         ).pack(pady=(15, 25))
-        
+
         steps = [
-            ("1", "Processamento distribuído", "Usamos sua GPU/CPU para treinar modelos de IA"),
-            ("2", "Ganhos automáticos", "Pagamentos semanais via PIX ou crypto"),
+            ("1", "Processamento distribuido", "Usamos sua GPU/CPU para treinar modelos de IA"),
+            ("2", "Ganhos automaticos", "Pagamentos semanais via PIX ou crypto"),
             ("3", "Seguro e leve", "Roda em segundo plano sem afetar seu uso"),
         ]
-        
+
         for num, title, desc in steps:
             row = tk.Frame(self.content, bg=COLORS['card'], padx=18, pady=14)
             row.pack(fill='x', pady=5)
-            
-            # Number badge
+
             badge = tk.Label(row, text=num, font=("Segoe UI", 11, "bold"),
                 bg=COLORS['primary'], fg='white', width=2, height=1)
             badge.pack(side='left', padx=(0, 12))
-            
-            # Text
+
             txt = tk.Frame(row, bg=COLORS['card'])
             txt.pack(side='left', fill='x', expand=True)
-            
+
             tk.Label(txt, text=title, font=("Segoe UI", 11, "bold"),
                 bg=COLORS['card'], fg=COLORS['text'], anchor='w').pack(anchor='w')
             tk.Label(txt, text=desc, font=("Segoe UI", 10),
                 bg=COLORS['card'], fg=COLORS['muted'], anchor='w').pack(anchor='w')
-        
+
         btns = tk.Frame(self.content, bg=COLORS['bg'])
         btns.pack(pady=(30, 0))
-        
+
         self._btn(btns, "Voltar", lambda: self._show(0), primary=False).pack(side='left', padx=8)
         self._btn(btns, "Continuar", lambda: self._show(2), pady=12, padx=35).pack(side='left', padx=8)
-    
+
     def _signup(self):
         import tkinter as tk
         from tkinter import messagebox
-        
+
         if self.logo:
             tk.Label(self.content, image=self.logo, bg=COLORS['bg']).pack(pady=(10, 12))
-        
+
         tk.Label(self.content, text="Criar conta",
             font=("Segoe UI", 22, "bold"), bg=COLORS['bg'], fg=COLORS['text']
         ).pack()
-        
+
         tk.Label(self.content, text="Preencha os campos abaixo",
             font=("Segoe UI", 10), bg=COLORS['bg'], fg=COLORS['muted']
         ).pack(pady=(5, 18))
-        
-        # Email label
+
         tk.Label(self.content, text="Email", font=("Segoe UI", 10, "bold"),
             bg=COLORS['bg'], fg=COLORS['text']).pack(anchor='w', pady=(0, 5))
-        
-        # Email input
+
         inp = tk.Frame(self.content, bg=COLORS['border'], padx=2, pady=2)
         inp.pack(fill='x')
-        
+
         entry = tk.Entry(inp, textvariable=self.email, font=("Segoe UI", 13),
             bg='white', fg=COLORS['text'], relief='flat', insertbackground=COLORS['primary'],
             highlightthickness=0, bd=0)
         entry.pack(fill='x', ipady=12, ipadx=14)
         entry.focus()
-        
-        # Password input
+
         tk.Label(self.content, text="Senha", font=("Segoe UI", 10, "bold"),
             bg=COLORS['bg'], fg=COLORS['text']).pack(anchor='w', pady=(15, 5))
-        
+
         inp2 = tk.Frame(self.content, bg=COLORS['border'], padx=2, pady=2)
         inp2.pack(fill='x')
-        
+
         pwd_entry = tk.Entry(inp2, textvariable=self.password, font=("Segoe UI", 13),
             bg='white', fg=COLORS['text'], relief='flat', insertbackground=COLORS['primary'],
-            show="●", highlightthickness=0, bd=0)
+            show="*", highlightthickness=0, bd=0)
         pwd_entry.pack(fill='x', ipady=12, ipadx=14)
-        
-        # Password hint
-        tk.Label(self.content, text="Mínimo 8 caracteres, 1 maiúscula, 1 número",
+
+        tk.Label(self.content, text="Minimo 8 caracteres, 1 maiuscula, 1 numero",
             font=("Segoe UI", 9), bg=COLORS['bg'], fg=COLORS['muted']).pack(anchor='w', pady=(3, 0))
-        
+
         def validate_password(pwd):
             if len(pwd) < 8:
-                return False, "Senha deve ter no mínimo 8 caracteres"
+                return False, "Senha deve ter no minimo 8 caracteres"
             if not any(c.isupper() for c in pwd):
-                return False, "Senha deve ter pelo menos 1 letra maiúscula"
+                return False, "Senha deve ter pelo menos 1 letra maiuscula"
             if not any(c.islower() for c in pwd):
-                return False, "Senha deve ter pelo menos 1 letra minúscula"
+                return False, "Senha deve ter pelo menos 1 letra minuscula"
             if not any(c.isdigit() for c in pwd):
-                return False, "Senha deve ter pelo menos 1 número"
+                return False, "Senha deve ter pelo menos 1 numero"
             return True, ""
-        
+
         def submit():
             email = self.email.get().strip()
             pwd = self.password.get()
-            
+
             if not email or '@' not in email:
-                messagebox.showerror("Erro", "Email inválido")
+                messagebox.showerror("Erro", "Email invalido")
                 return
-            
+
             valid, msg = validate_password(pwd)
             if not valid:
-                messagebox.showerror("Senha inválida", msg)
+                messagebox.showerror("Senha invalida", msg)
                 return
-            
+
             self.result['email'] = email
             self.result['password'] = pwd
             self._show(3)
-        
+
         self._btn(self.content, "Criar conta", submit, pady=13).pack(fill='x', pady=(20, 0))
         self._btn(self.content, "Voltar", lambda: self._show(1), primary=False).pack(pady=(10, 0))
-    
+
     def _setup(self):
         import tkinter as tk
-        
+
         tk.Label(self.content, text="Instalando...",
             font=("Segoe UI", 22, "bold"), bg=COLORS['bg'], fg=COLORS['text']
-        ).pack(pady=(25, 15))
-        
-        tk.Label(self.content, text="Isso pode levar alguns minutos",
-            font=("Segoe UI", 10), bg=COLORS['bg'], fg=COLORS['muted']
-        ).pack(pady=(0, 20))
-        
-        # Progress
+        ).pack(pady=(15, 10))
+
+        tk.Label(self.content, text="Configurando o ambiente automaticamente.\n"
+            "Isso pode levar alguns minutos na primeira vez.",
+            font=("Segoe UI", 10), bg=COLORS['bg'], fg=COLORS['muted'],
+            justify='center'
+        ).pack(pady=(0, 15))
+
+        # Progress bar
         prog_bg = tk.Frame(self.content, bg=COLORS['border'], height=6)
         prog_bg.pack(fill='x', padx=15)
         prog_bg.pack_propagate(False)
-        
+
         self.prog = tk.Frame(prog_bg, bg=COLORS['primary'], width=0)
         self.prog.pack(side='left', fill='y')
-        
+
         self.status = tk.Label(self.content, text="Preparando...",
-            font=("Segoe UI", 10), bg=COLORS['bg'], fg=COLORS['muted'])
-        self.status.pack(pady=(15, 15))
-        
+            font=("Segoe UI", 10), bg=COLORS['bg'], fg=COLORS['muted'],
+            wraplength=350, justify='center')
+        self.status.pack(pady=(12, 12))
+
         # Installation steps
         self.checks = [
             "Criando conta",
-            "Verificando dependências", 
-            "Instalando pacotes",
-            "Verificando GPU/CUDA",
+            "Baixando Python embarcado",
+            "Instalando pip",
+            "Detectando GPU/CUDA",
+            "Instalando PyTorch",
+            "Instalando dependencias ML",
             "Conectando ao servidor",
             "Criando atalhos"
         ]
         self.check_lbls = []
-        
+
         for t in self.checks:
             lbl = tk.Label(self.content, text=f"○  {t}",
                 font=("Segoe UI", 10), bg=COLORS['bg'], fg=COLORS['muted'], anchor='w')
-            lbl.pack(anchor='w', padx=25, pady=2)
+            lbl.pack(anchor='w', padx=25, pady=1)
             self.check_lbls.append(lbl)
-        
+
         self.root.after(400, self._run_setup)
-    
+
     def _run_setup(self):
         import requests
-        
+
+        def progress_cb(msg):
+            """Called from background thread to update status text."""
+            self.root.after(0, lambda: self.status.config(text=msg))
+
         def work():
             email = self.result.get('email', '')
             password = self.result.get('password', '')
-            
-            # Step 0: Create account
-            self._upd(0, 5, "Criando conta...")
+
+            # Step 0: Create account identity
+            self._upd(0, 3, "Criando conta...")
             import uuid
             seed = hashlib.sha256(f"elysium:{email}:{uuid.getnode()}".encode()).hexdigest()
             wallet = f"ELY_{seed[:32]}"
             password_hash = hashlib.sha256(password.encode()).hexdigest()
             time.sleep(0.3)
-            
-            # Step 1: Check dependencies
-            self._upd(1, 15, "Verificando dependências...")
-            missing = []
-            for pkg in REQUIRED_PACKAGES:
-                if not check_package_installed(pkg):
-                    missing.append(pkg)
-            
-            # Step 2: Install missing packages
-            if missing:
-                total_missing = len(missing)
-                for i, pkg in enumerate(missing):
-                    pct = 15 + int((i / total_missing) * 50)
-                    self._upd(2, pct, f"Instalando {pkg}...")
-                    install_package(pkg)
+
+            # Step 1: Download Python embeddable
+            self._upd(1, 8, "Baixando Python embarcado...")
+            python_exe = RUNTIME_DIR / "python.exe"
+            setup_marker = RUNTIME_DIR / ".setup_complete"
+
+            # Skip runtime setup if already done (re-run scenario)
+            if python_exe.exists() and setup_marker.exists():
+                self._upd(1, 8, "Python ja instalado")
+                self._upd(2, 15, "pip ja instalado")
+                self._upd(3, 20, "GPU ja detectada")
+                self._upd(4, 55, "PyTorch ja instalado")
+                self._upd(5, 70, "Dependencias ja instaladas")
+                time.sleep(0.5)
             else:
-                self._upd(2, 65, "Pacotes já instalados")
+                # Clean up any previous failed attempt
+                if RUNTIME_DIR.exists() and not setup_marker.exists():
+                    shutil.rmtree(RUNTIME_DIR, ignore_errors=True)
+                RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+
+                try:
+                    # Download and extract Python embed
+                    zip_path = RUNTIME_DIR / "python.zip"
+                    _download_file(PYTHON_EMBED_URL, zip_path, progress_cb)
+                    progress_cb("Extraindo Python...")
+                    with zipfile.ZipFile(zip_path, 'r') as zf:
+                        zf.extractall(RUNTIME_DIR)
+                    os.remove(zip_path)
+
+                    # Enable import site in ._pth
+                    for pth in RUNTIME_DIR.glob("*._pth"):
+                        content = pth.read_text()
+                        if "#import site" in content:
+                            pth.write_text(content.replace("#import site", "import site"))
+                        break
+
+                    self._upd(1, 12, "Python embarcado instalado")
+
+                except Exception as e:
+                    self._upd_error(1, f"Falha ao baixar Python: {e}")
+                    return
+
+                # Step 2: Install pip
+                self._upd(2, 15, "Instalando pip...")
+                try:
+                    get_pip = RUNTIME_DIR / "get-pip.py"
+                    _download_file(GET_PIP_URL, get_pip, progress_cb)
+                    result = subprocess.run(
+                        [str(python_exe), str(get_pip)],
+                        capture_output=True, text=True, timeout=120
+                    )
+                    if result.returncode != 0:
+                        self._upd_error(2, "Falha ao instalar pip")
+                        return
+                    self._upd(2, 18, "pip instalado")
+                except Exception as e:
+                    self._upd_error(2, f"Falha ao instalar pip: {e}")
+                    return
+
+                # Step 3: Detect GPU/CUDA
+                self._upd(3, 20, "Detectando GPU/CUDA...")
+                cuda_tag = _detect_cuda_version()
+                cuda_info = check_cuda()
+                if cuda_info["has_gpu"]:
+                    self._upd(3, 22, f"GPU detectada: {cuda_info['gpu_name']}")
+                else:
+                    self._upd(3, 22, "Nenhuma GPU NVIDIA detectada (usando CPU)")
                 time.sleep(0.3)
-            
-            # Step 3: Check CUDA
-            self._upd(3, 70, "Verificando GPU/CUDA...")
-            cuda_info = check_cuda()
-            time.sleep(0.3)
-            
-            # Step 4: Connect to server
-            self._upd(4, 80, "Conectando ao servidor...")
+
+                # Step 4: Install PyTorch
+                self._upd(4, 25, "Instalando PyTorch...")
+                try:
+                    if cuda_tag:
+                        progress_cb(f"Instalando PyTorch CUDA ({cuda_tag})... pode levar alguns minutos")
+                        torch_cmd = [
+                            str(python_exe), "-m", "pip", "install",
+                            "torch", "torchvision", "torchaudio",
+                            "--index-url", f"https://download.pytorch.org/whl/{cuda_tag}"
+                        ]
+                    else:
+                        progress_cb("Instalando PyTorch CPU...")
+                        torch_cmd = [
+                            str(python_exe), "-m", "pip", "install",
+                            "torch", "torchvision", "torchaudio",
+                            "--index-url", "https://download.pytorch.org/whl/cpu"
+                        ]
+
+                    result = subprocess.run(torch_cmd, capture_output=True, text=True, timeout=900)
+
+                    if result.returncode != 0 and cuda_tag:
+                        # CUDA failed, try CPU fallback
+                        progress_cb("CUDA falhou, tentando PyTorch CPU...")
+                        cpu_cmd = [
+                            str(python_exe), "-m", "pip", "install",
+                            "torch", "torchvision", "torchaudio",
+                            "--index-url", "https://download.pytorch.org/whl/cpu"
+                        ]
+                        result = subprocess.run(cpu_cmd, capture_output=True, text=True, timeout=600)
+
+                    if result.returncode != 0:
+                        self._upd_error(4, "Falha ao instalar PyTorch")
+                        return
+
+                    self._upd(4, 55, "PyTorch instalado")
+                except Exception as e:
+                    self._upd_error(4, f"Falha ao instalar PyTorch: {e}")
+                    return
+
+                # Step 5: Install ML dependencies
+                self._upd(5, 58, "Instalando dependencias ML...")
+                total_pkgs = len(RUNTIME_PACKAGES)
+                for i, pkg in enumerate(RUNTIME_PACKAGES):
+                    pct = 58 + int((i / total_pkgs) * 17)
+                    progress_cb(f"Instalando {pkg}...")
+                    self._upd(5, pct, f"Instalando {pkg}...")
+                    subprocess.run(
+                        [str(python_exe), "-m", "pip", "install", pkg],
+                        capture_output=True, timeout=300
+                    )
+
+                # Mark setup complete — node's RuntimeManager will skip setup
+                setup_marker.touch()
+                self._upd(5, 75, "Dependencias instaladas")
+
+            # Step 6: Connect to server
+            self._upd(6, 78, "Conectando ao servidor...")
             try:
                 requests.post(f"{MASTER_URL_DEFAULT}/api/auth/auto_register",
                     json={
-                        "email": email, 
+                        "email": email,
                         "wallet_id": wallet,
                         "password_hash": password_hash,
-                        "gpu": cuda_info.get("gpu_name", "Unknown")
+                        "gpu": cuda_info.get("gpu_name", self.gpu_name) if 'cuda_info' in dir() else self.gpu_name
                     }, timeout=5)
-            except: pass
+            except Exception:
+                pass  # Server might not be running yet, that's OK
+            self._upd(6, 85, "Servidor notificado")
             time.sleep(0.3)
-            
-            # Step 5: Create shortcuts
-            self._upd(5, 90, "Criando atalhos...")
+
+            # Step 7: Create shortcuts
+            self._upd(7, 88, "Criando atalhos...")
             shortcuts = create_shortcuts()
+            self._upd(7, 95, "Atalhos criados")
             time.sleep(0.3)
-            
-            # Done
-            self._upd(6, 100, "Instalação completa!")
-            
+
+            # Done!
+            self._upd(8, 100, "Instalacao completa!")
+
+            # Check CUDA info for config
+            _cuda_info = check_cuda()
+
             save_config({
-                "email": email, 
+                "email": email,
                 "user_email": email,
-                "wallet_id": wallet, 
+                "wallet_id": wallet,
                 "password_hash": password_hash,
                 "master_url": MASTER_URL_DEFAULT,
-                "setup_complete": True, 
-                "gpu": cuda_info.get("gpu_name", self.gpu_name),
-                "cuda_version": cuda_info.get("cuda_version"),
-                "shortcuts_created": shortcuts
+                "setup_complete": True,
+                "gpu": _cuda_info.get("gpu_name", self.gpu_name),
+                "cuda_version": _cuda_info.get("cuda_version"),
+                "shortcuts_created": shortcuts,
+                "runtime_dir": str(RUNTIME_DIR),
             })
             FIRST_RUN_FILE.touch()
-            
+
             self.result['accepted'] = True
             self.result['wallet_id'] = wallet
-            
+
             self.root.after(800, self._success)
-        
+
         threading.Thread(target=work, daemon=True).start()
-    
+
     def _upd(self, step, pct, msg):
+        """Update progress bar and step checkmarks on the GUI thread."""
         def u():
             self.prog.config(width=int(pct / 100 * 330))
-            self.status.config(text=msg)
+            self.status.config(text=msg, fg=COLORS['muted'])
             for i, l in enumerate(self.check_lbls):
-                if i < step: l.config(text=f"✓  {self.checks[i]}", fg=COLORS['success'])
-                elif i == step: l.config(text=f"●  {self.checks[i]}", fg=COLORS['primary'])
+                if i < step:
+                    l.config(text=f"✓  {self.checks[i]}", fg=COLORS['success'])
+                elif i == step:
+                    l.config(text=f"●  {self.checks[i]}", fg=COLORS['primary'])
         self.root.after(0, u)
-    
+
+    def _upd_error(self, step, msg):
+        """Show error state on a step."""
+        def u():
+            self.status.config(text=msg, fg=COLORS['error'])
+            if step < len(self.check_lbls):
+                self.check_lbls[step].config(
+                    text=f"✗  {self.checks[step]}",
+                    fg=COLORS['error']
+                )
+        self.root.after(0, u)
+
     def _success(self):
         import tkinter as tk
-        
+
         self._clear()
-        
+
         tk.Label(self.content, text="✓", font=("Segoe UI", 44, "bold"),
             bg=COLORS['bg'], fg=COLORS['success']).pack(pady=(35, 10))
-        
+
         tk.Label(self.content, text="Tudo pronto",
             font=("Segoe UI", 24, "bold"), bg=COLORS['bg'], fg=COLORS['text']).pack()
-        
+
         tk.Label(self.content, text="Sua conta foi criada com sucesso",
             font=("Segoe UI", 10), bg=COLORS['bg'], fg=COLORS['muted']).pack(pady=(5, 25))
-        
-        # Info
+
         info = tk.Frame(self.content, bg=COLORS['card'], padx=20, pady=16)
         info.pack(fill='x')
-        
+
         tk.Label(info, text="CARTEIRA", font=("Segoe UI", 8),
             bg=COLORS['card'], fg=COLORS['muted']).pack(anchor='w')
-        
+
         wallet = self.result.get('wallet_id', '')[:18] + "..."
         tk.Label(info, text=wallet, font=("Consolas", 10),
             bg=COLORS['card'], fg=COLORS['primary']).pack(anchor='w', pady=(2, 8))
-        
+
         tk.Label(info, text="ESTIMATIVA MENSAL", font=("Segoe UI", 8),
             bg=COLORS['card'], fg=COLORS['muted']).pack(anchor='w')
-        tk.Label(info, text=f"R$ {self.est_min} – {self.est_max}",
+        tk.Label(info, text=f"R$ {self.est_min} - {self.est_max}",
             font=("Segoe UI", 18, "bold"), bg=COLORS['card'], fg=COLORS['success']).pack(anchor='w')
-        
+
         self._btn(self.content, "Abrir Elysium", self._finish, pady=13).pack(fill='x', pady=(30, 0))
-    
+
     def _finish(self):
         self.root.destroy()
-    
+
     def run(self):
         self.root.mainloop()
         return self.result
 
 
+# ─── APP LAUNCHER ────────────────────────────────────────────────────
+
 def launch_app():
-    import subprocess
     app = EXEC_DIR / "elysium_app.py"
-    if app.exists():
-        print("[LAUNCHER] Abrindo Elysium...")
+    if not app.exists():
+        print("[LAUNCHER] elysium_app.py nao encontrado.")
+        return
+
+    print("[LAUNCHER] Abrindo Elysium...")
+
+    if getattr(sys, 'frozen', False):
+        # Frozen mode: use the embedded runtime we just set up
+        embedded_python = RUNTIME_DIR / "python.exe"
+        if embedded_python.exists():
+            subprocess.Popen([str(embedded_python), str(app)], cwd=str(EXEC_DIR))
+        else:
+            system_python = shutil.which("python") or shutil.which("python3")
+            if system_python:
+                subprocess.Popen([system_python, str(app)], cwd=str(EXEC_DIR))
+            else:
+                print("[LAUNCHER] Nenhum Python encontrado. Execute o instalador novamente.")
+    else:
         subprocess.Popen([sys.executable, str(app)], cwd=str(EXEC_DIR))
 
 
+# ─── MAIN ────────────────────────────────────────────────────────────
+
 def main():
     import argparse
-    
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--reset", action="store_true")
-    args = parser.parse_args()
-    
+    parser.add_argument("--autostart", action="store_true",
+                        help="Auto-start mode (skip installer, launch app directly)")
+    cmd_args = parser.parse_args()
+
     print("=" * 50)
     print("  ELYSIUM LAUNCHER")
     print("=" * 50)
-    
+
     config = load_config()
-    
-    if args.reset:
+
+    # --autostart: skip wizard, launch app immediately if already configured
+    if cmd_args.autostart:
+        if FIRST_RUN_FILE.exists() and config.get("email"):
+            print("[AUTOSTART] Launching Elysium...")
+            launch_app()
+            return
+        else:
+            print("[AUTOSTART] Not configured yet, showing installer...")
+
+    if cmd_args.reset:
         print("[RESET] Resetando...")
         if FIRST_RUN_FILE.exists(): FIRST_RUN_FILE.unlink()
         if CONFIG_FILE.exists(): CONFIG_FILE.unlink()
+        # Also clean up runtime
+        if RUNTIME_DIR.exists():
+            print("[RESET] Removendo runtime...")
+            shutil.rmtree(RUNTIME_DIR, ignore_errors=True)
         config = {}
-    
+
     if not FIRST_RUN_FILE.exists() or not config.get("email"):
         print("[SETUP] Abrindo instalador...")
         installer = Installer()
         result = installer.run()
-        
+
         if not result.get("accepted"):
             print("[SETUP] Cancelado.")
             sys.exit(0)
-        
+
         config = load_config()
         print(f"[SETUP] Conta criada: {config.get('email')}")
         launch_app()
     else:
-        print(f"[LAUNCHER] Já configurado: {config.get('email')}")
+        print(f"[LAUNCHER] Ja configurado: {config.get('email')}")
         print("[LAUNCHER] Use --reset para resetar")
         launch_app()
 

@@ -218,25 +218,162 @@ class KeyManager:
         threading.Thread(target=self._rotation_monitor, daemon=True).start()
     
     def _load_or_generate_master(self) -> bytes:
-        """Load master secret from secure storage or generate new."""
+        """Load master secret from secure storage or generate new.
+
+        Supports encrypted-at-rest storage:
+        - Windows: DPAPI (CryptProtectData)
+        - Linux/other: hardware fingerprint + Argon2id derived key
+        - Automatic migration from plaintext on first run
+        """
         key_path = Path.home() / ".elysium" / "master.key"
-        
+        enc_path = Path.home() / ".elysium" / "master.key.enc"
+
+        # 1. Try encrypted file first
+        if enc_path.exists():
+            try:
+                master = self._decrypt_master_key(enc_path)
+                print("[KEY-MANAGER] Master key loaded (encrypted at rest)")
+                return master
+            except Exception as e:
+                print(f"[KEY-MANAGER] ⚠️ Failed to decrypt master key: {e}")
+
+        # 2. Try plaintext file (and migrate)
         if key_path.exists():
-            return key_path.read_bytes()
-        
-        # Generate new master secret
+            master = key_path.read_bytes()
+            # Migrate: encrypt at rest and remove plaintext
+            try:
+                self._encrypt_master_key(master, enc_path)
+                key_path.unlink()
+                print("[KEY-MANAGER] Master key migrated to encrypted storage")
+            except Exception as e:
+                print(f"[KEY-MANAGER] ⚠️ Migration to encrypted storage failed: {e}")
+                # Keep plaintext as fallback
+            return master
+
+        # 3. Generate new master secret
         master = secrets.token_bytes(32)
-        
         key_path.parent.mkdir(parents=True, exist_ok=True)
-        key_path.write_bytes(master)
-        
-        # Set restrictive permissions (Unix)
+
+        # Try to save encrypted
         try:
-            os.chmod(key_path, 0o600)
-        except:
-            pass
-        
+            self._encrypt_master_key(master, enc_path)
+            print("[KEY-MANAGER] New master key generated (encrypted at rest)")
+        except Exception:
+            # Fallback: save plaintext
+            key_path.write_bytes(master)
+            try:
+                os.chmod(key_path, 0o600)
+            except OSError:
+                pass
+            print("[KEY-MANAGER] New master key generated (plaintext)")
+
         return master
+
+    @staticmethod
+    def _encrypt_master_key(master: bytes, enc_path: Path):
+        """Encrypt master key at rest using platform-specific method."""
+        import platform as _plat
+
+        if _plat.system() == "Windows":
+            try:
+                import ctypes
+                import ctypes.wintypes
+
+                class DATA_BLOB(ctypes.Structure):
+                    _fields_ = [
+                        ("cbData", ctypes.wintypes.DWORD),
+                        ("pbData", ctypes.POINTER(ctypes.c_char)),
+                    ]
+
+                _crypt32 = ctypes.windll.crypt32
+                input_blob = DATA_BLOB()
+                input_blob.cbData = len(master)
+                input_blob.pbData = ctypes.cast(
+                    ctypes.create_string_buffer(master, len(master)),
+                    ctypes.POINTER(ctypes.c_char)
+                )
+                output_blob = DATA_BLOB()
+
+                if _crypt32.CryptProtectData(
+                    ctypes.byref(input_blob), "ElysiumMasterKey",
+                    None, None, None, 0, ctypes.byref(output_blob)
+                ):
+                    encrypted = ctypes.string_at(
+                        output_blob.pbData, output_blob.cbData
+                    )
+                    enc_path.parent.mkdir(parents=True, exist_ok=True)
+                    enc_path.write_bytes(b'DPAPI:' + encrypted)
+                    ctypes.windll.kernel32.LocalFree(output_blob.pbData)
+                    return
+            except Exception:
+                pass
+
+        # Fallback: hardware fingerprint + Argon2id
+        from elysium_crypto_v2 import generate_hardware_fingerprint, derive_key_argon2
+        from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+
+        hw_fp = generate_hardware_fingerprint()
+        key, salt = derive_key_argon2(hw_fp, time_cost=2, memory_cost=32768)
+        cipher = ChaCha20Poly1305(key)
+        nonce = os.urandom(12)
+        encrypted = cipher.encrypt(nonce, master, None)
+
+        enc_path.parent.mkdir(parents=True, exist_ok=True)
+        enc_path.write_bytes(b'HW:' + salt + nonce + encrypted)
+
+    @staticmethod
+    def _decrypt_master_key(enc_path: Path) -> bytes:
+        """Decrypt master key from encrypted file."""
+        data = enc_path.read_bytes()
+
+        if data.startswith(b'DPAPI:'):
+            import ctypes
+            import ctypes.wintypes
+
+            class DATA_BLOB(ctypes.Structure):
+                _fields_ = [
+                    ("cbData", ctypes.wintypes.DWORD),
+                    ("pbData", ctypes.POINTER(ctypes.c_char)),
+                ]
+
+            _crypt32 = ctypes.windll.crypt32
+            encrypted = data[6:]
+
+            input_blob = DATA_BLOB()
+            input_blob.cbData = len(encrypted)
+            input_blob.pbData = ctypes.cast(
+                ctypes.create_string_buffer(encrypted, len(encrypted)),
+                ctypes.POINTER(ctypes.c_char)
+            )
+            output_blob = DATA_BLOB()
+
+            if _crypt32.CryptUnprotectData(
+                ctypes.byref(input_blob), None, None, None, None, 0,
+                ctypes.byref(output_blob)
+            ):
+                result = ctypes.string_at(
+                    output_blob.pbData, output_blob.cbData
+                )
+                ctypes.windll.kernel32.LocalFree(output_blob.pbData)
+                return result
+
+            raise RuntimeError("DPAPI decryption failed")
+
+        elif data.startswith(b'HW:'):
+            from elysium_crypto_v2 import generate_hardware_fingerprint, derive_key_argon2
+            from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+
+            payload = data[3:]
+            salt = payload[:16]
+            nonce = payload[16:28]
+            encrypted = payload[28:]
+
+            hw_fp = generate_hardware_fingerprint()
+            key, _ = derive_key_argon2(hw_fp, salt=salt, time_cost=2, memory_cost=32768)
+            cipher = ChaCha20Poly1305(key)
+            return cipher.decrypt(nonce, encrypted, None)
+
+        raise ValueError(f"Unknown encryption format in {enc_path}")
     
     def get_key(self, key_type: str, job_id: str = None, 
                 epoch: int = 0) -> Tuple[str, bytes]:

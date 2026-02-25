@@ -6,6 +6,11 @@ import signal
 # Ensure local modules (like els) can be found
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# Embedded Python on Windows may ignore PYTHONPATH — add entries explicitly
+for _p in os.environ.get('PYTHONPATH', '').split(os.pathsep):
+    if _p and _p not in sys.path:
+        sys.path.insert(1, _p)
+
 import json
 import time
 import requests
@@ -31,16 +36,37 @@ try:
 except ImportError:
     HAS_CHECKPOINT = False
 
-# Security modules
+# Security modules (V3 preferred, V2 fallback)
 try:
-    from elysium_crypto_v2 import X25519Keypair, E2EChannel, ChaCha20Cipher
+    from elysium_crypto_v3 import (
+        X25519Keypair, E2EChannelV3, AdaptiveAEADCipher,
+        PipelinedGradientEncryptor, RatchetingKeyChain, EncryptionPolicy,
+        E2EChannel, ChaCha20Cipher
+    )
     from elysium_key_manager import KeyManager, init_key_manager
     from elysium_secure_storage import SecureNodeStorage, init_secure_storage
     from elysium_secure_memory import SecureKeyStore, get_key_store, MemoryGuard
     HAS_SECURITY = True
+    HAS_CRYPTO_V3 = True
 except ImportError:
-    HAS_SECURITY = False
-    print("[RUNNER] ⚠️ Security modules not available")
+    try:
+        from elysium_crypto_v2 import X25519Keypair, E2EChannel, ChaCha20Cipher
+        from elysium_key_manager import KeyManager, init_key_manager
+        from elysium_secure_storage import SecureNodeStorage, init_secure_storage
+        from elysium_secure_memory import SecureKeyStore, get_key_store, MemoryGuard
+        HAS_SECURITY = True
+        HAS_CRYPTO_V3 = False
+    except ImportError:
+        HAS_SECURITY = False
+        HAS_CRYPTO_V3 = False
+        print("[RUNNER] ⚠️ Security modules not available")
+
+# Worker token auth
+try:
+    from elysium_auth import generate_worker_token
+    HAS_AUTH = True
+except ImportError:
+    HAS_AUTH = False
 
 # Differential Privacy
 try:
@@ -48,6 +74,13 @@ try:
     HAS_DP = True
 except ImportError:
     HAS_DP = False
+
+# Proof-of-Compute
+try:
+    from elysium_proof import ProofChain, hash_gradients
+    HAS_PROOF = True
+except ImportError:
+    HAS_PROOF = False
 
 # Configure verbose logging for libraries
 logging.basicConfig(level=logging.DEBUG)
@@ -184,7 +217,10 @@ def run():
 
     if mode == "work_stealing":
         run_work_stealing(config)
-        
+
+    elif mode == "swarm_pipeline":
+        run_swarm_pipeline(config)
+
     elif mode == "prebuilt" or mode == "legacy":
         # Legacy Static Sharding
         shard_start = int(os.environ.get("SHARD_START", 0))
@@ -290,6 +326,21 @@ def run_work_stealing(config):
     model_id = config.get('model_id') or config.get('model_name') or params.get('model_id')
     dataset_name = config.get('dataset') or config.get('dataset_path') or params.get('dataset')
 
+    # Normalize dataset path: if it contains an embedded HuggingFace URL, extract just the dataset ID
+    # This handles: full URLs, embedded URLs in WSL paths, datasets.huggingface.co links
+    if dataset_name and 'huggingface.co/datasets/' in dataset_name:
+        import re
+        # Try org/name first (e.g. Salesforce/wikitext)
+        _hf_match = re.search(r'huggingface\.co/datasets/([^/\s?#]+/[^/\s?#]+)', dataset_name)
+        if _hf_match:
+            dataset_name = _hf_match.group(1)
+        else:
+            # Single-name datasets (e.g. wikitext, imdb)
+            _hf_match = re.search(r'huggingface\.co/datasets/([^/\s?#]+)', dataset_name)
+            if _hf_match:
+                dataset_name = _hf_match.group(1)
+        print(f"[WORKER] 🔗 Extracted HF dataset ID: {dataset_name}")
+
     if not model_id:
         print("[WORKER] ❌ Error: Missing model_id in config")
         sys.exit(1)
@@ -302,13 +353,33 @@ def run_work_stealing(config):
     print(f"[WORKER] 📦 Model: {model_id} ({model_type})")
     print(f"[WORKER] 📚 Dataset: {dataset_name}")
 
+    # ========== WORKER AUTH SETUP ==========
+    worker_token = None
+    if HAS_AUTH:
+        worker_token = generate_worker_token(worker_id)
+        SESSION.headers.update({
+            "X-Worker-ID": worker_id,
+            "X-Worker-Token": worker_token,
+        })
+        print(f"[SECURITY] 🔐 Worker token configured for authenticated requests")
+    elif os.environ.get("ELYSIUM_WORKER_TOKEN"):
+        # Fallback: use token passed from node via environment
+        worker_token = os.environ["ELYSIUM_WORKER_TOKEN"]
+        auth_wid = os.environ.get("ELYSIUM_WORKER_AUTH_ID", worker_id)
+        SESSION.headers.update({
+            "X-Worker-ID": auth_wid,
+            "X-Worker-Token": worker_token,
+        })
+        print(f"[SECURITY] 🔐 Worker token configured via environment")
+
     # ========== PRIVACY & SECURITY SETUP ==========
     privacy_level = params.get('privacy_level', config.get('privacy_level', 'standard'))
     print(f"[SECURITY] 🔒 Privacy level: {privacy_level}")
 
-    # E2E encrypted channel with master
+    # E2E encrypted channel with master — MANDATORY (not gated on privacy_level)
     e2e_channel = None
-    if HAS_SECURITY and privacy_level in ('high', 'maximum'):
+    pipelined_encryptor = None
+    if HAS_SECURITY:
         try:
             worker_keypair = X25519Keypair.generate()
             worker_pub_hex = worker_keypair.get_public_bytes().hex()
@@ -322,19 +393,38 @@ def run_work_stealing(config):
                 master_pub_hex = key_resp.json().get('master_public_key')
                 if master_pub_hex:
                     master_pub_bytes = bytes.fromhex(master_pub_hex)
-                    e2e_channel = E2EChannel.establish(
-                        our_keypair=worker_keypair,
-                        their_public=master_pub_bytes,
-                        channel_id=f"master-worker-{worker_id}",
-                        is_initiator=False
-                    )
-                    print(f"[SECURITY] 🔐 E2E encrypted channel established with master")
+                    if HAS_CRYPTO_V3:
+                        e2e_channel = E2EChannelV3.establish(
+                            our_keypair=worker_keypair,
+                            their_public=master_pub_bytes,
+                            channel_id=f"master-worker-{worker_id}",
+                            is_initiator=False
+                        )
+                        # Initialize pipelined gradient encryptor
+                        gradient_cipher = AdaptiveAEADCipher(e2e_channel.send_key)
+                        pipelined_encryptor = PipelinedGradientEncryptor(
+                            cipher=gradient_cipher, max_workers=2
+                        )
+                        print(f"[SECURITY] 🔐 E2E V3 channel established "
+                              f"({e2e_channel.send_cipher.algorithm_name})")
+                    else:
+                        e2e_channel = E2EChannel.establish(
+                            our_keypair=worker_keypair,
+                            their_public=master_pub_bytes,
+                            channel_id=f"master-worker-{worker_id}",
+                            is_initiator=False
+                        )
+                        print(f"[SECURITY] 🔐 E2E V2 channel established")
             else:
                 print(f"[SECURITY] ⚠️ Key exchange failed: {key_resp.status_code}")
         except Exception as e:
             print(f"[SECURITY] ⚠️ E2E setup failed: {e}")
 
-    # Secure storage for encrypted disk (Phase 5)
+        if e2e_channel is None:
+            print(f"[SECURITY] ❌ FATAL: E2E encryption is mandatory but failed to establish")
+            sys.exit(1)
+
+    # Secure storage for encrypted disk (privacy_level controls this)
     secure_storage = None
     if HAS_SECURITY and privacy_level in ('high', 'maximum'):
         try:
@@ -345,14 +435,13 @@ def run_work_stealing(config):
         except Exception as e:
             print(f"[SECURITY] ⚠️ Secure storage init failed: {e}")
 
-    # Secure memory for cryptographic keys (Phase 6)
+    # Secure memory for cryptographic keys (privacy_level controls this)
     memory_guard = None
     secure_key_store = None
     if HAS_SECURITY and privacy_level == 'maximum':
         try:
             secure_key_store = get_key_store()
             memory_guard = MemoryGuard()
-            # Store E2E channel keys in secure memory
             if e2e_channel:
                 secure_key_store.store(f"e2e_send_{job_id}", e2e_channel.send_key)
                 secure_key_store.store(f"e2e_recv_{job_id}", e2e_channel.recv_key)
@@ -360,7 +449,7 @@ def run_work_stealing(config):
         except Exception as e:
             print(f"[SECURITY] ⚠️ Secure memory init failed: {e}")
 
-    # Differential Privacy wrapper (Phase 3)
+    # Differential Privacy wrapper (privacy_level controls this)
     dp_wrapper = None
     if HAS_DP and privacy_level in ('high', 'maximum'):
         dp_epsilon = float(params.get('dp_epsilon', 8.0))
@@ -376,13 +465,12 @@ def run_work_stealing(config):
         except Exception as e:
             print(f"[SECURITY] ⚠️ DP init failed: {e}")
 
-    # Legacy encryption key fetch (for backward compat)
+    # Encryption key fetch (authenticated)
     encryption_key = None
     try:
         key_resp = SESSION.get(
             f"{MASTER_URL}/api/job/encryption_key",
             params={"worker_id": worker_id},
-            headers={"X-Worker-ID": worker_id},
             timeout=5
         )
         if key_resp.status_code == 200:
@@ -405,9 +493,11 @@ def run_work_stealing(config):
 
     STREAMING_THRESHOLD = params.get('streaming_threshold', 50000)
 
-    # Resolve quantization setting early (before model loading)
+    # Resolve settings early (before model loading)
     quantization = params.get('quantization', '4bit')
     training_method = params.get('training_method', 'lora')
+    max_seq_length = params.get('max_seq_length', 2048)
+    lora_dropout = params.get('lora_dropout', 0.0)
 
     try:
         load_in_4bit = (quantization == '4bit')
@@ -574,14 +664,11 @@ def run_work_stealing(config):
     optimizer = params.get('optimizer', 'adamw_torch_fused' if torch.cuda.is_available() else 'adamw_torch')
     scheduler_type = params.get('scheduler', 'linear')
     precision = params.get('precision', 'auto')
-    quantization = params.get('quantization', '4bit')
     seed = params.get('seed', 42)
     warmup_steps = params.get('warmup_steps', 5)
     weight_decay = params.get('weight_decay', 0.01)
-    lora_dropout = params.get('lora_dropout', 0.0)
     gradient_clipping = params.get('gradient_clipping', 1.0)
-    training_method = params.get('training_method', 'lora')
-    max_seq_length = params.get('max_seq_length', 2048)
+    # Note: quantization, training_method, max_seq_length, lora_dropout are resolved early (before model loading)
 
     print(f"[WORKER] ⚙️ Advanced: method={training_method}, optimizer={optimizer}, scheduler={scheduler_type}, "
           f"quant={quantization}, seed={seed}, warmup={warmup_steps}")
@@ -613,7 +700,7 @@ def run_work_stealing(config):
                 import zlib
                 try:
                     raw = zlib.decompress(weights_bytes)
-                except:
+                except zlib.error:
                     raw = weights_bytes
                 state_dict = pickle.loads(raw)
                 model.load_state_dict(state_dict, strict=False)
@@ -623,6 +710,12 @@ def run_work_stealing(config):
             print(f"[RECOVERY] ℹ️ No valid checkpoint to recover from: {e}")
 
     print(f"[WORKER] ⚙️ Config: {steps_per_task} steps/task, lr={learning_rate}, ckpt every {checkpoint_interval} tasks")
+
+    # ========== PROOF-OF-COMPUTE SETUP ==========
+    proof_chain = None
+    if HAS_PROOF:
+        proof_chain = ProofChain(job_id=job_id, worker_id=worker_id)
+        print(f"[PROOF] Proof-of-compute chain initialized for job {job_id}")
 
     # ========== PHASE 2: WORK STEALING LOOP ==========
     tasks_completed = 0
@@ -928,6 +1021,19 @@ def run_work_stealing(config):
             except Exception:
                 pass
 
+            # Generate proof-of-compute receipt for this task
+            if proof_chain is not None and model is not None:
+                try:
+                    grad_hash = hash_gradients(model.parameters())
+                    proof_chain.add_receipt(
+                        step=tasks_completed * steps_per_task,
+                        gradient_hash=grad_hash,
+                        loss=task_loss,
+                        learning_rate=learning_rate,
+                    )
+                except Exception as proof_err:
+                    print(f"[PROOF] Receipt generation failed (non-fatal): {proof_err}")
+
             # Apply Differential Privacy to gradients (Phase 3)
             if dp_wrapper is not None and model is not None:
                 try:
@@ -953,26 +1059,40 @@ def run_work_stealing(config):
                     compressed_grads = compress_torch_gradients(model, gradient_compressor)
                     if compressed_grads:
                         import base64 as b64_mod
-                        # Serialize compressed sparse gradients
-                        grad_payload = {}
-                        for name, data in compressed_grads.items():
-                            # Phase 2: Encrypt gradient data if E2E channel exists
-                            if e2e_channel:
-                                data = e2e_channel.encrypt(data)
-                            grad_payload[name] = b64_mod.b64encode(data).decode('utf-8')
+                        current_step = tasks_completed * steps_per_task
+
+                        if pipelined_encryptor is not None:
+                            # V3 Pipelined encryption: submit each layer for async encrypt
+                            for name, data in compressed_grads.items():
+                                pipelined_encryptor.submit_layer(name, data, current_step)
+
+                            # Collect all encrypted layers
+                            encrypted_layers = pipelined_encryptor.collect_all()
+                            grad_payload = {}
+                            for layer in encrypted_layers:
+                                grad_payload[layer.name] = b64_mod.b64encode(
+                                    layer.encrypted_data
+                                ).decode('utf-8')
+                        else:
+                            # Fallback: encrypt inline with E2E channel
+                            grad_payload = {}
+                            for name, data in compressed_grads.items():
+                                if e2e_channel:
+                                    data = e2e_channel.encrypt(data)
+                                grad_payload[name] = b64_mod.b64encode(data).decode('utf-8')
+
                         target_url = get_checkpoint_target()
                         SESSION.post(f"{target_url}/api/job/gradient", json={
                             'worker_id': worker_id,
                             'job_id': job_id,
-                            'step': tasks_completed * steps_per_task,
+                            'step': current_step,
                             'gradients': grad_payload,
                             'compressed': True,
-                            'encrypted': e2e_channel is not None
+                            'encrypted': True
                         }, timeout=10)
                         stats = gradient_compressor.get_stats()
                         if tasks_completed % 5 == 0:
                             print(f"[COMPRESS] 📊 Ratio: {stats['compression_ratio']:.1f}x, k={stats['current_k']:.4f}")
-                        # Adapt compression based on loss
                         gradient_compressor.adapt_k(task_loss)
                 except Exception as e:
                     print(f"[COMPRESS] ⚠️ Gradient send failed: {e}")
@@ -1063,6 +1183,10 @@ def run_work_stealing(config):
     # Shutdown prefetch executor
     prefetch_executor.shutdown(wait=False)
 
+    # Shutdown pipelined encryptor
+    if pipelined_encryptor is not None:
+        pipelined_encryptor.shutdown()
+
     # ========== SECURITY CLEANUP ==========
     # Phase 5: Auto-wipe all secure data from disk
     if secure_storage:
@@ -1091,6 +1215,16 @@ def run_work_stealing(config):
     if dp_wrapper:
         eps, delta = dp_wrapper.get_privacy_spent()
         print(f"[DP] 📊 Final privacy budget spent: ε={eps:.2f}, δ={delta:.1e}")
+
+    # ========== SUBMIT PROOF-OF-COMPUTE ==========
+    if proof_chain is not None and len(proof_chain.receipts) > 0:
+        try:
+            proof_data = proof_chain.to_dict()
+            SESSION.post(f"{MASTER_URL}/api/job/{job_id}/proof/submit",
+                        json=proof_data, timeout=30)
+            print(f"[PROOF] Proof chain submitted ({len(proof_chain.receipts)} receipts)", flush=True)
+        except Exception as e:
+            print(f"[PROOF] Proof submission failed (non-fatal): {e}", flush=True)
 
     # ========== PHASE 3: FINALIZE ==========
     avg_loss = total_loss / max(tasks_completed, 1)
@@ -1138,38 +1272,98 @@ def run_work_stealing(config):
             print(f"[SAVE] ✅ Full model saved (no LoRA params detected)")
 
     # Upload final checkpoint (LoRA-only, compressed)
+    upload_ok = False
     for attempt in range(3):
         try:
             weights_b64 = _save_lora_checkpoint_bytes(model)
             target_url = get_checkpoint_target()
-            SESSION.post(f"{target_url}/api/job/checkpoint", json={
+            resp = SESSION.post(f"{target_url}/api/job/checkpoint", json={
                 'job_id': job_id,
                 'worker_id': worker_id,
                 'weights': weights_b64,
                 'step': 'final',
                 'lora_only': True
-            }, timeout=120)
-            print("[SAVE] ☁️ Final LoRA checkpoint uploaded to Master.")
-            break
+            }, timeout=180)
+            if resp.status_code < 300:
+                upload_ok = True
+                print("[SAVE] ☁️ Final LoRA checkpoint uploaded to Master.")
+                break
+            else:
+                print(f"[SAVE] ⚠️ Upload attempt {attempt+1}/3: server returned {resp.status_code}")
         except Exception as e:
             print(f"[SAVE] ⚠️ Final upload attempt {attempt+1}/3 failed: {e}")
-            if attempt < 2:
-                time.sleep(5)
+        if attempt < 2:
+            time.sleep(5)
+
+    # Fallback: if HTTP upload failed, try direct file copy (same-machine setup)
+    if not upload_ok:
+        print("[SAVE] 🔄 HTTP upload failed. Trying direct file copy...")
+        try:
+            # Try to find the master's storage dir (WSL or local)
+            home = os.path.expanduser("~")
+            # Check common locations for the master's storage
+            candidates = [
+                os.path.join(home, ".elysium_storage", "jobs", job_id, "output"),
+            ]
+            # WSL interop: if on Windows, try /mnt/c/ path via wsl
+            if sys.platform == 'win32':
+                # The master's STORAGE_DIR is ~/.elysium_storage on WSL
+                # On Windows, WSL home is accessible via \\wsl$\ or we can use wsl command
+                import subprocess
+                try:
+                    wsl_home = subprocess.check_output(
+                        ['wsl', '-e', 'bash', '-c', 'echo $HOME'],
+                        timeout=5
+                    ).decode().strip()
+                    wsl_output = os.path.join(
+                        '\\\\wsl$\\Ubuntu' + wsl_home.replace('/', '\\'),
+                        '.elysium_storage', 'jobs', job_id, 'output'
+                    )
+                    candidates.insert(0, wsl_output)
+                    # Also try via /mnt/ path mapping
+                    wsl_direct = wsl_home + f'/.elysium_storage/jobs/{job_id}/output'
+                    candidates.insert(0, wsl_direct)
+                except Exception:
+                    pass
+
+            for dest_dir in candidates:
+                try:
+                    os.makedirs(dest_dir, exist_ok=True)
+                    # Copy from local checkpoint dir
+                    src = os.path.join(checkpoint_dir, "lora_adapter")
+                    if os.path.isdir(src):
+                        for fname in os.listdir(src):
+                            src_f = os.path.join(src, fname)
+                            if os.path.isfile(src_f):
+                                shutil.copy2(src_f, os.path.join(dest_dir, fname))
+                        upload_ok = True
+                        print(f"[SAVE] ✅ Model files copied directly to: {dest_dir}")
+                        break
+                except Exception as ce:
+                    print(f"[SAVE] ℹ️ Direct copy to {dest_dir[:60]} failed: {ce}")
+                    continue
+        except Exception as e:
+            print(f"[SAVE] ⚠️ Direct copy fallback failed: {e}")
+
+    if not upload_ok:
+        print("[SAVE] ❌ WARNING: Could not upload model to master. Files saved locally at: " + checkpoint_dir)
 
     # Notify Master that this worker is done
+    final_status = 'SUCCESS' if upload_ok else 'PARTIAL'
     try:
         SESSION.post(
             f"{MASTER_URL}/api/job/complete",
             json={
                 'job_id': job_id,
                 'worker_id': worker_id,
-                'status': 'SUCCESS',
+                'status': final_status,
                 'final_loss': avg_loss,
-                'tasks_completed': tasks_completed
+                'tasks_completed': tasks_completed,
+                'upload_ok': upload_ok
             },
             timeout=10
         )
-        print("[WORKER] 💸 Job completion reported to Master.")
+        print(f"[WORKER] 💸 Job completion reported to Master (status={final_status}).")
     except Exception as e:
         print(f"[WORKER] ⚠️ Completion report failed: {e}")
 
@@ -1203,15 +1397,27 @@ def run_prebuilt_legacy(config, start, count):
     
     model_id = config.get('model_id') or config.get('model_name') or params.get('model_id') or params.get('model_name')
     dataset_name = config.get('dataset') or config.get('dataset_path') or params.get('dataset')
-    
+
+    # Normalize dataset path: extract HF dataset ID from embedded URLs
+    if dataset_name and 'huggingface.co/datasets/' in dataset_name:
+        import re
+        _hf_match = re.search(r'huggingface\.co/datasets/([^/\s?#]+/[^/\s?#]+)', dataset_name)
+        if _hf_match:
+            dataset_name = _hf_match.group(1)
+        else:
+            _hf_match = re.search(r'huggingface\.co/datasets/([^/\s?#]+)', dataset_name)
+            if _hf_match:
+                dataset_name = _hf_match.group(1)
+        print(f"[RUNNER] 🔗 Extracted HF dataset ID: {dataset_name}")
+
     if not model_id:
         print("[RUNNER] ❌ Error: Missing model_id in config")
         sys.exit(1)
-        
+
     if not dataset_name:
         print("[RUNNER] ❌ Error: Missing dataset in config")
         sys.exit(1)
-    
+
     print(f"[DATA] 🌊 Streaming dataset '{dataset_name}'...", flush=True)
     try:
         # Special handling for wikitext which requires a config name
@@ -1220,7 +1426,7 @@ def run_prebuilt_legacy(config, start, count):
                 # Try default config first if none provided
                 dataset = load_dataset(dataset_name, "wikitext-2-raw-v1", split="train", streaming=True)
                 print("[DATA] ℹ️ Auto-selected config: wikitext-2-raw-v1", flush=True)
-            except:
+            except (ValueError, Exception):
                 # Fallback or original attempt
                 dataset = load_dataset(dataset_name, split="train", streaming=True)
         else:
@@ -1269,7 +1475,7 @@ def run_prebuilt_legacy(config, start, count):
         print(f"[RUNNER] ❌ Failed to tokenizer: {e}")
         sys.exit(1)
     
-    model = AutoModelForSequenceClassification.from_pretrained(model_id, num_labels=2)
+    model = AutoModelForSequenceClassification.from_pretrained(model_id, num_labels=2, low_cpu_mem_usage=True)
     if tokenizer.pad_token_id is not None:
         model.config.pad_token_id = tokenizer.pad_token_id
 
@@ -1285,6 +1491,12 @@ def run_prebuilt_legacy(config, start, count):
         }, timeout=5)
     except Exception:
         pass
+
+    # Initialize proof-of-compute chain
+    proof_chain = None
+    if HAS_PROOF:
+        proof_chain = ProofChain(job_id=job_id, worker_id=worker_id)
+        print(f"[PROOF] Proof-of-compute chain initialized for job {job_id}")
 
     # Custom callback to report progress during training
     from transformers import TrainerCallback
@@ -1319,6 +1531,20 @@ def run_prebuilt_legacy(config, start, count):
                     except Exception:
                         pass
 
+                # Generate proof-of-compute receipt
+                if proof_chain is not None and loss is not None:
+                    try:
+                        _model = kwargs.get('model')
+                        grad_hash = hash_gradients(_model.parameters()) if _model else "no-model"
+                        proof_chain.add_receipt(
+                            step=state.global_step,
+                            gradient_hash=grad_hash,
+                            loss=loss,
+                            learning_rate=lr or 0.0,
+                        )
+                    except Exception as proof_err:
+                        print(f"[PROOF] Receipt generation failed (non-fatal): {proof_err}")
+
     # Use config output_dir so model is saved where master expects it
     output_dir = config.get('output_dir', './results')
     os.makedirs(output_dir, exist_ok=True)
@@ -1348,6 +1574,16 @@ def run_prebuilt_legacy(config, start, count):
                       callbacks=[ProgressCallback()])
     trainer.train()
 
+    # Submit proof-of-compute chain
+    if proof_chain is not None and len(proof_chain.receipts) > 0:
+        try:
+            proof_data = proof_chain.to_dict()
+            SESSION.post(f"{MASTER_URL}/api/job/{job_id}/proof/submit",
+                        json=proof_data, timeout=30)
+            print(f"[PROOF] Proof chain submitted ({len(proof_chain.receipts)} receipts)", flush=True)
+        except Exception as e:
+            print(f"[PROOF] Proof submission failed (non-fatal): {e}", flush=True)
+
     # Report completion
     final_loss = None
     if hasattr(trainer, 'state') and trainer.state.log_history:
@@ -1363,6 +1599,149 @@ def run_prebuilt_legacy(config, start, count):
         print(f"[RUNNER] ✅ Final model saved to {output_dir}")
     except Exception as e:
         print(f"[RUNNER] ⚠️ Local model save failed: {e}")
+
+    # --- AUTO-EXPORT: Merge LoRA + Export Formats ---
+    try:
+        from elysium_export import merge_lora_adapter, export_to_safetensors
+
+        export_config = config.get('export', {})
+        model_id = config.get('model_id') or config.get('model', '')
+        training_method = config.get('training_method', 'lora')
+
+        if training_method in ('lora', 'qlora') and model_id:
+            print("[RUNNER] Merging LoRA adapter into base model...", flush=True)
+            merged_model, merged_tokenizer = merge_lora_adapter(
+                base_model_id=model_id,
+                adapter_path=output_dir,
+                output_path=os.path.join(output_dir, "merged"),
+            )
+
+            # Export SafeTensors (always)
+            safetensors_path = os.path.join(output_dir, "safetensors")
+            export_to_safetensors(merged_model, safetensors_path)
+            if merged_tokenizer:
+                merged_tokenizer.save_pretrained(safetensors_path)
+            print(f"[RUNNER] SafeTensors exported to {safetensors_path}", flush=True)
+
+            # Export GGUF (optional, if requested)
+            if export_config.get('gguf'):
+                try:
+                    from elysium_export import export_to_gguf
+                    gguf_path = os.path.join(output_dir, "gguf")
+                    quant_methods = export_config.get('gguf_quant', ['q4_k_m'])
+                    if isinstance(quant_methods, str):
+                        quant_methods = [quant_methods]
+                    for quant in quant_methods:
+                        export_to_gguf(merged_model, merged_tokenizer, gguf_path, quantization=quant)
+                    print(f"[RUNNER] GGUF exported to {gguf_path}", flush=True)
+                except Exception as e:
+                    print(f"[RUNNER] GGUF export failed (non-fatal): {e}", flush=True)
+
+            # Push to HuggingFace Hub (optional, if requested)
+            if export_config.get('push_to_hub'):
+                try:
+                    from huggingface_hub import HfApi
+                    hub_repo = export_config.get('hub_repo')
+                    hub_token = export_config.get('hub_token') or os.environ.get('HF_TOKEN')
+                    hub_private = export_config.get('hub_private', False)
+
+                    if not hub_repo:
+                        print("[RUNNER] push_to_hub enabled but no hub_repo specified, skipping.", flush=True)
+                    elif not hub_token:
+                        print("[RUNNER] push_to_hub enabled but no hub_token or HF_TOKEN env var, skipping.", flush=True)
+                    else:
+                        print(f"[RUNNER] Pushing model to HuggingFace Hub: {hub_repo}...", flush=True)
+                        api = HfApi(token=hub_token)
+
+                        # Create repo if it doesn't exist
+                        try:
+                            api.create_repo(repo_id=hub_repo, private=hub_private, exist_ok=True)
+                        except Exception as repo_err:
+                            print(f"[RUNNER] Repo creation note: {repo_err}", flush=True)
+
+                        # Upload the SafeTensors output folder
+                        upload_path = safetensors_path if os.path.isdir(safetensors_path) else os.path.join(output_dir, "merged")
+                        api.upload_folder(
+                            folder_path=upload_path,
+                            repo_id=hub_repo,
+                            commit_message=f"Elysium: fine-tuned model from job {config.get('job_id', 'unknown')}",
+                        )
+                        print(f"[RUNNER] Model pushed to https://huggingface.co/{hub_repo}", flush=True)
+                except ImportError:
+                    print("[RUNNER] huggingface_hub not installed, skipping Hub push.", flush=True)
+                except Exception as e:
+                    print(f"[RUNNER] HuggingFace Hub push failed (non-fatal): {e}", flush=True)
+
+            # Generate model card (README.md)
+            try:
+                model_card_path = os.path.join(output_dir, "README.md")
+                job_id = config.get('job_id', 'unknown')
+                base_model = model_id
+                dataset_name = config.get('dataset') or config.get('hf_dataset_id', 'custom')
+                lora_r = config.get('lora_r', config.get('hyperparameters', {}).get('lora_r', 16))
+                lora_alpha = config.get('lora_alpha', config.get('hyperparameters', {}).get('lora_alpha', 32))
+                epochs = config.get('epochs', config.get('hyperparameters', {}).get('epochs', 1))
+                lr = config.get('learning_rate', config.get('hyperparameters', {}).get('learning_rate', 2e-4))
+
+                card_content = f"""---
+library_name: transformers
+base_model: {base_model}
+tags:
+- elysium
+- fine-tuned
+- lora
+license: apache-2.0
+---
+
+# {base_model.split('/')[-1]} — Fine-tuned with Elysium
+
+This model was fine-tuned using [Elysium](https://elysium.ai), a distributed AI training platform.
+
+## Model Details
+
+| Parameter | Value |
+|-----------|-------|
+| Base Model | `{base_model}` |
+| Training Method | LoRA (Low-Rank Adaptation) |
+| LoRA Rank (r) | {lora_r} |
+| LoRA Alpha | {lora_alpha} |
+| Dataset | `{dataset_name}` |
+| Epochs | {epochs} |
+| Learning Rate | {lr} |
+| Framework | Transformers + PEFT |
+
+## Usage
+
+```python
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+model = AutoModelForCausalLM.from_pretrained("{export_config.get('hub_repo', 'path/to/model')}")
+tokenizer = AutoTokenizer.from_pretrained("{export_config.get('hub_repo', 'path/to/model')}")
+
+inputs = tokenizer("Hello, how are you?", return_tensors="pt")
+outputs = model.generate(**inputs, max_new_tokens=100)
+print(tokenizer.decode(outputs[0], skip_special_tokens=True))
+```
+
+## Training Infrastructure
+
+Trained on the Elysium distributed compute network.
+- Job ID: `{job_id}`
+- Platform: [elysium.ai](https://elysium.ai)
+"""
+                with open(model_card_path, 'w', encoding='utf-8') as f:
+                    f.write(card_content)
+                print(f"[RUNNER] Model card generated: {model_card_path}", flush=True)
+            except Exception as e:
+                print(f"[RUNNER] Model card generation failed (non-fatal): {e}", flush=True)
+
+            print("[RUNNER] Auto-export pipeline complete.", flush=True)
+        else:
+            print("[RUNNER] Skipping LoRA merge (not a LoRA job or no model_id).", flush=True)
+    except ImportError:
+        print("[RUNNER] elysium_export not available, skipping auto-export.", flush=True)
+    except Exception as e:
+        print(f"[RUNNER] Auto-export failed (non-fatal): {e}", flush=True)
 
     # Upload final model weights to master (backup via API)
     for attempt in range(3):
@@ -1403,6 +1782,561 @@ def run_prebuilt_legacy(config, start, count):
         print("[RUNNER] Job completion reported to Master.")
     except Exception as e:
         print(f"[RUNNER] ⚠️ Completion report failed: {e}")
+
+def run_swarm_pipeline(config):
+    """
+    SWARM Pipeline Mode — Decentralized pipeline-parallel training.
+
+    Each worker runs one pipeline stage (a slice of model layers).
+    Activations flow between stages via P2P with 7 layers of optimization:
+        1. Topology-aware stage assignment
+        2. Multi-path redundant stages (SWARM routing)
+        3. Double-buffered comm/compute overlap
+        4. Column-space activation compression (90%)
+        5. Zero-Bubble B/W split scheduling
+        6. Stale activation fallback
+        7. Adaptive microbatch sizing
+    Inter-cluster synchronization via Streaming DiLoCo.
+    """
+    import io
+    import els
+    from concurrent.futures import ThreadPoolExecutor
+
+    worker_id = os.environ.get("ELYSIUM_WORKER_ID", "unknown")
+    job_id = os.environ.get("ELYSIUM_JOB_ID", "unknown")
+
+    params = config.get('hyperparameters') or config.get('HyperParameters', {})
+    pipeline_config = params.get('pipeline', {})
+
+    model_id = (config.get('model_id') or config.get('model_name')
+                or params.get('model_id'))
+
+    print(f"[PIPELINE] Worker {worker_id} joining SWARM pipeline for job {job_id}")
+    print(f"[PIPELINE] Model: {model_id}")
+
+    # ========== AUTH SETUP (same as work_stealing) ==========
+    worker_token = None
+    if HAS_AUTH:
+        worker_token = generate_worker_token(worker_id)
+        SESSION.headers.update({
+            "X-Worker-ID": worker_id,
+            "X-Worker-Token": worker_token,
+        })
+    elif os.environ.get("ELYSIUM_WORKER_TOKEN"):
+        worker_token = os.environ["ELYSIUM_WORKER_TOKEN"]
+        auth_wid = os.environ.get("ELYSIUM_WORKER_AUTH_ID", worker_id)
+        SESSION.headers.update({
+            "X-Worker-ID": auth_wid,
+            "X-Worker-Token": worker_token,
+        })
+
+    # ========== TOPOLOGY — Get stage assignment from master ==========
+    print("[PIPELINE] Fetching topology assignment...")
+    try:
+        topo_resp = SESSION.get(
+            f"{MASTER_URL}/api/v1/pipeline/topology/{job_id}/{worker_id}",
+            timeout=15,
+        )
+        topo_resp.raise_for_status()
+        topology_data = topo_resp.json()
+    except Exception as e:
+        print(f"[PIPELINE] Failed to get topology: {e}")
+        sys.exit(1)
+
+    stage_id = topology_data['stage_id']
+    layer_start = topology_data['layer_start']
+    layer_end = topology_data['layer_end']
+    cluster_id = topology_data.get('cluster_id', 'default')
+    total_stages = topology_data.get('total_stages', 1)
+    peer_stages = topology_data.get('peer_stages', {})
+
+    print(f"[PIPELINE] Stage {stage_id}/{total_stages} | "
+          f"Layers {layer_start}-{layer_end} | Cluster: {cluster_id}")
+
+    # ========== MODEL — Load only this stage's layers ==========
+    print(f"[PIPELINE] Loading layers {layer_start}-{layer_end}...")
+
+    quantization = params.get('quantization', '4bit')
+    load_in_4bit = (quantization == '4bit')
+    max_seq_length = params.get('max_seq_length', 2048)
+
+    try:
+        model, tokenizer = els.llm.load_model_layers(
+            model_name=model_id,
+            layer_start=layer_start,
+            layer_end=layer_end,
+            load_in_4bit=load_in_4bit,
+            max_seq_length=max_seq_length,
+        )
+    except AttributeError:
+        # Fallback: load full model (if load_model_layers not available)
+        print("[PIPELINE] load_model_layers not available, loading full model")
+        model, tokenizer = els.llm.load_model(
+            model_name=model_id,
+            load_in_4bit=load_in_4bit,
+            max_seq_length=max_seq_length,
+        )
+
+    # Add LoRA adapters
+    lora_r = params.get('lora_r', 16)
+    lora_alpha = params.get('lora_alpha', 32)
+    lora_dropout = params.get('lora_dropout', 0.0)
+    target_modules = params.get('target_modules', None)
+
+    model = els.llm.add_lora_adapters(
+        model,
+        r=lora_r,
+        alpha=lora_alpha,
+        target_modules=target_modules,
+        dropout=lora_dropout,
+    )
+
+    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    model = model.to(device)
+
+    print(f"[PIPELINE] Model loaded on {device}, "
+          f"{sum(p.numel() for p in model.parameters() if p.requires_grad)} trainable params")
+
+    # ========== OPTIMIZATION LAYERS ==========
+
+    # Layer 4: Activation compression
+    compression_ratio = pipeline_config.get('activation_compression', 0.1)
+    compressor = None
+    if compression_ratio < 1.0:
+        try:
+            from training.activation_compressor import ActivationCompressor
+            compressor = ActivationCompressor(target_rank_ratio=compression_ratio)
+            print(f"[PIPELINE] Activation compression: {(1-compression_ratio)*100:.0f}% reduction")
+        except ImportError:
+            print("[PIPELINE] ActivationCompressor not available, running uncompressed")
+
+    # Layer 5: Zero-Bubble scheduler
+    from training.swarm_pipeline_engine import (
+        ZeroBubbleScheduler, StaleActivationBuffer, SwarmRouter,
+        PipelineStage, estimate_activation_size_mb,
+    )
+    zero_bubble = pipeline_config.get('zero_bubble', True)
+    scheduler = ZeroBubbleScheduler(enable_bw_split=zero_bubble)
+    if zero_bubble:
+        print("[PIPELINE] Zero-Bubble B/W split scheduling enabled")
+
+    # Layer 6: Stale activation buffer
+    stale_enabled = pipeline_config.get('stale_fallback', True)
+    stale_buffer = StaleActivationBuffer(max_staleness=1) if stale_enabled else None
+    if stale_enabled:
+        print("[PIPELINE] Stale activation fallback enabled")
+
+    # Layer 7: Adaptive microbatch sizing
+    adaptive_mb = pipeline_config.get('adaptive_microbatch', True)
+    sizer = None
+    if adaptive_mb:
+        from training.activation_compressor import AdaptiveMicrobatchSizer
+        sizer = AdaptiveMicrobatchSizer(target_compute_comm_ratio=3.0)
+
+    # Layer 2: SWARM Router (multi-path stages)
+    stage_nodes = {
+        int(sid): workers
+        for sid, workers in peer_stages.items()
+    }
+    router = SwarmRouter(stage_nodes) if stage_nodes else None
+
+    # ========== P2P BRIDGE (reuse existing gossip infrastructure) ==========
+    p2p = None
+    try:
+        from training.p2p_gossip_bridge import P2PGossipBridge
+        p2p_port = int(os.environ.get("ELYSIUM_P2P_PORT", 7654))
+        p2p = P2PGossipBridge(
+            worker_id=worker_id,
+            p2p_port=p2p_port,
+            k_peers=8,
+        )
+        p2p.start()
+        print(f"[PIPELINE] P2P gossip bridge started on port {p2p_port}")
+    except Exception as e:
+        print(f"[PIPELINE] P2P bridge unavailable: {e}")
+
+    # ========== STREAMING DiLoCo (inter-cluster sync) ==========
+    diloco = None
+    distro = None
+    num_subsets = pipeline_config.get('streaming_sync_subsets', 10)
+    inner_steps = params.get('inner_steps', 500)
+
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=float(params.get('learning_rate', 5e-5)),
+        weight_decay=float(params.get('weight_decay', 0.01)),
+    )
+
+    try:
+        from training.streaming_diloco import StreamingDiLoCo
+        diloco = StreamingDiLoCo(
+            model=model,
+            inner_optimizer=optimizer,
+            num_subsets=num_subsets,
+            inner_steps=inner_steps,
+            overlap_training=True,
+        )
+        print(f"[PIPELINE] Streaming DiLoCo: {num_subsets} subsets, "
+              f"H={inner_steps}")
+    except Exception as e:
+        print(f"[PIPELINE] Streaming DiLoCo unavailable: {e}")
+
+    try:
+        from training.distro_compressor import DisTrOCompressor
+        distro = DisTrOCompressor(model, rank=64)
+        print("[PIPELINE] DisTrO compressor initialized")
+    except Exception as e:
+        print(f"[PIPELINE] DisTrO compressor unavailable: {e}")
+
+    # ========== PIPELINE STAGE SETUP ==========
+    pipeline_stage = PipelineStage(
+        model_layers=model,
+        stage_id=stage_id,
+        total_stages=total_stages,
+        compressor=compressor,
+        scheduler=scheduler,
+        stale_buffer=stale_buffer,
+        device=device,
+    )
+
+    # ========== DATASET ==========
+    dataset_name = (config.get('dataset') or config.get('dataset_path')
+                    or params.get('dataset'))
+    full_dataset = None
+    is_streaming = False
+
+    if dataset_name:
+        try:
+            streaming_threshold = params.get('streaming_threshold', 50000)
+            dataset_config = params.get('dataset_config', None)
+            text_column = params.get('text_column', 'text')
+
+            full_dataset, is_streaming = els.data.prepare_text_dataset(
+                dataset_name=dataset_name,
+                tokenizer=tokenizer,
+                max_seq_length=max_seq_length,
+                dataset_config=dataset_config,
+                text_column=text_column,
+            )
+            print(f"[PIPELINE] Dataset loaded: {dataset_name}")
+        except Exception as e:
+            print(f"[PIPELINE] Dataset load failed: {e}")
+
+    # ========== COMMUNICATION FUNCTIONS ==========
+
+    def send_activation(mb_id, data):
+        """Send compressed activation to next stage via HTTP POST."""
+        try:
+            if compressor and hasattr(data, 'U_r'):
+                wire = compressor.serialize(data)
+            else:
+                buf = io.BytesIO()
+                torch.save(data.detach().cpu(), buf)
+                wire = buf.getvalue()
+
+            next_worker = None
+            if router:
+                next_worker = router.route(mb_id, stage_id + 1)
+
+            SESSION.post(
+                f"{MASTER_URL}/api/v1/pipeline/activation",
+                data=wire,
+                headers={
+                    "X-Stage-ID": str(stage_id),
+                    "X-Microbatch-ID": str(mb_id),
+                    "X-Job-ID": job_id,
+                },
+                timeout=10,
+            )
+
+            if router and next_worker:
+                router.report_completion(next_worker, 50.0)
+        except Exception as e:
+            if router and next_worker:
+                router.report_failure(next_worker)
+            print(f"[PIPELINE] Send activation failed: {e}")
+
+    def recv_activation(mb_id, timeout_ms=100):
+        """Receive activation from previous stage."""
+        try:
+            resp = SESSION.get(
+                f"{MASTER_URL}/api/v1/pipeline/activation",
+                params={
+                    "stage_id": stage_id,
+                    "microbatch_id": mb_id,
+                    "job_id": job_id,
+                },
+                timeout=timeout_ms / 1000.0 + 1,
+            )
+            if resp.status_code == 200 and resp.content:
+                buf = io.BytesIO(resp.content)
+                if compressor and resp.content[:4] == b"ACT1":
+                    return compressor.deserialize(resp.content, device=device)
+                return torch.load(buf, map_location=device, weights_only=True)
+        except requests.exceptions.Timeout:
+            pass  # Expected: will use stale activation fallback
+        except Exception as e:
+            print(f"[PIPELINE] recv_activation mb {mb_id} error: {e}")
+        return None
+
+    def send_gradient(mb_id, data):
+        """Send gradient to previous stage (always plain tensor, no SVD)."""
+        try:
+            buf = io.BytesIO()
+            torch.save(data.detach().cpu(), buf)
+            wire = buf.getvalue()
+            SESSION.post(
+                f"{MASTER_URL}/api/v1/pipeline/gradient",
+                data=wire,
+                headers={
+                    "X-Stage-ID": str(stage_id),
+                    "X-Microbatch-ID": str(mb_id),
+                    "X-Job-ID": job_id,
+                },
+                timeout=10,
+            )
+        except Exception as e:
+            print(f"[PIPELINE] Send gradient failed: {e}")
+
+    def recv_gradient(mb_id, timeout_ms=200):
+        """Receive gradient from next stage."""
+        try:
+            resp = SESSION.get(
+                f"{MASTER_URL}/api/v1/pipeline/gradient",
+                params={
+                    "stage_id": stage_id,
+                    "microbatch_id": mb_id,
+                    "job_id": job_id,
+                },
+                timeout=timeout_ms / 1000.0 + 1,
+            )
+            if resp.status_code == 200 and resp.content:
+                # Gradients are always plain tensors, never SVD-compressed
+                buf = io.BytesIO(resp.content)
+                return torch.load(buf, map_location=device, weights_only=True)
+        except requests.exceptions.Timeout:
+            pass  # Expected: will use stale fallback or zeros
+        except Exception as e:
+            print(f"[PIPELINE] recv_gradient mb {mb_id} error: {e}")
+        return None
+
+    # ========== MAIN TRAINING LOOP ==========
+    print("[PIPELINE] Starting pipeline training loop...")
+
+    max_steps = params.get('max_steps', 1000)
+    batch_size = params.get('batch_size', 4)
+    num_microbatches = pipeline_config.get('num_microbatches', 8)
+    gradient_accumulation = params.get('gradient_accumulation_steps', 1)
+    report_interval = params.get('report_interval', 10)
+
+    global_step = 0
+    finished = False
+    avg_loss = 0.0
+
+    while not finished and global_step < max_steps:
+        step_t0 = time.time()
+
+        # Adaptive microbatch sizing
+        if sizer and global_step > 0:
+            act_size = estimate_activation_size_mb(
+                hidden_dim=getattr(model.config, 'hidden_size', 4096),
+                seq_length=max_seq_length,
+                batch_size=batch_size,
+            )
+            free_mem = 0
+            if torch.cuda.is_available():
+                free_mem = torch.cuda.mem_get_info()[0] / 1e6
+
+            compute_ms = sum(pipeline_stage._forward_time_ms) / max(
+                len(pipeline_stage._forward_time_ms), 1
+            )
+            comm_ms = router.measure_comm_time(stage_id) if router else 50.0
+
+            mb_config = sizer.recommend(compute_ms, comm_ms, free_mem, act_size)
+            num_microbatches = mb_config['num_microbatches']
+
+        # Prepare microbatch embeddings (stage 0 only)
+        embeddings = None
+        if stage_id == 0 and full_dataset and tokenizer:
+            embeddings = {}
+            for mb_idx in range(num_microbatches):
+                # Create simple input for this microbatch
+                try:
+                    sample_idx = (global_step * num_microbatches + mb_idx) % max(
+                        len(full_dataset) if hasattr(full_dataset, '__len__') else 1000, 1
+                    )
+                    if hasattr(full_dataset, '__getitem__'):
+                        sample = full_dataset[sample_idx]
+                    else:
+                        sample = next(iter(full_dataset))
+
+                    if isinstance(sample, dict):
+                        input_ids = sample.get('input_ids')
+                        if input_ids is not None:
+                            if isinstance(input_ids, list):
+                                input_ids = torch.tensor([input_ids])
+                            embeddings[mb_idx] = input_ids.to(device)
+                except Exception:
+                    # Fallback: random tokens
+                    vocab_size = getattr(tokenizer, 'vocab_size', 32000)
+                    embeddings[mb_idx] = torch.randint(
+                        0, vocab_size, (batch_size, max_seq_length),
+                        device=device,
+                    )
+
+        # Execute pipeline schedule for this step
+        schedule_result = pipeline_stage.run_schedule(
+            num_microbatches=num_microbatches,
+            embeddings=embeddings,
+            send_forward_fn=send_activation,
+            recv_forward_fn=recv_activation,
+            send_backward_fn=send_gradient,
+            recv_backward_fn=recv_gradient,
+            optimizer=optimizer,
+        )
+
+        avg_loss = schedule_result.get('avg_loss', 0.0)
+
+        # DiLoCo inner step tracking (optimizer already stepped in run_schedule,
+        # so we only update DiLoCo's internal counters, NOT calling inner_step()
+        # which would re-do backward + optimizer.step)
+        if diloco:
+            diloco._inner_step_count += 1
+            diloco._total_inner_steps += 1
+            if avg_loss > 0:
+                diloco._loss_history.append(avg_loss)
+
+            # Check for outer sync (Streaming DiLoCo)
+            if diloco.should_sync():
+                print(f"[PIPELINE] Streaming DiLoCo sync at step {global_step}")
+                pseudo_grad = diloco.compute_pseudo_gradient()
+
+                if distro and p2p:
+                    compressed = distro.compress(pseudo_grad)
+                    p2p.publish_gradient(
+                        diloco._outer_step_count, compressed
+                    )
+                    aggregated = p2p.pull_aggregated(
+                        diloco._outer_step_count, device=device
+                    )
+                    if aggregated:
+                        decompressed = distro.decompress(aggregated, device=device)
+                        diloco.apply_outer_update(decompressed)
+                        print(f"[PIPELINE] DiLoCo outer step "
+                              f"{diloco._outer_step_count} applied")
+                elif p2p:
+                    p2p.publish_gradient(diloco._outer_step_count, pseudo_grad)
+                    aggregated = p2p.pull_aggregated(
+                        diloco._outer_step_count, device=device
+                    )
+                    if aggregated:
+                        diloco.apply_outer_update(aggregated)
+
+        global_step += 1
+        step_time = time.time() - step_t0
+
+        # Report progress
+        if global_step % report_interval == 0:
+            stale_stats = pipeline_stage.stale_buffer.get_stats() if stale_buffer else {}
+            bubble_ratio = ZeroBubbleScheduler.estimate_bubble_ratio(
+                num_microbatches, total_stages, zero_bubble,
+            )
+
+            print(f"[PIPELINE] Step {global_step}/{max_steps} | "
+                  f"Loss: {avg_loss:.4f} | "
+                  f"Time: {step_time:.2f}s | "
+                  f"Stale: {stale_stats.get('stale_ratio', 0):.2%} | "
+                  f"Bubbles: {bubble_ratio:.2%}")
+
+            # Report to master
+            try:
+                SESSION.post(
+                    f"{MASTER_URL}/api/job/metrics",
+                    json={
+                        "job_id": job_id,
+                        "worker_id": worker_id,
+                        "step": global_step,
+                        "loss": avg_loss,
+                        "pipeline_stage": stage_id,
+                        "stale_ratio": stale_stats.get('stale_ratio', 0),
+                        "bubble_ratio": bubble_ratio,
+                        "step_time_s": step_time,
+                    },
+                    timeout=5,
+                )
+            except Exception:
+                pass
+
+            try:
+                SESSION.post(
+                    f"{MASTER_URL}/api/job/client-progress",
+                    json={
+                        "job_id": job_id,
+                        "status": "TRAINING",
+                        "progress": int(100 * global_step / max_steps),
+                        "loss": avg_loss,
+                        "message": (f"Pipeline stage {stage_id}: "
+                                    f"step {global_step}/{max_steps}"),
+                    },
+                    timeout=5,
+                )
+            except Exception:
+                pass
+
+        # Check for job cancellation
+        if global_step % 50 == 0:
+            try:
+                status_resp = SESSION.get(
+                    f"{MASTER_URL}/api/v1/jobs/{job_id}",
+                    timeout=5,
+                )
+                if status_resp.status_code == 200:
+                    job_status = status_resp.json().get('status', '')
+                    if job_status in ('CANCELLED', 'FAILED'):
+                        print(f"[PIPELINE] Job {job_status}, stopping")
+                        finished = True
+            except Exception:
+                pass
+
+    # ========== CLEANUP ==========
+    print(f"[PIPELINE] Training complete: {global_step} steps")
+
+    if p2p:
+        p2p.stop()
+
+    # Save LoRA checkpoint
+    try:
+        output_dir = f"./output_{job_id}"
+        os.makedirs(output_dir, exist_ok=True)
+        model.save_pretrained(output_dir)
+        if tokenizer:
+            tokenizer.save_pretrained(output_dir)
+        print(f"[PIPELINE] Checkpoint saved to {output_dir}")
+
+        # Report completion
+        SESSION.post(
+            f"{MASTER_URL}/api/job/client-progress",
+            json={
+                "job_id": job_id,
+                "status": "COMPLETED",
+                "progress": 100,
+                "loss": avg_loss,
+                "message": f"Pipeline stage {stage_id} completed ({global_step} steps)",
+            },
+            timeout=10,
+        )
+    except Exception as e:
+        print(f"[PIPELINE] Checkpoint save failed: {e}")
+
+    # Stats summary
+    if compressor:
+        print(f"[PIPELINE] Compression stats: {compressor.get_stats()}")
+    if diloco:
+        print(f"[PIPELINE] DiLoCo stats: {diloco.get_stats()}")
+    if router:
+        print(f"[PIPELINE] Router stats: {router.get_stats()}")
+    print(f"[PIPELINE] Stage stats: {pipeline_stage.get_stats()}")
+
 
 if __name__ == "__main__":
     run()

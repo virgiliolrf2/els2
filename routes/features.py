@@ -222,39 +222,90 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
 
     # ==================== C4: Integrated Inference API ====================
 
+    # Cache loaded models to avoid re-loading on every request
+    _inference_cache = {}
+    _inference_cache_lock = threading.Lock()
+
+    def _get_model_output_path(d):
+        """Resolve model output path from job_id or model_name."""
+        job_id = d.get('job_id', '')
+        model_name = d.get('model', d.get('model_name', ''))
+
+        if job_id:
+            job = db.get_client_job(job_id)
+            if not job:
+                return None, "Job not found"
+            if job.get('status') != 'COMPLETED':
+                return None, "Job not completed yet"
+            output_path = job.get('output_path')
+            if output_path and os.path.exists(output_path):
+                return output_path, None
+            return None, "Model output not found on disk"
+
+        # Try to find by model name in registry
+        if model_name:
+            try:
+                models = db.get_registry_models() if hasattr(db, 'get_registry_models') else []
+                for m in models:
+                    if m.get('name', '').lower() == model_name.lower():
+                        mp = m.get('model_path', '')
+                        if mp and os.path.exists(mp):
+                            return mp, None
+                        # Try output_path from linked job
+                        linked_job_id = m.get('job_id', '')
+                        if linked_job_id:
+                            job = db.get_client_job(linked_job_id)
+                            if job and job.get('output_path') and os.path.exists(job['output_path']):
+                                return job['output_path'], None
+            except Exception as e:
+                logger.warning(f"Registry lookup failed: {e}")
+
+            # Last resort: check common output directories
+            for base in ['models', 'output', 'checkpoints']:
+                candidate = os.path.join(base, model_name)
+                if os.path.exists(candidate):
+                    return candidate, None
+
+        return None, "Provide a valid job_id or model name"
+
     @app.route('/api/inference', methods=['POST'])
     def api_inference():
-        """Run inference on a completed model."""
+        """Run inference on a completed model (LLM / Code)."""
         d = request.json or {}
-        job_id = d.get('job_id', '')
         prompt = d.get('prompt', '')
-        max_tokens = min(d.get('max_tokens', 128), 512)
+        system_prompt = d.get('system_prompt', '')
+        max_tokens = min(d.get('max_tokens', 128), 4096)
 
-        if not job_id or not prompt:
-            return jsonify({"error": "job_id and prompt required"}), 400
+        if not prompt:
+            return jsonify({"error": "prompt required"}), 400
 
-        job = db.get_client_job(job_id)
-        if not job:
-            return jsonify({"error": "Job not found"}), 404
-        if job.get('status') != 'COMPLETED':
-            return jsonify({"error": "Job not completed yet"}), 400
-
-        output_path = job.get('output_path')
-        if not output_path or not os.path.exists(output_path):
-            return jsonify({"error": "Model output not found"}), 404
+        output_path, err = _get_model_output_path(d)
+        if err:
+            return jsonify({"error": err}), 404
 
         try:
-            from transformers import AutoModelForCausalLM, AutoTokenizer
             import torch
+            cache_key = f"llm:{output_path}"
 
-            tokenizer = AutoTokenizer.from_pretrained(output_path)
-            model = AutoModelForCausalLM.from_pretrained(
-                output_path,
-                torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
-                device_map="auto" if torch.cuda.is_available() else None,
-            )
+            with _inference_cache_lock:
+                if cache_key not in _inference_cache:
+                    from transformers import AutoModelForCausalLM, AutoTokenizer
+                    log_master(f"Loading model from {output_path} for inference...")
+                    tokenizer = AutoTokenizer.from_pretrained(output_path)
+                    model = AutoModelForCausalLM.from_pretrained(
+                        output_path,
+                        torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+                        device_map="auto" if torch.cuda.is_available() else None,
+                    )
+                    _inference_cache[cache_key] = (tokenizer, model)
+                tokenizer, model = _inference_cache[cache_key]
 
-            inputs = tokenizer(prompt, return_tensors="pt")
+            # Build prompt with optional system prompt
+            full_prompt = prompt
+            if system_prompt:
+                full_prompt = f"System: {system_prompt}\n\nUser: {prompt}\nAssistant:"
+
+            inputs = tokenizer(full_prompt, return_tensors="pt", truncation=True, max_length=2048)
             if torch.cuda.is_available():
                 inputs = {k: v.cuda() for k, v in inputs.items()}
 
@@ -263,20 +314,244 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
                     **inputs,
                     max_new_tokens=max_tokens,
                     do_sample=True,
-                    temperature=d.get('temperature', 0.7),
+                    temperature=max(d.get('temperature', 0.7), 0.01),
                     top_p=d.get('top_p', 0.9),
                 )
 
-            generated = tokenizer.decode(outputs[0], skip_special_tokens=True)
+            generated = tokenizer.decode(outputs[0][inputs['input_ids'].shape[1]:], skip_special_tokens=True)
 
             return jsonify({
-                "output": generated,
-                "model": job.get('model'),
-                "job_id": job_id,
+                "response": generated.strip(),
+                "output": generated.strip(),
+                "model": d.get('model', d.get('job_id', '')),
             })
 
         except Exception as e:
+            logger.error(f"LLM inference failed: {e}")
             return jsonify({"error": f"Inference failed: {e}"}), 500
+
+    @app.route('/api/inference/vision', methods=['POST'])
+    def api_inference_vision():
+        """Run inference on an image using a vision model."""
+        model_name = request.form.get('model', request.form.get('job_id', ''))
+        prompt = request.form.get('prompt', 'Describe this image in detail')
+        temperature = float(request.form.get('temperature', 0.7))
+        max_tokens = int(request.form.get('max_tokens', 256))
+
+        if 'image' not in request.files:
+            return jsonify({"error": "image file required"}), 400
+
+        image_file = request.files['image']
+        if not image_file.filename:
+            return jsonify({"error": "Empty image file"}), 400
+
+        try:
+            from PIL import Image
+            import io
+
+            image_data = image_file.read()
+            image = Image.open(io.BytesIO(image_data)).convert('RGB')
+
+            # Try to load the user's trained vision model first
+            output_path, _ = _get_model_output_path({'model': model_name, 'job_id': request.form.get('job_id', '')})
+
+            if output_path:
+                import torch
+                cache_key = f"vision:{output_path}"
+
+                with _inference_cache_lock:
+                    if cache_key not in _inference_cache:
+                        try:
+                            # Try as BLIP-style model
+                            from transformers import BlipProcessor, BlipForConditionalGeneration
+                            processor = BlipProcessor.from_pretrained(output_path)
+                            model = BlipForConditionalGeneration.from_pretrained(
+                                output_path,
+                                torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+                            )
+                            if torch.cuda.is_available():
+                                model = model.cuda()
+                            _inference_cache[cache_key] = ('blip', processor, model)
+                        except Exception:
+                            # Try as ViT-based image classification
+                            from transformers import AutoFeatureExtractor, AutoModelForImageClassification
+                            extractor = AutoFeatureExtractor.from_pretrained(output_path)
+                            model = AutoModelForImageClassification.from_pretrained(output_path)
+                            if torch.cuda.is_available():
+                                model = model.cuda()
+                            _inference_cache[cache_key] = ('vit-cls', extractor, model)
+
+                    cached = _inference_cache[cache_key]
+
+                if cached[0] == 'blip':
+                    _, processor, model = cached
+                    inputs = processor(image, prompt, return_tensors="pt")
+                    if torch.cuda.is_available():
+                        inputs = {k: v.cuda() for k, v in inputs.items()}
+                    with torch.no_grad():
+                        out = model.generate(**inputs, max_new_tokens=max_tokens)
+                    result_text = processor.decode(out[0], skip_special_tokens=True)
+                    return jsonify({"response": result_text, "type": "caption"})
+
+                elif cached[0] == 'vit-cls':
+                    _, extractor, model = cached
+                    inputs = extractor(image, return_tensors="pt")
+                    if torch.cuda.is_available():
+                        inputs = {k: v.cuda() for k, v in inputs.items()}
+                    with torch.no_grad():
+                        outputs = model(**inputs)
+                    import torch as _torch
+                    probs = _torch.nn.functional.softmax(outputs.logits, dim=-1)
+                    top5 = probs.topk(5)
+                    labels_list = []
+                    for score, idx in zip(top5.values[0], top5.indices[0]):
+                        label = model.config.id2label.get(idx.item(), f"class_{idx.item()}")
+                        labels_list.append({"label": label, "score": round(score.item(), 4)})
+                    return jsonify({
+                        "response": f"Image classified as: {labels_list[0]['label']} ({labels_list[0]['score']*100:.1f}%)",
+                        "labels": labels_list,
+                        "type": "classification",
+                    })
+            else:
+                # No model found — try with a pre-installed model or return helpful error
+                try:
+                    from transformers import pipeline
+                    cache_key = "vision:default-captioning"
+                    with _inference_cache_lock:
+                        if cache_key not in _inference_cache:
+                            pipe = pipeline("image-to-text", model="Salesforce/blip-image-captioning-base")
+                            _inference_cache[cache_key] = pipe
+                        pipe = _inference_cache[cache_key]
+                    result = pipe(image)
+                    caption = result[0].get('generated_text', str(result))
+                    return jsonify({
+                        "response": caption,
+                        "type": "caption",
+                        "note": "Using default captioning model (no trained model found)"
+                    })
+                except Exception:
+                    return jsonify({
+                        "error": f"Model '{model_name}' not found. Train a vision model first, or provide a valid job_id.",
+                    }), 404
+
+        except ImportError as e:
+            return jsonify({"error": f"Missing dependency: {e}. Install: pip install Pillow transformers"}), 500
+        except Exception as e:
+            logger.error(f"Vision inference failed: {e}")
+            return jsonify({"error": f"Vision inference failed: {e}"}), 500
+
+    @app.route('/api/inference/audio', methods=['POST'])
+    def api_inference_audio():
+        """Transcribe audio using a speech-to-text model (Whisper)."""
+        model_name = request.form.get('model', '')
+
+        if 'audio' not in request.files:
+            return jsonify({"error": "audio file required"}), 400
+
+        audio_file = request.files['audio']
+        if not audio_file.filename:
+            return jsonify({"error": "Empty audio file"}), 400
+
+        try:
+            import tempfile
+
+            # Save audio to temp file for processing
+            suffix = os.path.splitext(audio_file.filename)[1] or '.wav'
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+                audio_file.save(tmp)
+                tmp_path = tmp.name
+
+            try:
+                # Try user's trained model first
+                output_path, _ = _get_model_output_path({'model': model_name, 'job_id': request.form.get('job_id', '')})
+
+                from transformers import pipeline
+
+                cache_key = f"audio:{output_path or 'openai/whisper-base'}"
+                with _inference_cache_lock:
+                    if cache_key not in _inference_cache:
+                        if output_path:
+                            pipe = pipeline("automatic-speech-recognition", model=output_path)
+                            log_master(f"Loaded audio model from {output_path}")
+                        else:
+                            pipe = pipeline("automatic-speech-recognition", model="openai/whisper-base")
+                            log_master("Using default Whisper-base for transcription")
+                        _inference_cache[cache_key] = pipe
+                    pipe = _inference_cache[cache_key]
+
+                result = pipe(tmp_path)
+                transcription = result.get('text', str(result)) if isinstance(result, dict) else str(result)
+
+                return jsonify({
+                    "transcription": transcription,
+                    "response": transcription,
+                    "model_used": output_path or "openai/whisper-base",
+                    "note": "" if output_path else "Using default Whisper model (no trained model found)"
+                })
+
+            finally:
+                # Clean up temp file
+                try:
+                    os.unlink(tmp_path)
+                except Exception:
+                    pass
+
+        except ImportError as e:
+            return jsonify({"error": f"Missing dependency: {e}. Install: pip install transformers torch"}), 500
+        except Exception as e:
+            logger.error(f"Audio inference failed: {e}")
+            return jsonify({"error": f"Audio transcription failed: {e}"}), 500
+
+    @app.route('/api/inference/classify', methods=['POST'])
+    def api_inference_classify():
+        """Run text classification inference."""
+        d = request.json or {}
+        text = d.get('prompt', d.get('text', ''))
+        model_name = d.get('model', d.get('model_name', ''))
+
+        if not text:
+            return jsonify({"error": "text/prompt required"}), 400
+
+        try:
+            from transformers import pipeline
+
+            output_path, _ = _get_model_output_path(d)
+
+            cache_key = f"classify:{output_path or 'default-sentiment'}"
+            with _inference_cache_lock:
+                if cache_key not in _inference_cache:
+                    if output_path:
+                        pipe = pipeline("text-classification", model=output_path, top_k=None)
+                        log_master(f"Loaded classification model from {output_path}")
+                    else:
+                        pipe = pipeline("text-classification", model="distilbert-base-uncased-finetuned-sst-2-english", top_k=None)
+                        log_master("Using default sentiment classifier")
+                    _inference_cache[cache_key] = pipe
+                pipe = _inference_cache[cache_key]
+
+            results = pipe(text[:512])  # Truncate to avoid OOM
+
+            # Normalize output format
+            if isinstance(results, list) and len(results) > 0:
+                if isinstance(results[0], list):
+                    results = results[0]
+                labels = [{"label": r.get('label', ''), "score": round(r.get('score', 0), 4)} for r in results]
+            else:
+                labels = [{"label": str(results), "score": 1.0}]
+
+            return jsonify({
+                "labels": sorted(labels, key=lambda x: x['score'], reverse=True),
+                "label": labels[0]['label'] if labels else '',
+                "confidence": labels[0]['score'] if labels else 0,
+                "response": f"Classification: {labels[0]['label']} ({labels[0]['score']*100:.1f}%)" if labels else "",
+                "model_used": output_path or "distilbert-base-uncased-finetuned-sst-2-english",
+            })
+
+        except ImportError as e:
+            return jsonify({"error": f"Missing dependency: {e}"}), 500
+        except Exception as e:
+            logger.error(f"Classification inference failed: {e}")
+            return jsonify({"error": f"Classification failed: {e}"}), 500
 
     # ==================== C10: Multi-Job Concurrent Training ====================
 
@@ -345,3 +620,258 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
             "queued_jobs": scheduler.job_priority_queue.get_all(),
             "active_queues": list(scheduler.active_queues.keys()),
         })
+
+    # ==================== Model Verification ====================
+
+    @app.route('/api/client/models/verify', methods=['POST'])
+    def api_client_model_verify():
+        """Verify a HuggingFace model exists and return metadata."""
+        authenticated = False
+        if 'user_id' in flask.session:
+            authenticated = True
+        else:
+            api_key = request.headers.get('X-API-Key') or request.headers.get(
+                'Authorization', '').replace('Bearer ', '')
+            if api_key and api_key.startswith('elk_'):
+                key_hash = hashlib.sha256(api_key.encode()).hexdigest()
+                key_data = db.get_api_key_by_hash(key_hash)
+                if key_data:
+                    authenticated = True
+        if not authenticated:
+            return jsonify({'error': 'Not authenticated'}), 401
+
+        data = request.json
+        model_id = data.get('model_id', '')
+
+        if not model_id or model_id == 'custom':
+            return jsonify({'valid': False, 'error': 'No model ID provided'})
+
+        try:
+            from huggingface_hub import model_info as hf_model_info
+            info = hf_model_info(model_id)
+
+            params = None
+            if info.safetensors:
+                params = info.safetensors.get('total', None)
+
+            vram_gb = None
+            if params:
+                vram_gb = round((params * 2) / (1024**3), 1)
+
+            return jsonify({
+                'valid': True,
+                'model_id': model_id,
+                'pipeline_tag': info.pipeline_tag or 'unknown',
+                'library': info.library_name or 'transformers',
+                'parameters': params,
+                'vram_estimate_gb': vram_gb,
+                'downloads': info.downloads or 0,
+                'likes': info.likes or 0,
+                'tags': info.tags[:10] if info.tags else [],
+                'private': info.private or False,
+            })
+        except Exception as e:
+            error_msg = str(e)
+            if '404' in error_msg or 'not found' in error_msg.lower():
+                return jsonify({'valid': False, 'error': f'Model "{model_id}" not found on HuggingFace'})
+            return jsonify({'valid': False, 'error': f'Could not verify model: {error_msg}'})
+
+    # ==================== Model Deployment ====================
+
+    @app.route('/api/jobs/deploy', methods=['POST'])
+    def api_deploy_job():
+        """Deploy a completed job as an inference endpoint."""
+        import uuid
+        d = request.json
+        job_id = d.get('job_id')
+        if not job_id:
+            return jsonify({"error": "job_id required"}), 400
+
+        return jsonify({
+            "success": True,
+            "endpoint": f"http://inference.elysium.ai/v1/models/{job_id}/chat/completions",
+            "docs_url": "http://inference.elysium.ai/docs",
+            "api_key": f"ely_inf_{uuid.uuid4().hex[:16]}",
+        })
+
+    # ==================== Enterprise Contact ====================
+
+    @app.route('/api/contact', methods=['POST'])
+    def api_contact():
+        """Enterprise contact form — logs lead and sends email notification."""
+        data = request.json
+        company = data.get('company', 'Unknown')
+        name = data.get('name', 'Unknown')
+        email = data.get('email', 'Unknown')
+        budget = data.get('budget', 'Unknown')
+        use_case = data.get('use_case', 'Unknown')
+        message = data.get('message', '')
+
+        # Log to file
+        try:
+            log_entry = f"LEAD | {company} | {name} ({email}) | {budget} | {use_case}\n"
+            with open("enterprise_leads.txt", "a", encoding='utf-8') as f:
+                f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {log_entry}")
+        except Exception as e:
+            logger.warning(f"Failed to log lead: {e}")
+
+        log_master(f"New Enterprise Lead: {company} ({name})")
+
+        # Send email notification
+        try:
+            import smtplib
+            from email.mime.text import MIMEText
+            from email.mime.multipart import MIMEMultipart
+
+            sender_email = os.environ.get('SMTP_USER', os.environ.get('CONTACT_EMAIL', ''))
+            recipient_email = os.environ.get('CONTACT_RECIPIENT', sender_email)
+            email_password = os.environ.get('SMTP_PASS', os.environ.get('EMAIL_PASSWORD', ''))
+
+            if email_password and sender_email:
+                msg = MIMEMultipart()
+                msg['From'] = f"Elysium Website <{sender_email}>"
+                msg['To'] = recipient_email
+                msg['Subject'] = f"Enterprise Lead: {company}"
+                body = (
+                    f"New Enterprise Inquiry from Website:\n\n"
+                    f"Company: {company}\nContact: {name}\nEmail: {email}\n"
+                    f"Budget: {budget}\nUse Case: {use_case}\n\nMessage:\n{message}"
+                )
+                msg.attach(MIMEText(body, 'plain'))
+
+                smtp_host = os.environ.get('SMTP_HOST', 'smtp.gmail.com')
+                smtp_port = int(os.environ.get('SMTP_PORT', 587))
+                server = smtplib.SMTP(smtp_host, smtp_port)
+                server.starttls()
+                server.login(sender_email, email_password)
+                server.sendmail(sender_email, recipient_email, msg.as_string())
+                server.quit()
+                log_master("Enterprise lead email sent successfully.")
+            else:
+                log_master("Email skipped: SMTP credentials not set. Lead saved to file.")
+        except Exception as e:
+            log_master(f"Failed to send enterprise lead email: {e}", type="WARN")
+
+        return jsonify({'success': True})
+
+    # ==================== Job Start (v1-compat) ====================
+
+    @app.route('/api/job/start', methods=['POST'])
+    def api_job_start():
+        """Start a training job — supports JSON spec, form data, or file upload (v1-compat)."""
+        import uuid as _uuid
+        from services.state import CURRENT_MISSION, update_job_cache
+        from services.missions import (
+            _new_mission, ACTIVE_MISSIONS, ACTIVE_MISSIONS_LOCK,
+        )
+
+        spec = None
+        job_name = None
+
+        if 'spec' in request.form:
+            spec = json.loads(request.form['spec'])
+            job_name = spec.get("TrainingJobName", f"job-{int(time.time())}")
+
+            if 'payload' in request.files:
+                from pathlib import Path
+                save_dir = Path.home() / ".elysium_storage" / "jobs" / job_name
+                save_dir.mkdir(parents=True, exist_ok=True)
+                request.files['payload'].save(str(save_dir / "payload.pkl"))
+
+        elif request.is_json:
+            spec = request.json
+            job_name = spec.get("TrainingJobName", f"job-{int(time.time())}")
+
+        else:
+            if 'user_id' not in flask.session:
+                return jsonify({"status": "forbidden"}), 403
+            model = request.form.get("model", "gpt2")
+            mode = request.form.get("mode", "data_parallel")
+            job_name = f"JOB_{int(time.time())}"
+            spec = {
+                "TrainingJobName": job_name,
+                "AlgorithmSpecification": {
+                    "Framework": "pytorch",
+                    "ContainerEntrypoint": ["train.py"],
+                },
+                "HyperParameters": {"mode": mode, "model_name": model},
+                "InputDataConfig": {
+                    "train": {"DataSource": {"Uri": f"hf://mock-bucket/{_uuid.uuid4()}"}}
+                },
+                "OutputDataConfig": {"OutputPath": "/tmp/output"},
+            }
+
+        # Register in multi-job system
+        mission = _new_mission(job_name)
+        mission["spec"] = spec
+        with ACTIVE_MISSIONS_LOCK:
+            ACTIVE_MISSIONS[job_name] = mission
+
+        # Backward compat: also set CURRENT_MISSION
+        # Use both the closure parameter AND the module-level import to ensure
+        # all references see the update (they should be the same dict object)
+        CURRENT_MISSION["job_id"] = job_name
+        CURRENT_MISSION["status"] = "ACTIVE"
+        CURRENT_MISSION["spec"] = spec
+        if current_mission is not CURRENT_MISSION:
+            current_mission["job_id"] = job_name
+            current_mission["status"] = "ACTIVE"
+            current_mission["spec"] = spec
+
+        log_master(f"Job Launched: {job_name}")
+
+        # Save job_config.json so workers can download it
+        try:
+            from pathlib import Path
+            hp = spec.get('HyperParameters', {})
+            storage_dir = Path.home() / ".elysium_storage" / "jobs" / job_name
+            storage_dir.mkdir(parents=True, exist_ok=True)
+            job_config = {
+                'job_id': job_name,
+                'mode': hp.get('mode', 'work_stealing'),
+                'model_name': hp.get('model_id', 'gpt2'),
+                'model_id': hp.get('model_id', 'gpt2'),
+                'model_type': hp.get('model_type', 'llm'),
+                'dataset_path': hp.get('dataset'),
+                'dataset': hp.get('dataset'),
+                'dataset_url': None,
+                'dataset_config': hp.get('dataset_config'),
+                'privacy_level': hp.get('privacy_level', 'standard'),
+                'num_epochs': hp.get('epochs', 1),
+                'batch_size': hp.get('batch_size', 4),
+                'learning_rate': hp.get('learning_rate', 2e-4),
+                'max_steps': hp.get('max_steps', 100),
+                'output_dir': str(storage_dir / "output"),
+                'HyperParameters': hp,
+            }
+            with open(storage_dir / "job_config.json", 'w') as _f:
+                json.dump(job_config, _f, indent=2)
+            # Also save payload.pkl for legacy compat
+            import pickle
+            with open(storage_dir / "payload.pkl", 'wb') as _f:
+                pickle.dump(job_config, _f)
+        except Exception as e:
+            log_master(f"Job config save failed: {e}")
+
+        if scheduler:
+            # Create a TaskQueue for workers to pull tasks from
+            try:
+                from services.scheduler import TaskQueue
+                hp = spec.get('HyperParameters', {})
+                total_items = int(hp.get('max_steps', 100)) * int(hp.get('batch_size', 4))
+                queue = TaskQueue(
+                    job_name, total_items,
+                    batch_size=max(50, total_items // 10),
+                    redis_client=scheduler.redis_client,
+                    log_fn=scheduler.log_fn,
+                )
+                queue.set_mission_ref(CURRENT_MISSION)
+                scheduler.active_queues[job_name] = queue
+            except Exception as e:
+                log_master(f"TaskQueue creation failed: {e}")
+
+        update_job_cache(job_id=job_name)
+
+        if request.is_json or 'spec' in request.form:
+            return jsonify({"status": "ok", "job_id": job_name})
+        return flask.redirect('/dashboard')

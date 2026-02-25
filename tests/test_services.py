@@ -147,14 +147,19 @@ class TestState(unittest.TestCase):
 
     def test_get_gpu_rate(self):
         from services.state import get_gpu_rate
-        self.assertEqual(get_gpu_rate("NVIDIA H100"), 2.50)
+        self.assertEqual(get_gpu_rate("NVIDIA H100"), 3.50)
         self.assertEqual(get_gpu_rate(None), 0.01)
         self.assertEqual(get_gpu_rate("Unknown GPU XYZ"), 0.05)
 
     def test_gpu_rate_fuzzy_match(self):
         from services.state import get_gpu_rate
         rate = get_gpu_rate("NVIDIA GeForce RTX 4090")
-        self.assertEqual(rate, 1.00)
+        self.assertEqual(rate, 0.80)
+        # Verify longest-match: "RTX 4060 Ti" should NOT match "RTX 4060"
+        rate_ti = get_gpu_rate("NVIDIA GeForce RTX 4060 Ti")
+        self.assertEqual(rate_ti, 0.18)
+        rate_base = get_gpu_rate("NVIDIA GeForce RTX 4060")
+        self.assertEqual(rate_base, 0.14)
 
 
 class TestMultiGPU(unittest.TestCase):

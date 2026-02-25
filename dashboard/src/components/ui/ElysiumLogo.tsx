@@ -4,6 +4,7 @@ interface Props {
 }
 
 export default function ElysiumLogo({ className = '', size = 32 }: Props) {
+  const id = `logo-${size}`
   return (
     <svg
       viewBox="0 0 32 32"
@@ -14,14 +15,36 @@ export default function ElysiumLogo({ className = '', size = 32 }: Props) {
       className={className}
     >
       <defs>
-        <linearGradient id="logoGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" style={{ stopColor: '#10B981' }} />
-          <stop offset="100%" style={{ stopColor: '#06B6D4' }} />
+        <linearGradient id={`${id}-grad`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#10B981" />
+          <stop offset="100%" stopColor="#06B6D4" />
         </linearGradient>
+        <filter id={`${id}-glow`} x="-50%" y="-50%" width="200%" height="200%">
+          <feGaussianBlur in="SourceGraphic" stdDeviation="1.5" result="blur" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
       </defs>
-      <circle cx="16" cy="16" r="14" fill="url(#logoGradient)" />
-      <path d="M16 8L22 12V20L16 24L10 20V12L16 8Z" fill="white" fillOpacity="0.9" />
-      <path d="M16 12L19 14V18L16 20L13 18V14L16 12Z" fill="url(#logoGradient)" />
+      {/* Outer ring with gradient */}
+      <circle cx="16" cy="16" r="15" stroke={`url(#${id}-grad)`} strokeWidth="1.5" fill="none" opacity="0.3" />
+      {/* Inner filled circle */}
+      <circle cx="16" cy="16" r="13" fill={`url(#${id}-grad)`} />
+      {/* Hexagonal crystal — outer */}
+      <path
+        d="M16 7L22.5 11.5V20.5L16 25L9.5 20.5V11.5L16 7Z"
+        fill="white"
+        fillOpacity="0.9"
+        filter={`url(#${id}-glow)`}
+      />
+      {/* Hexagonal crystal — inner */}
+      <path
+        d="M16 11.5L19.5 13.75V18.25L16 20.5L12.5 18.25V13.75L16 11.5Z"
+        fill={`url(#${id}-grad)`}
+      />
+      {/* Center node dot */}
+      <circle cx="16" cy="16" r="1.5" fill="white" fillOpacity="0.9" />
     </svg>
   )
 }

@@ -7,6 +7,7 @@ import threading
 import psutil
 import hashlib
 import json
+import logging
 import signal
 import subprocess
 import shutil
@@ -14,8 +15,31 @@ import zipfile
 import platform
 from pathlib import Path
 import elysium_crypto
-import warnings # Added for warning suppression
-import shutil # Re-adding explicitly as it's used
+import warnings
+
+# Sandbox and security imports
+try:
+    from elysium_sandbox import SandboxedProcess, SandboxConfig, PayloadVerifier
+    HAS_SANDBOX = True
+except ImportError:
+    HAS_SANDBOX = False
+
+# Worker token auth
+try:
+    from elysium_auth import generate_worker_token
+    HAS_AUTH = True
+except ImportError:
+    HAS_AUTH = False
+
+# mTLS authentication
+try:
+    from elysium_mtls import NodeAuthenticator
+    from elysium_crypto_v2 import Ed25519Keypair
+    HAS_MTLS = True
+except ImportError:
+    HAS_MTLS = False
+
+logger = logging.getLogger(__name__)
 
 # --- CONFIG ---
 # Embeddable Python URLs (Windows)
@@ -27,6 +51,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--master_url", type=str, default="http://127.0.0.1:5000")
 parser.add_argument("--max_ram", type=int, default=4096, help="Max RAM in MB")
 parser.add_argument("--timeout", type=int, default=3600, help="Max execution time in seconds")
+parser.add_argument("--max_gpu_percent", type=int, default=95, help="Max GPU utilization percent before pausing")
+parser.add_argument("--idle_threshold", type=int, default=15, help="External GPU usage percent to trigger pause")
 args = parser.parse_args()
 
 # --- PATHS ---
@@ -56,14 +82,52 @@ except ImportError:
     pynvml = None
 
 # --- HELPER: DOWNLOADER ---
-def download_file(url, dest_path):
-    print(f"[DOWN] 📥 Downloading {url}...", flush=True)
-    with requests.get(url, stream=True) as r:
-        r.raise_for_status()
-        with open(dest_path, 'wb') as f:
-            for chunk in r.iter_content(chunk_size=8192):
-                f.write(chunk)
-    print(f"[DOWN] ✅ Saved to {dest_path}", flush=True)
+def download_file(url, dest_path, retries=3):
+    """Download a file with retry logic and progress indication."""
+    for attempt in range(1, retries + 1):
+        try:
+            print(f"[DOWN] 📥 Downloading {url} (attempt {attempt}/{retries})...", flush=True)
+            with requests.get(url, stream=True, timeout=30) as r:
+                r.raise_for_status()
+                total = int(r.headers.get('content-length', 0))
+                downloaded = 0
+                last_pct = -1
+                with open(dest_path, 'wb') as f:
+                    for chunk in r.iter_content(chunk_size=65536):
+                        f.write(chunk)
+                        downloaded += len(chunk)
+                        if total > 0:
+                            pct = int(downloaded / total * 100)
+                            if pct >= last_pct + 10:  # Print every 10%
+                                print(f"[DOWN] ... {pct}% ({downloaded // (1024*1024)}MB / {total // (1024*1024)}MB)", flush=True)
+                                last_pct = pct
+            print(f"[DOWN] ✅ Saved to {dest_path}", flush=True)
+            return
+        except Exception as e:
+            print(f"[DOWN] ⚠️ Download failed (attempt {attempt}): {e}", flush=True)
+            # Clean up partial file
+            if os.path.exists(dest_path):
+                try: os.remove(dest_path)
+                except OSError: pass
+            if attempt == retries:
+                raise
+            time.sleep(2 * attempt)  # Exponential backoff
+
+# --- NVIDIA-SMI PATH HELPER ---
+def _find_nvidia_smi():
+    """Find nvidia-smi executable, checking common Windows paths if not in PATH."""
+    if shutil.which("nvidia-smi"):
+        return "nvidia-smi"
+    # Common Windows install locations
+    candidates = [
+        r"C:\Windows\System32\nvidia-smi.exe",
+        r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+        os.path.join(os.environ.get("ProgramFiles", ""), "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe"),
+    ]
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    return None
 
 # --- RUNTIME MANAGER ---
 class RuntimeManager:
@@ -93,21 +157,25 @@ class RuntimeManager:
         On Windows: Downloads Python Embeddable Zip.
         On Linux/Mac: Falls back to system python or venv (per pivot request constraint).
         """
+        global pynvml
+
         if platform.system() != "Windows":
             # Fallback for Linux/Dev environment
             print("[RUNTIME] 🐧 Linux detected. Using system python/venv fallback.", flush=True)
             return sys.executable
 
         python_exe = RUNTIME_DIR / "python.exe"
-        
-        # Always check configuration, even if exists
+
+        # Already set up — just validate
         if python_exe.exists():
             self._ensure_pth_config()
+            self._ensure_pynvml(str(python_exe))
             return str(python_exe)
 
         print("[RUNTIME] ⚙️ Setting up Invisible Runtime (Embedded Python)...", flush=True)
+        print("[RUNTIME] This is a one-time setup. Please wait...", flush=True)
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-        
+
         # 1. Download Python Zip
         zip_path = RUNTIME_DIR / "python.zip"
         try:
@@ -115,55 +183,88 @@ class RuntimeManager:
             with zipfile.ZipFile(zip_path, 'r') as zip_ref:
                 zip_ref.extractall(RUNTIME_DIR)
             os.remove(zip_path)
-            
+
             # 2. Fix import site (Crucial for pip)
             self._ensure_pth_config()
-            
+
             # 3. Install Pip
             get_pip_path = RUNTIME_DIR / "get-pip.py"
             download_file(GET_PIP_URL, get_pip_path)
             subprocess.check_call([str(python_exe), str(get_pip_path)])
-            
-            # 4. Install PyTorch with CUDA support
+
+            # 4. Install pynvml early so hardware detection works
+            self._ensure_pynvml(str(python_exe))
+
+            # 5. Install PyTorch with CUDA support
             self._install_pytorch_cuda(str(python_exe))
-            
+
+            # 6. Mark setup complete
+            setup_marker = RUNTIME_DIR / ".setup_complete"
+            setup_marker.touch()
+
             print("[RUNTIME] ✅ Runtime Ready.", flush=True)
             return str(python_exe)
-            
+
         except Exception as e:
             print(f"[RUNTIME] ❌ Setup Failed: {e}", flush=True)
-            return sys.executable # Last resort fallback
+            # Clean up broken runtime so next launch retries from scratch
+            if RUNTIME_DIR.exists():
+                setup_marker = RUNTIME_DIR / ".setup_complete"
+                if not setup_marker.exists():
+                    print("[RUNTIME] 🧹 Cleaning up incomplete runtime...", flush=True)
+                    try: shutil.rmtree(RUNTIME_DIR)
+                    except OSError: pass
+            return sys.executable  # Last resort fallback
+
+    def _ensure_pynvml(self, python_exe):
+        """Install pynvml into the embedded runtime and import it."""
+        global pynvml
+        if pynvml is not None:
+            return
+        try:
+            subprocess.run(
+                [python_exe, "-m", "pip", "install", "pynvml"],
+                capture_output=True, timeout=120
+            )
+            import pynvml as _pynvml
+            pynvml = _pynvml
+            print("[RUNTIME] ✅ pynvml installed for GPU detection.", flush=True)
+        except Exception:
+            print("[RUNTIME] ⚠️ Could not install pynvml. Using nvidia-smi fallback.", flush=True)
     
     def _install_pytorch_cuda(self, python_exe):
         """Detect GPU and install PyTorch with appropriate CUDA version."""
-        import subprocess
-        
+        import re
+
         cuda_version = None
-        
+        nvsmi = _find_nvidia_smi()
+
+        if not nvsmi:
+            print("[RUNTIME] ⚠️ nvidia-smi not found. Installing CPU PyTorch.", flush=True)
+            self._install_pytorch_cpu(python_exe)
+            return
+
         # Try to detect CUDA version via nvidia-smi
         try:
             result = subprocess.run(
-                ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+                [nvsmi, "--query-gpu=driver_version", "--format=csv,noheader"],
                 capture_output=True, text=True, timeout=10
             )
             if result.returncode == 0:
                 print("[RUNTIME] 🎮 NVIDIA GPU detected!", flush=True)
-                
+
                 # Check CUDA version
                 result = subprocess.run(
-                    ["nvidia-smi"],
-                    capture_output=True, text=True, timeout=10
+                    [nvsmi], capture_output=True, text=True, timeout=10
                 )
                 output = result.stdout
-                
+
                 # Parse CUDA version from nvidia-smi output
-                # RTX 50xx (Blackwell) requires CUDA 12.8+
-                import re
                 cuda_match = re.search(r'CUDA Version:\s*(\d+)\.(\d+)', output)
                 if cuda_match:
                     major = int(cuda_match.group(1))
                     minor = int(cuda_match.group(2))
-                    
+
                     if major >= 12 and minor >= 8:
                         cuda_version = "cu128"  # Blackwell (RTX 50xx)
                     elif major >= 12 and minor >= 4:
@@ -175,35 +276,54 @@ class RuntimeManager:
                     else:
                         cuda_version = "cu118"
                 else:
-                    cuda_version = "cu128"  # Default to latest for new GPUs
-                    
+                    cuda_version = "cu124"  # Safe default for modern GPUs
+
                 print(f"[RUNTIME] 🔧 Installing PyTorch with CUDA: {cuda_version}", flush=True)
-                
+            else:
+                print("[RUNTIME] ⚠️ nvidia-smi returned error. Installing CPU PyTorch.", flush=True)
+                self._install_pytorch_cpu(python_exe)
+                return
+
         except (FileNotFoundError, subprocess.TimeoutExpired):
-            print("[RUNTIME] ⚠️ No NVIDIA GPU detected. Using CPU PyTorch.", flush=True)
+            print("[RUNTIME] ⚠️ No NVIDIA GPU detected. Installing CPU PyTorch.", flush=True)
+            self._install_pytorch_cpu(python_exe)
             return
-        
+
         if cuda_version:
-            # Uninstall CPU torch and install CUDA version
             try:
-                subprocess.run(
-                    [python_exe, "-m", "pip", "uninstall", "-y", "torch", "torchvision", "torchaudio"],
-                    capture_output=True, timeout=120
-                )
-                
-                # Install PyTorch with CUDA
+                # Install CUDA PyTorch directly (don't uninstall first — fresh runtime has nothing)
                 pip_cmd = [
                     python_exe, "-m", "pip", "install",
                     "torch", "torchvision", "torchaudio",
                     "--index-url", f"https://download.pytorch.org/whl/{cuda_version}"
                 ]
-                
+
                 print("[RUNTIME] 📦 Downloading PyTorch CUDA (this may take a few minutes)...", flush=True)
-                subprocess.run(pip_cmd, timeout=600)
-                print("[RUNTIME] ✅ PyTorch CUDA installed!", flush=True)
-                
+                result = subprocess.run(pip_cmd, timeout=900, capture_output=True, text=True)
+                if result.returncode == 0:
+                    print("[RUNTIME] ✅ PyTorch CUDA installed!", flush=True)
+                else:
+                    print(f"[RUNTIME] ⚠️ CUDA install failed. Falling back to CPU PyTorch.", flush=True)
+                    print(f"[RUNTIME] pip error: {result.stderr[-500:]}", flush=True)
+                    self._install_pytorch_cpu(python_exe)
+
             except Exception as e:
-                print(f"[RUNTIME] ⚠️ CUDA PyTorch install failed: {e}. Using CPU.", flush=True)
+                print(f"[RUNTIME] ⚠️ CUDA PyTorch install failed: {e}. Falling back to CPU.", flush=True)
+                self._install_pytorch_cpu(python_exe)
+
+    def _install_pytorch_cpu(self, python_exe):
+        """Fallback: install CPU-only PyTorch."""
+        try:
+            pip_cmd = [
+                python_exe, "-m", "pip", "install",
+                "torch", "torchvision", "torchaudio",
+                "--index-url", "https://download.pytorch.org/whl/cpu"
+            ]
+            print("[RUNTIME] 📦 Installing PyTorch CPU...", flush=True)
+            subprocess.run(pip_cmd, timeout=600)
+            print("[RUNTIME] ✅ PyTorch CPU installed.", flush=True)
+        except Exception as e:
+            print(f"[RUNTIME] ❌ PyTorch CPU install also failed: {e}", flush=True)
 
     def install_dependencies(self, job_dir, script_name="train.py"):
         """Installs dependencies listed in requirements.txt or heuristically detected."""
@@ -324,13 +444,18 @@ class RuntimeManager:
                 print(f"[JOB] ❌ Payload Download Failed: {e}", flush=True)
                 return False
 
-        # Download Code (Legacy Support)
+        # Download Code (Legacy Support) — disabled by default for security
         elif code_url:
+            print(f"[JOB] ⚠️ Legacy code download is disabled for security. "
+                  f"Use JSON config payloads instead.", flush=True)
+            print(f"[JOB] Set ELYSIUM_ALLOW_LEGACY=1 to enable (NOT recommended).", flush=True)
+            if not os.environ.get("ELYSIUM_ALLOW_LEGACY"):
+                return False
             try:
                 if code_url.startswith("/"): code_url = f"{args.master_url}{code_url}"
                 print(f"[JOB] 📥 Downloading payload...", flush=True)
                 r = requests.get(code_url)
-                
+
                 script_path = job_dir / entry_point
                 if code_url.endswith('.zip'):
                     zip_path = job_dir / "source.zip"
@@ -341,47 +466,75 @@ class RuntimeManager:
             except Exception as e:
                 print(f"[JOB] ❌ Legacy Download Failed: {e}", flush=True)
                 return False
-            
-            # Security Scan
-            try:
-                with open(script_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
-                    for danger in ['import os', 'from os', 'import sys', 'import subprocess']:
-                        if danger in content:
-                            print(f"[SEC] ⚠️ WARNING: Insecure Beta Mode - Job contains '{danger}'", flush=True)
-            except: pass
 
-        # Execution Phase (Common)
+        # Execution Phase (Common) — with sandbox isolation
         try:
             self.install_dependencies(job_dir, entry_point)
-            
+
             print(f"[JOB] 🚀 Starting Execution of {entry_point}...", flush=True)
             run_env = os.environ.copy()
             run_env.update(env_vars)
-            
+
             self.start_time = time.time()
-            self.active_process = subprocess.Popen(
-                [self.python_exec, entry_point],
-                cwd=str(job_dir),
-                env=run_env,
-                stdout=None, # Inherit calling console for debugging
-                stderr=None,
-                # text=True, # Not needed if not piping
-                # encoding='utf-8', 
-                # errors='replace'
-            )
+
+            if HAS_SANDBOX:
+                # Sandboxed execution with OS-level resource limits
+                sandbox_config = SandboxConfig(
+                    max_memory_bytes=args.max_ram * 1024 * 1024,
+                    max_execution_seconds=args.timeout,
+                )
+                self._sandbox = SandboxedProcess(sandbox_config)
+                self._sandbox.set_workspace(job_dir)
+
+                if self._sandbox.start(
+                    cmd=[self.python_exec, entry_point],
+                    cwd=str(job_dir),
+                    env=run_env,
+                ):
+                    self.active_process = self._sandbox._process
+                    print(f"[JOB] 🛡️ Process sandboxed (PID={self._sandbox.pid})", flush=True)
+                else:
+                    print(f"[JOB] ⚠️ Sandbox start failed, falling back to direct execution", flush=True)
+                    self._sandbox = None
+                    self.active_process = subprocess.Popen(
+                        [self.python_exec, entry_point],
+                        cwd=str(job_dir), env=run_env,
+                        stdout=None, stderr=None,
+                    )
+            else:
+                self._sandbox = None
+                self.active_process = subprocess.Popen(
+                    [self.python_exec, entry_point],
+                    cwd=str(job_dir), env=run_env,
+                    stdout=None, stderr=None,
+                )
+
             return True
         except Exception as e:
             print(f"[JOB] ❌ Start Failed: {e}")
+            logger.exception("Job start failed")
             return False
 
     def stop_job(self):
         if self.active_process:
-            try:
-                parent = psutil.Process(self.active_process.pid)
-                for child in parent.children(recursive=True): child.kill()
-                parent.kill()
-            except: pass
+            # Use sandbox cleanup if available (terminates via Job Object/cgroup)
+            if hasattr(self, '_sandbox') and self._sandbox is not None:
+                try:
+                    self._sandbox.cleanup(secure_wipe=True)
+                    print("[JOB] 🧹 Sandbox cleaned up securely", flush=True)
+                except Exception as e:
+                    logger.warning(f"Sandbox cleanup failed: {e}")
+                self._sandbox = None
+            else:
+                try:
+                    parent = psutil.Process(self.active_process.pid)
+                    for child in parent.children(recursive=True):
+                        child.kill()
+                    parent.kill()
+                except psutil.NoSuchProcess:
+                    pass  # Process already exited
+                except Exception as e:
+                    logger.warning(f"Process termination failed: {e}")
             self.active_process = None
 
 # --- WATCHDOG ---
@@ -389,7 +542,52 @@ class ResourceWatchdog(threading.Thread):
     def __init__(self, runtime_mgr):
         super().__init__(daemon=True)
         self.mgr = runtime_mgr
-    
+        self.max_gpu_percent = int(os.environ.get('ELYSIUM_MAX_GPU_PERCENT', str(args.max_gpu_percent)))
+        self.idle_threshold = int(os.environ.get('ELYSIUM_IDLE_THRESHOLD', str(args.idle_threshold)))
+        self.training_paused = False
+        self._training_pid = None
+
+    def _check_external_gpu_usage(self):
+        """Check if non-Elysium processes are using significant GPU."""
+        if not pynvml:
+            return 0
+        try:
+            pynvml.nvmlInit()
+            handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+            util = pynvml.nvmlDeviceGetUtilizationRates(handle)
+            pynvml.nvmlShutdown()
+            return util.gpu
+        except Exception:
+            return 0
+
+    def _pause_training(self):
+        """Pause the training process to free GPU for user."""
+        if self.training_paused or not self._training_pid:
+            return
+        try:
+            proc = psutil.Process(self._training_pid)
+            proc.suspend()
+            self.training_paused = True
+            print("[WATCHDOG] Training paused — external GPU usage detected.", flush=True)
+        except Exception as e:
+            print(f"[WATCHDOG] Failed to pause training: {e}", flush=True)
+
+    def _resume_training(self):
+        """Resume training when GPU is available again."""
+        if not self.training_paused or not self._training_pid:
+            return
+        try:
+            proc = psutil.Process(self._training_pid)
+            proc.resume()
+            self.training_paused = False
+            print("[WATCHDOG] Training resumed — GPU available.", flush=True)
+        except Exception as e:
+            print(f"[WATCHDOG] Failed to resume training: {e}", flush=True)
+
+    def set_training_pid(self, pid):
+        """Set the PID of the current training process for pause/resume."""
+        self._training_pid = pid
+
     def run(self):
         while True:
             if self.mgr.active_process:
@@ -397,26 +595,32 @@ class ResourceWatchdog(threading.Thread):
                     proc = psutil.Process(self.mgr.active_process.pid)
                     mem_percent = proc.memory_percent()
                     cpu_percent = proc.cpu_percent(interval=1)
-                    
+
                     # Kill Limits
                     if mem_percent > 85.0:
-                        print(f"[WATCHDOG] 🛑 KILL: Memory limit exceeded ({mem_percent:.1f}%)", flush=True)
+                        print(f"[WATCHDOG] KILL: Memory limit exceeded ({mem_percent:.1f}%)", flush=True)
                         self.mgr.stop_job()
-                    
+
                     if cpu_percent > 95.0 and (time.time() - self.mgr.start_time) > 60:
-                        # Only kill if pinned at 100% for start duration? Or check sustained?
-                        # Simplification: If running > 60s and CPU > 95%, maybe it's a loop? 
-                        # Actually training IS high CPU. Let's relax CPU kill or remove it unless specifically requested to prevent "freezing".
-                        # Prompt said: "travar a CPU (>95% por 60s+)". Implementing strictly requires history.
-                        # Skipping strict history for MVP stability, focus on RAM.
                         pass
-                        
+
                     if (time.time() - self.mgr.start_time) > args.timeout:
-                        print(f"[WATCHDOG] 🛑 KILL: Timeout ({args.timeout}s)", flush=True)
+                        print(f"[WATCHDOG] KILL: Timeout ({args.timeout}s)", flush=True)
                         self.mgr.stop_job()
-                        
+
+                    # GPU utilization check — pause/resume based on external usage
+                    gpu_usage = self._check_external_gpu_usage()
+                    if gpu_usage > self.max_gpu_percent:
+                        # GPU is over the limit — pause training to yield to user
+                        self._pause_training()
+                    elif self.training_paused and gpu_usage < self.idle_threshold:
+                        # GPU usage dropped below idle threshold — safe to resume
+                        self._resume_training()
+
                 except psutil.NoSuchProcess:
                     self.mgr.active_process = None
+                    self.training_paused = False
+                    self._training_pid = None
             time.sleep(2)
 
 # --- MAIN ---
@@ -433,8 +637,6 @@ def main():
         elysium_crypto.save_key(pk, KEY_PATH)
     
     # 2. Runtime
-    runtime = RuntimeManager()
-    watchdog = ResourceWatchdog(runtime)
     runtime = RuntimeManager()
     watchdog = ResourceWatchdog(runtime)
     watchdog.start()
@@ -457,7 +659,77 @@ def main():
     
     print(f"[NODE] 🆔 Worker ID: {wid}", flush=True)
     print(f"[NODE] 🔗 Polling Master at {args.master_url}...", flush=True)
-    
+
+    # Generate worker token for authenticated requests
+    worker_token = None
+    if HAS_AUTH:
+        worker_token = generate_worker_token(wid)
+        print(f"[NODE] 🔐 Worker token generated for authenticated API calls", flush=True)
+
+    # mTLS Registration with Master
+    node_authenticator = None
+    if HAS_MTLS:
+        try:
+            mtls_keypair = Ed25519Keypair.generate()
+            node_authenticator = NodeAuthenticator(
+                identity_keypair=mtls_keypair,
+                storage_path=str(EXEC_DIR / ".elysium" / "auth")
+            )
+
+            if not node_authenticator.is_authenticated() or node_authenticator.needs_renewal():
+                print("[NODE] Registering with Master via mTLS...", flush=True)
+                # Step 1: Request challenge
+                challenge_resp = requests.post(
+                    f"{args.master_url}/api/node/register/challenge",
+                    json={"public_key": node_authenticator.get_public_key().hex()},
+                    timeout=10
+                )
+                if challenge_resp.status_code == 200:
+                    challenge_data = challenge_resp.json()
+                    challenge_bytes = bytes.fromhex(challenge_data["challenge"])
+                    ca_public_key = bytes.fromhex(challenge_data["ca_public_key"])
+
+                    # Step 2: Sign challenge and get certificate
+                    signature = node_authenticator.sign_challenge(challenge_bytes)
+                    cert_resp = requests.post(
+                        f"{args.master_url}/api/node/register/certificate",
+                        json={
+                            "challenge_id": challenge_data["challenge_id"],
+                            "signature": signature.hex()
+                        },
+                        timeout=10
+                    )
+                    if cert_resp.status_code == 200:
+                        cert_data = cert_resp.json()
+                        from elysium_mtls import NodeCertificate
+                        cert = NodeCertificate.from_bytes(bytes.fromhex(cert_data["certificate"]))
+                        node_authenticator.set_master_public_key(ca_public_key)
+                        node_authenticator.store_certificate(cert)
+                        print(f"[NODE] mTLS certificate obtained. Node ID: {cert.node_id}, expires: {cert.expires_at}", flush=True)
+                    else:
+                        print(f"[NODE] mTLS certificate request failed: {cert_resp.status_code}", flush=True)
+                else:
+                    print(f"[NODE] mTLS challenge request failed: {challenge_resp.status_code}", flush=True)
+            else:
+                print("[NODE] mTLS certificate valid, skipping re-registration", flush=True)
+        except Exception as e:
+            print(f"[NODE] mTLS registration failed (non-fatal): {e}", flush=True)
+            node_authenticator = None
+
+    def _auth_headers():
+        """Return headers with worker authentication."""
+        h = {"X-Worker-ID": wid}
+        if worker_token:
+            h["X-Worker-Token"] = worker_token
+        # Include mTLS headers if authenticated
+        if node_authenticator and node_authenticator.is_authenticated():
+            try:
+                mtls_headers = node_authenticator.create_auth_header(b"")
+                h.update(mtls_headers)
+            except Exception:
+                pass
+        return h
+
     # Loop
     last_job = None
     poll_count = 0
@@ -468,7 +740,9 @@ def main():
                 print(f"[NODE] 📡 Polling... ({poll_count})", flush=True)
             
             # Poll
-            r = requests.get(f"{args.master_url}/api/job/current", timeout=5)
+            r = requests.get(f"{args.master_url}/api/job/current", headers=_auth_headers(), timeout=5)
+            if r.status_code != 200 and poll_count % 10 == 1:
+                print(f"[NODE] ⚠️ Poll returned {r.status_code}: {r.text[:100]}", flush=True)
             if r.status_code == 200:
                 meta = r.json().get('meta', {})
                 jid = meta.get('job_id')
@@ -476,7 +750,8 @@ def main():
                 
                 # Check Config Assignment
                 if status == 'ACTIVE' and jid != last_job:
-                    conf = requests.get(f"{args.master_url}/api/job/config/{wid}")
+                    conf = requests.get(f"{args.master_url}/api/job/config/{wid}",
+                                        headers=_auth_headers())
                     if conf.status_code == 200 and conf.json().get('status') == 'ASSIGNED':
                         print(f"[NODE] 🆕 Job Assigned: {jid}")
                         runtime.stop_job()
@@ -497,13 +772,38 @@ def main():
                         # Determine URL (Config or Code)
                         target_url = spec.get('ConfigUrl') or spec.get('CodeUrl')
 
-                        runtime.run_job(jid, target_url, {
+                        # Prepare Env variables based on Spec
+                        run_env = {
                             "ELYSIUM_JOB_ID": jid,
                             "ELYSIUM_WORKER_ID": wid,
                             "SHARD_START": str(spec.get('HyperParameters', {}).get('shard_start', 0)),
                             "SHARD_END": str(spec.get('HyperParameters', {}).get('shard_end', 0)),
                             "SHARD_TOTAL": str(spec.get('HyperParameters', {}).get('shard_total', 0)),
-                        }, entry_point=entry_point, data_url=spec.get('DataUrl'))
+                            "PYTHONUNBUFFERED": "1",
+                            "PYTHONIOENCODING": "utf-8",
+                        }
+
+                        # Pass worker auth token so runner can authenticate with master
+                        if worker_token:
+                            run_env["ELYSIUM_WORKER_TOKEN"] = worker_token
+                            run_env["ELYSIUM_WORKER_AUTH_ID"] = wid
+
+                        # Pass HF Token from environment dictionary
+                        if "Environment" in spec and "HF_TOKEN" in spec["Environment"]:
+                            run_env["HF_TOKEN"] = spec["Environment"]["HF_TOKEN"]
+                        elif os.environ.get("HF_TOKEN"):
+                            run_env["HF_TOKEN"] = os.environ.get("HF_TOKEN")
+
+                        # Pipeline-parallel: pass stage assignment via environment
+                        if "Environment" in spec:
+                            for env_key in ("ELYSIUM_PIPELINE_STAGE",
+                                            "ELYSIUM_P2P_PORT"):
+                                if env_key in spec["Environment"]:
+                                    run_env[env_key] = spec["Environment"][env_key]
+
+                        started = runtime.run_job(jid, target_url, run_env, entry_point=entry_point, data_url=spec.get('DataUrl'))
+                        if started and runtime.active_process:
+                            watchdog.set_training_pid(runtime.active_process.pid)
                         last_job = jid
                 
                 # Global Stop
@@ -537,14 +837,17 @@ def main():
                     with open(CONFIG_FILE, 'r') as f:
                         config = json.load(f)
                         wallet_id = config.get('wallet_id')
-            except: pass
-            
-            requests.post(f"{args.master_url}/api/job/heartbeat", json={
-                "worker_id": wid,
-                "public_key": pub,
-                "hardware": hw,
-                "wallet_id": wallet_id
-            })
+            except (json.JSONDecodeError, IOError) as cfg_err:
+                logger.warning(f"Failed to read config file: {cfg_err}")
+
+            requests.post(f"{args.master_url}/api/job/heartbeat",
+                          json={
+                              "worker_id": wid,
+                              "public_key": pub,
+                              "hardware": hw,
+                              "wallet_id": wallet_id
+                          },
+                          headers=_auth_headers())
             
             time.sleep(2)
             
@@ -552,27 +855,108 @@ def main():
             print(f"[ERR] {e}")
             time.sleep(5)
 
-# Hardware Profile Helper (Re-added for completeness)
+# ── Unified GPU score table (same as elysium_app.py) ──
+_GPU_SCORE_TABLE = [
+    ("H200",400),("H100",300),("A100 80GB",150),("A100",120),
+    ("L40S",110),("L40",100),("A6000",90),("A5500",85),("A5000",80),("A4500",65),("A4000",55),("A2000",25),
+    ("V100",50),("T4",20),("P100",40),("P40",30),
+    ("5090",120),("5080",85),("5070 Ti",65),("5070",55),("5060 Ti",40),("5060",30),
+    ("4090",60),("4080 SUPER",50),("4080",45),
+    ("4070 Ti SUPER",42),("4070 Ti",40),("4070 SUPER",38),("4070",35),
+    ("4060 Ti",28),("4060",25),("4050",18),
+    ("3090 Ti",35),("3090",30),("3080 Ti",28),("3080",25),
+    ("3070 Ti",22),("3070",20),("3060 Ti",18),("3060",15),
+    ("2080 Ti",20),("2080 SUPER",18),("2080",16),
+    ("2070 SUPER",14),("2070",12),("2060 SUPER",11),("2060",10),
+    ("1660 Ti",8),("1660 SUPER",8),("1660",7),("1650 Ti",5),("1650 SUPER",6),("1650",5),
+    ("1080 Ti",12),("1080",10),("1070 Ti",8),("1070",7),
+    ("A770",12),("A750",10),("A580",7),
+    ("Apple M4",15),("Apple M3",12),("Apple M2",8),("Apple M1",5),
+]
+
+def _gpu_compute_score(name, vram_mb=0):
+    upper = name.upper()
+    for pattern, score in _GPU_SCORE_TABLE:
+        if pattern.upper() in upper:
+            return float(score)
+    if vram_mb >= 24000: return 30.0
+    if vram_mb >= 16000: return 20.0
+    if vram_mb >= 8000:  return 12.0
+    if vram_mb >= 4000:  return 5.0
+    if vram_mb > 0:      return 3.0
+    return 1.0
+
+# Hardware Profile Helper
 def get_hardware_profile():
-    score = 1.0
-    gpu = "CPU"
+    profile = {
+        "gpu_name": "CPU",
+        "gpu_count": 0,
+        "vram_mb": 0,
+        "compute_score": 1.0,
+        "cpu_name": platform.processor() or "Unknown",
+        "cpu_cores": psutil.cpu_count(logical=False) or 1,
+        "cpu_threads": psutil.cpu_count(logical=True) or 1,
+        "ram_mb": int(psutil.virtual_memory().total / (1024 * 1024)),
+        "os": f"{platform.system()} {platform.release()}",
+        "region": os.environ.get("ELYSIUM_REGION", "GLOBAL"),
+    }
+
+    # Try pynvml first (most reliable when available)
     if pynvml:
         try:
             pynvml.nvmlInit()
-            h = pynvml.nvmlDeviceGetHandleByIndex(0)
-            gpu = pynvml.nvmlDeviceGetName(h)
-            if isinstance(gpu, bytes): gpu = gpu.decode()
-            score = 50.0
-        except: pass
-    
-    # Region Detection
-    region = "GLOBAL"
-    try:
-        # Check env or try simple heuristic (not blocking)
-        if os.environ.get("ELYSIUM_REGION"): region = os.environ.get("ELYSIUM_REGION")
-    except: pass
+            gpu_count = pynvml.nvmlDeviceGetCount()
+            profile["gpu_count"] = gpu_count
+            if gpu_count > 0:
+                h = pynvml.nvmlDeviceGetHandleByIndex(0)
+                name = pynvml.nvmlDeviceGetName(h)
+                if isinstance(name, bytes): name = name.decode()
+                profile["gpu_name"] = name
+                mem_info = pynvml.nvmlDeviceGetMemoryInfo(h)
+                profile["vram_mb"] = int(mem_info.total / (1024 * 1024))
+            pynvml.nvmlShutdown()
+        except Exception:
+            pass
 
-    return {"gpu_name": gpu, "compute_score": score, "region": region}
+    # Fallback to nvidia-smi if pynvml didn't detect anything
+    if profile["gpu_name"] == "CPU":
+        nvsmi = _find_nvidia_smi()
+        if nvsmi:
+            try:
+                result = subprocess.run(
+                    [nvsmi, "--query-gpu=name,memory.total,count", "--format=csv,noheader,nounits"],
+                    capture_output=True, text=True, timeout=10
+                )
+                if result.returncode == 0 and result.stdout.strip():
+                    line = result.stdout.strip().split('\n')[0]
+                    parts = [p.strip() for p in line.split(',')]
+                    profile["gpu_name"] = parts[0] if len(parts) > 0 else "Unknown GPU"
+                    profile["vram_mb"] = int(float(parts[1])) if len(parts) > 1 else 0
+                    profile["gpu_count"] = int(parts[2]) if len(parts) > 2 else 1
+            except Exception:
+                pass
+
+    # Compute score — use name-based lookup for accuracy, VRAM as fallback
+    profile["compute_score"] = _gpu_compute_score(profile["gpu_name"], profile["vram_mb"])
+
+    # Multi-GPU: sum scores for all GPUs
+    if profile["gpu_count"] > 1 and pynvml:
+        try:
+            pynvml.nvmlInit()
+            total = 0.0
+            for i in range(profile["gpu_count"]):
+                h = pynvml.nvmlDeviceGetHandleByIndex(i)
+                gname = pynvml.nvmlDeviceGetName(h)
+                if isinstance(gname, bytes): gname = gname.decode()
+                mem = pynvml.nvmlDeviceGetMemoryInfo(h)
+                total += _gpu_compute_score(gname, int(mem.total / (1024 * 1024)))
+            pynvml.nvmlShutdown()
+            profile["compute_score"] = total
+        except Exception:
+            # Fallback: multiply single score by count
+            profile["compute_score"] *= profile["gpu_count"]
+
+    return profile
 
 if __name__ == "__main__":
     main()

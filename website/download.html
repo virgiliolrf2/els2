@@ -776,9 +776,9 @@
                             <path d="M3 12V6.75l6-.75v6H3zm7-6.9v6.9h8V3l-8 2.1zM3 13h6v5.75l-6-.75V13zm7 0v6.9l8 2.1V13.2l-8-.2z"/>
                         </svg>
                     </div>
-                    <div class="platform-note">Windows 10 / 11 · 64-bit · v1.0.4 · 142 MB</div>
+                    <div class="platform-note">Windows 10 / 11 · 64-bit · v1.0.4 · 173 MB</div>
 
-                    <a href="downloads/ElysiumNode.exe" class="dl-primary-btn" download>
+                    <a href="downloads/ElysiumSetup.exe" class="dl-primary-btn" download>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18">
                             <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
                         </svg>
@@ -912,12 +912,15 @@
                     <div class="calc-input-row">
                         <label for="gpu">GPU Model</label>
                         <select class="calc-select" id="gpu">
-                            <optgroup label="RTX 50-Series">
+                            <optgroup label="RTX 50-Series — Blackwell">
                                 <option value="0.40">NVIDIA RTX 5090</option>
                                 <option value="0.30">NVIDIA RTX 5080</option>
+                                <option value="0.24">NVIDIA RTX 5070 Ti</option>
                                 <option value="0.19">NVIDIA RTX 5070</option>
+                                <option value="0.13">NVIDIA RTX 5060 Ti</option>
+                                <option value="0.11">NVIDIA RTX 5060</option>
                             </optgroup>
-                            <optgroup label="RTX 40-Series">
+                            <optgroup label="RTX 40-Series — Ada Lovelace">
                                 <option value="0.28" selected>NVIDIA RTX 4090</option>
                                 <option value="0.22">NVIDIA RTX 4080 Super</option>
                                 <option value="0.20">NVIDIA RTX 4080</option>
@@ -927,8 +930,9 @@
                                 <option value="0.11">NVIDIA RTX 4070</option>
                                 <option value="0.09">NVIDIA RTX 4060 Ti</option>
                                 <option value="0.07">NVIDIA RTX 4060</option>
+                                <option value="0.05">NVIDIA RTX 4050</option>
                             </optgroup>
-                            <optgroup label="RTX 30-Series">
+                            <optgroup label="RTX 30-Series — Ampere">
                                 <option value="0.22">NVIDIA RTX 3090 Ti</option>
                                 <option value="0.20">NVIDIA RTX 3090</option>
                                 <option value="0.17">NVIDIA RTX 3080 Ti</option>
@@ -937,12 +941,58 @@
                                 <option value="0.11">NVIDIA RTX 3070</option>
                                 <option value="0.09">NVIDIA RTX 3060 Ti</option>
                                 <option value="0.07">NVIDIA RTX 3060</option>
+                                <option value="0.03">NVIDIA RTX 3050</option>
+                            </optgroup>
+                            <optgroup label="RTX 20-Series — Turing">
+                                <option value="0.09">NVIDIA RTX 2080 Ti</option>
+                                <option value="0.07">NVIDIA RTX 2080 Super</option>
+                                <option value="0.06">NVIDIA RTX 2080</option>
+                                <option value="0.05">NVIDIA RTX 2070 Super</option>
+                                <option value="0.04">NVIDIA RTX 2070</option>
+                                <option value="0.04">NVIDIA RTX 2060 Super</option>
+                                <option value="0.03">NVIDIA RTX 2060</option>
+                            </optgroup>
+                            <optgroup label="GTX 16-Series — Turing">
+                                <option value="0.02">NVIDIA GTX 1660 Ti</option>
+                                <option value="0.02">NVIDIA GTX 1660 Super</option>
+                                <option value="0.02">NVIDIA GTX 1660</option>
+                                <option value="0.02">NVIDIA GTX 1650 Super</option>
+                                <option value="0.01">NVIDIA GTX 1650</option>
+                            </optgroup>
+                            <optgroup label="GTX 10-Series — Pascal">
+                                <option value="0.04">NVIDIA GTX 1080 Ti</option>
+                                <option value="0.03">NVIDIA GTX 1080</option>
+                                <option value="0.02">NVIDIA GTX 1070 Ti</option>
+                                <option value="0.02">NVIDIA GTX 1070</option>
+                                <option value="0.01">NVIDIA GTX 1060</option>
+                                <option value="0.01">NVIDIA GTX 1050 Ti</option>
+                            </optgroup>
+                            <optgroup label="TITAN">
+                                <option value="0.12">NVIDIA TITAN RTX</option>
+                                <option value="0.11">NVIDIA TITAN V</option>
+                                <option value="0.06">NVIDIA TITAN Xp</option>
+                                <option value="0.05">NVIDIA TITAN X</option>
+                            </optgroup>
+                            <optgroup label="Quadro / RTX Professional">
+                                <option value="0.39">NVIDIA RTX 6000 Ada</option>
+                                <option value="0.27">NVIDIA RTX 5000 Ada</option>
+                                <option value="0.15">NVIDIA RTX 4000 Ada</option>
+                                <option value="0.36">NVIDIA RTX A6000</option>
+                                <option value="0.27">NVIDIA RTX A5500</option>
+                                <option value="0.24">NVIDIA RTX A5000</option>
+                                <option value="0.18">NVIDIA RTX A4500</option>
+                                <option value="0.13">NVIDIA RTX A4000</option>
+                                <option value="0.05">NVIDIA RTX A2000</option>
+                                <option value="0.18">Quadro RTX 8000</option>
+                                <option value="0.15">Quadro RTX 6000</option>
+                                <option value="0.11">Quadro RTX 5000</option>
+                                <option value="0.06">Quadro RTX 4000</option>
                             </optgroup>
                         </select>
                     </div>
 
                     <p class="calc-enterprise-note">
-                        Running datacenter GPUs (H100, A100)?
+                        Running datacenter GPUs (H200, H100, A100, L40S, L4, T4)?
                         <a href="contact.html">Contact us</a> for custom operator rates.
                     </p>
 
@@ -1245,14 +1295,14 @@
                 <div style="margin-bottom: 1rem;">
                     <div style="font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-gray-500); margin-bottom: 0.5rem;">Windows Installer (v1.0.4)</div>
                     <div class="code-block" style="margin-top: 0;">
-                        <code style="font-size: 0.72rem; word-break: break-all;">SHA-256: e3b0c44298fc1c149afbf4c8996fb924...check downloads page for full hash</code>
+                        <code id="sha256-hash" style="font-size: 0.72rem; word-break: break-all;">SHA-256: e9f1cdcdd33df8db13f05131152a2d9f732d53c73a00126641d3461be4de4d98</code>
                     </div>
                 </div>
                 <div style="font-size: 0.8rem; color: var(--color-gray-400); line-height: 1.6;">
                     <strong style="color: var(--color-gray-300);">How to verify on Windows:</strong><br>
-                    Open PowerShell and run: <code style="color: var(--color-accent); font-size: 0.78rem;">Get-FileHash ElysiumNode.exe -Algorithm SHA256</code><br><br>
+                    Open PowerShell and run: <code style="color: var(--color-accent); font-size: 0.78rem;">Get-FileHash ElysiumSetup.exe -Algorithm SHA256</code><br><br>
                     <strong style="color: var(--color-gray-300);">How to verify on Linux:</strong><br>
-                    Run: <code style="color: var(--color-accent); font-size: 0.78rem;">sha256sum ElysiumNode</code>
+                    Run: <code style="color: var(--color-accent); font-size: 0.78rem;">sha256sum ElysiumSetup.exe</code>
                 </div>
             </div>
         </div>
@@ -1268,7 +1318,7 @@
                     Your GPU is on 24 hours a day. Might as well put the idle hours to work.
                 </p>
                 <div style="margin-top: 2.5rem; display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap;">
-                    <a href="downloads/ElysiumNode.exe" class="btn btn-primary btn-lg" download>
+                    <a href="downloads/ElysiumSetup.exe" class="btn btn-primary btn-lg" download>
                         Download for Windows
                     </a>
                     <a href="docs.html" class="btn btn-ghost-white btn-lg">Read the Docs</a>

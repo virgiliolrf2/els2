@@ -53,7 +53,13 @@ interface TranslationStrings {
         title: string; desc: string; noKeys: string
         activeKeys: (n: number) => string
         manageHint: string; manage: string
+        createKey: string; keyName: string; keyNamePlaceholder: string
+        create: string; creating: string; deleteKey: string
+        deleteConfirm: string; deleteConfirmDesc: (name: string) => string
+        createdAt: string; expires: string; never: string
+        copyWarning: string; copied: string; copyKey: string
     }
+    sidebar: { settings: string; upgrade: string; logout: string }
 }
 
 /* ── Portuguese (default) ── */
@@ -226,7 +232,22 @@ const pt: TranslationStrings = {
         activeKeys: (n: number) => `${n} chave${n > 1 ? 's' : ''} ativa${n > 1 ? 's' : ''}`,
         manageHint: 'Crie e gerencie chaves para acessar a API programaticamente.',
         manage: 'Gerenciar API Keys',
+        createKey: 'Criar nova chave',
+        keyName: 'Nome da chave',
+        keyNamePlaceholder: 'ex: meu-app-producao',
+        create: 'Criar',
+        creating: 'Criando...',
+        deleteKey: 'Revogar chave',
+        deleteConfirm: 'Revogar chave?',
+        deleteConfirmDesc: (name: string) => `A chave "${name}" será revogada permanentemente. Aplicações usando esta chave perderão acesso.`,
+        createdAt: 'Criada em',
+        expires: 'Expira',
+        never: 'Nunca',
+        copyWarning: 'Copie esta chave agora. Ela não será exibida novamente.',
+        copied: 'Copiado!',
+        copyKey: 'Copiar chave',
     },
+    sidebar: { settings: 'Configurações', upgrade: 'Fazer upgrade', logout: 'Sair' },
 }
 
 /* ── English ── */
@@ -388,7 +409,22 @@ const en: TranslationStrings = {
         activeKeys: (n: number) => `${n} active key${n > 1 ? 's' : ''}`,
         manageHint: 'Create and manage keys to access the API programmatically.',
         manage: 'Manage API Keys',
+        createKey: 'Create new key',
+        keyName: 'Key name',
+        keyNamePlaceholder: 'e.g. my-app-production',
+        create: 'Create',
+        creating: 'Creating...',
+        deleteKey: 'Revoke key',
+        deleteConfirm: 'Revoke key?',
+        deleteConfirmDesc: (name: string) => `The key "${name}" will be permanently revoked. Applications using this key will lose access.`,
+        createdAt: 'Created',
+        expires: 'Expires',
+        never: 'Never',
+        copyWarning: 'Copy this key now. It will not be shown again.',
+        copied: 'Copied!',
+        copyKey: 'Copy key',
     },
+    sidebar: { settings: 'Settings', upgrade: 'Upgrade plan', logout: 'Log out' },
 }
 
 /* ── Translations map ── */

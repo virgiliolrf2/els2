@@ -1,4 +1,4 @@
-import { ArrowRight, Eye, Archive, TrendingDown, Layers, Clock } from 'lucide-react'
+import { ArrowRight, Eye, Archive, Trash2, TrendingDown, Layers, Clock } from 'lucide-react'
 import { motion } from 'framer-motion'
 import Button from '@/components/ui/Button'
 
@@ -12,6 +12,7 @@ interface KanbanModelCardProps {
   onPromote?: () => void
   onDetails: () => void
   onArchive?: () => void
+  onDelete?: () => void
 }
 
 export default function KanbanModelCard({
@@ -24,6 +25,7 @@ export default function KanbanModelCard({
   onPromote,
   onDetails,
   onArchive,
+  onDelete,
 }: KanbanModelCardProps) {
   return (
     <motion.div
@@ -74,6 +76,11 @@ export default function KanbanModelCard({
         {onArchive && (
           <Button size="sm" variant="ghost" onClick={onArchive} icon={<Archive className="w-3.5 h-3.5" />}>
             Archive
+          </Button>
+        )}
+        {onDelete && (
+          <Button size="sm" variant="ghost" onClick={onDelete} icon={<Trash2 className="w-3.5 h-3.5 text-red-500" />}>
+            Delete
           </Button>
         )}
       </div>

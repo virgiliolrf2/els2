@@ -18,8 +18,10 @@ interface ButtonProps {
 }
 
 const variantStyles: Record<Variant, string> = {
-  primary: 'bg-brand-500 text-white hover:bg-brand-600 shadow-sm active:bg-brand-700',
-  secondary: 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50 shadow-soft',
+  primary:
+    'bg-brand-gradient text-white shadow-brand-sm hover:shadow-brand-md hover:brightness-110 active:brightness-95',
+  secondary:
+    'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50 hover:border-gray-300 shadow-soft',
   ghost: 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
   danger: 'bg-red-500 text-white hover:bg-red-600 shadow-sm',
 }
@@ -38,12 +40,14 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         type={type}
         whileTap={{ scale: 0.97 }}
         className={`
-          inline-flex items-center justify-center font-medium transition-colors
+          inline-flex items-center justify-center font-medium transition-all duration-200
           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2
           disabled:opacity-50 disabled:pointer-events-none
           ${variantStyles[variant]} ${sizeStyles[size]} ${className}
         `}
         disabled={disabled || loading}
+        aria-busy={loading || undefined}
+        aria-disabled={disabled || loading || undefined}
         onClick={onClick}
       >
         {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : icon}

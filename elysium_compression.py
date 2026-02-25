@@ -152,55 +152,76 @@ class AdaptiveTopKCompressor:
         
         return decompressed
     
-    def _encode_sparse(self, indices: np.ndarray, values: np.ndarray, 
-                       shape: Tuple[int, ...]) -> bytes:
-        """Encode sparse tensor to bytes."""
+    def _encode_sparse(self, indices: np.ndarray, values: np.ndarray,
+                       shape: Tuple[int, ...], cipher=None) -> bytes:
+        """Encode sparse tensor to bytes, with optional encrypt-after-compress.
+
+        Args:
+            indices: Top-K indices
+            values: Top-K values
+            shape: Original tensor shape
+            cipher: Optional AEAD cipher (e.g., AdaptiveAEADCipher) for
+                    compress-then-encrypt pipeline. Must have .encrypt(data, aad) method.
+        """
         # Header: shape dimensions
         header = struct.pack('I', len(shape))
         for dim in shape:
             header += struct.pack('I', dim)
-        
+
         # Number of non-zero elements
         header += struct.pack('I', len(indices))
-        
+
         # Indices and values as raw bytes
         indices_bytes = indices.tobytes()
         values_bytes = values.astype(np.float32).tobytes()
-        
+
         # Combine and compress
         raw_data = header + indices_bytes + values_bytes
         compressed = zlib.compress(raw_data, level=1)  # Fast compression
-        
+
+        # Optional: encrypt after compression
+        if cipher is not None:
+            compressed = cipher.encrypt(compressed)
+
         return compressed
-    
-    def _decode_sparse(self, data: bytes) -> Tuple[np.ndarray, np.ndarray, Tuple[int, ...]]:
-        """Decode sparse tensor from bytes."""
+
+    def _decode_sparse(self, data: bytes, cipher=None) -> Tuple[np.ndarray, np.ndarray, Tuple[int, ...]]:
+        """Decode sparse tensor from bytes, with optional decrypt-before-decompress.
+
+        Args:
+            data: Compressed (and optionally encrypted) bytes
+            cipher: Optional AEAD cipher for decryption. Must have .decrypt(data, aad) method.
+        """
+        # Optional: decrypt before decompression
+        if cipher is not None:
+            data = cipher.decrypt(data)
+
         # Decompress
         raw_data = zlib.decompress(data)
-        
+
         # Parse header
         offset = 0
         n_dims = struct.unpack_from('I', raw_data, offset)[0]
         offset += 4
-        
+
         shape = []
         for _ in range(n_dims):
             shape.append(struct.unpack_from('I', raw_data, offset)[0])
             offset += 4
         shape = tuple(shape)
-        
+
         n_elements = struct.unpack_from('I', raw_data, offset)[0]
         offset += 4
-        
+
         # Parse indices and values
         indices_size = n_elements * 4  # int32
         values_size = n_elements * 4   # float32
-        
+
         indices = np.frombuffer(raw_data[offset:offset+indices_size], dtype=np.int32)
         offset += indices_size
-        
+
         values = np.frombuffer(raw_data[offset:offset+values_size], dtype=np.float32)
-        
+
         return indices, values, shape
     
     def adapt_k(self, current_loss: float):

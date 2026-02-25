@@ -14,7 +14,7 @@ export function useWebhooks() {
     queryKey: ['webhooks'],
     queryFn: async () => {
       const res = await api.get<{ webhooks: Webhook[] } | Webhook[]>('/webhooks')
-      return Array.isArray(res) ? res : res.webhooks ?? []
+      return Array.isArray(res) ? res : res?.webhooks ?? []
     },
   })
 }

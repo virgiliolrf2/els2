@@ -19,6 +19,29 @@ except ImportError:
     HAS_MODELS = False
 
 
+# Module-level collator so it's picklable by Windows multiprocessing (spawn)
+try:
+    from transformers import DataCollatorForLanguageModeling as _DCFLM
+
+    class SmartLMCollator(_DCFLM):
+        """DataCollator that warns when >50% of a batch is padding tokens."""
+        def __call__(self, features, return_tensors=None):
+            batch = super().__call__(features, return_tensors=return_tensors)
+            if 'labels' in batch:
+                labels = batch['labels']
+                total_tokens = labels.numel()
+                masked_tokens = (labels == -100).sum().item()
+                if total_tokens > 0 and masked_tokens / total_tokens > 0.5:
+                    logger.warning(
+                        f"Batch has {masked_tokens/total_tokens*100:.0f}% masked tokens "
+                        f"({masked_tokens}/{total_tokens}). Consider using shorter max_seq_length "
+                        f"or filtering short samples to avoid loss=0 steps."
+                    )
+            return batch
+except ImportError:
+    SmartLMCollator = None
+
+
 def load_model(
     model_name: str,
     max_seq_length: int = 2048,
@@ -85,13 +108,144 @@ def load_model(
             logger.warning("bitsandbytes not found. Loading in full precision (more VRAM required). Install: pip install bitsandbytes")
             load_in_4bit = False
     
-    model = AutoModelForCausalLM.from_pretrained(
-        model_name,
+    _load_kwargs = dict(
         quantization_config=bnb_config,
         device_map=device_map,
         trust_remote_code=trust_remote_code,
         torch_dtype=dtype or torch.float16,
+        low_cpu_mem_usage=True,
     )
+
+    # On Windows, safetensors.safe_open() uses mmap which can exhaust
+    # virtual address space (OS error 1455) even with adequate page file.
+    # Patch safe_open with a streaming reader that parses the header from
+    # disk and reads individual tensors via seek+read into pre-allocated
+    # torch tensors (zero-copy via ctypes).
+    import sys as _sys
+    _patched = False
+    _original_safe_open = None
+    if _sys.platform == "win32":
+        try:
+            import safetensors as _sf_mod
+            _original_safe_open = _sf_mod.safe_open
+
+            _TORCH_DTYPES = {
+                "F64": torch.float64, "F32": torch.float32, "F16": torch.float16,
+                "BF16": torch.bfloat16, "I64": torch.int64, "I32": torch.int32,
+                "I16": torch.int16, "I8": torch.int8, "U8": torch.uint8,
+                "BOOL": torch.bool,
+            }
+
+            class _TensorSlice:
+                """Lazy tensor slice that reads directly into pre-allocated memory."""
+                __slots__ = ('_dtype_str', '_shape', '_filename', '_abs_offset', '_nbytes')
+
+                def __init__(self, dtype_str, shape, filename, abs_offset, nbytes):
+                    self._dtype_str = dtype_str
+                    self._shape = list(shape)
+                    self._filename = filename
+                    self._abs_offset = abs_offset
+                    self._nbytes = nbytes
+
+                def get_dtype(self):
+                    return self._dtype_str
+
+                def get_shape(self):
+                    return self._shape
+
+                def __getitem__(self, idx):
+                    """Read tensor from disk directly into pre-allocated torch memory."""
+                    import ctypes
+                    td = _TORCH_DTYPES.get(self._dtype_str, torch.float32)
+                    # Pre-allocate the tensor (CPU RAM only, no copies)
+                    t = torch.empty(self._shape, dtype=td)
+                    nbytes = t.nelement() * t.element_size()
+                    # Create a ctypes buffer pointing to the tensor's data
+                    c_buf = (ctypes.c_char * nbytes).from_address(t.data_ptr())
+                    # Read from disk directly into tensor memory (zero-copy)
+                    with open(self._filename, "rb") as fh:
+                        fh.seek(self._abs_offset)
+                        fh.readinto(c_buf)
+                    return t
+
+            class _StreamingSafeOpen:
+                """Drop-in replacement for safetensors.safe_open without mmap."""
+                __slots__ = ('_filename', '_device', '_header', '_meta', '_data_offset')
+
+                def __init__(self, filename, framework="pt", device="cpu"):
+                    import struct, json as _json
+                    self._filename = str(filename)
+                    self._device = str(device)
+                    with open(self._filename, "rb") as fh:
+                        header_size = struct.unpack("<Q", fh.read(8))[0]
+                        header_bytes = fh.read(header_size)
+                    self._header = _json.loads(header_bytes)
+                    self._meta = self._header.pop("__metadata__", {})
+                    self._data_offset = 8 + header_size
+
+                def keys(self):
+                    return list(self._header.keys())
+
+                def metadata(self):
+                    return self._meta
+
+                def get_slice(self, name):
+                    info = self._header[name]
+                    begin, end = info["data_offsets"]
+                    return _TensorSlice(
+                        info["dtype"], info["shape"],
+                        self._filename, self._data_offset + begin, end - begin,
+                    )
+
+                def get_tensor(self, name):
+                    s = self.get_slice(name)
+                    t = s[...]
+                    if self._device not in ("cpu", "meta"):
+                        t = t.to(self._device)
+                    return t
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    pass
+
+            _sf_mod.safe_open = _StreamingSafeOpen
+            try:
+                import transformers.modeling_utils as _tmu
+                if hasattr(_tmu, 'safe_open'):
+                    _tmu.safe_open = _StreamingSafeOpen
+            except Exception:
+                pass
+            _patched = True
+            logger.info("Patched safetensors.safe_open for Windows (avoids mmap OS error 1455)")
+        except ImportError:
+            pass
+
+    try:
+        model = AutoModelForCausalLM.from_pretrained(model_name, **_load_kwargs)
+    except (OSError, MemoryError) as e:
+        err_msg = str(e).lower()
+        is_mmap_error = (
+            "1455" in str(e) or "paginação" in err_msg
+            or "page" in err_msg or isinstance(e, MemoryError)
+        )
+        if not is_mmap_error:
+            raise
+        logger.warning(f"Primary load failed ({type(e).__name__}). Retrying on CPU...")
+        _cpu_kwargs = {k: v for k, v in _load_kwargs.items()
+                      if k not in ("device_map", "quantization_config")}
+        model = AutoModelForCausalLM.from_pretrained(
+            model_name, device_map="cpu", **_cpu_kwargs)
+        if torch.cuda.is_available():
+            model = model.to("cuda")
+    finally:
+        if _patched and _original_safe_open is not None:
+            _sf_mod.safe_open = _original_safe_open
+            try:
+                _tmu.safe_open = _original_safe_open
+            except Exception:
+                pass
     
     tokenizer = AutoTokenizer.from_pretrained(
         model_name,
@@ -192,6 +346,138 @@ def add_lora_adapters(
     logger.info(f"Trainable: {trainable:,} / {total:,} ({100 * trainable / total:.2f}%)")
     
     return model
+
+
+def load_model_layers(
+    model_name: str,
+    layer_start: int = 0,
+    layer_end: Optional[int] = None,
+    load_in_4bit: bool = True,
+    max_seq_length: int = 2048,
+    dtype: Optional[torch.dtype] = None,
+    trust_remote_code: bool = True,
+) -> Tuple[Any, Any]:
+    """
+    Load only a slice of transformer layers for pipeline-parallel stages.
+
+    Instead of loading the full model, this loads all weights then prunes
+    layers outside the assigned range. Each pipeline stage holds only its
+    assigned layers, allowing models larger than a single GPU.
+
+    Args:
+        model_name: HuggingFace model ID or local path.
+        layer_start: First transformer block index (inclusive).
+        layer_end: Last transformer block index (exclusive). None = all remaining.
+        load_in_4bit: Enable 4-bit quantization (NF4).
+        max_seq_length: Maximum sequence length.
+        dtype: Torch dtype override.
+        trust_remote_code: Trust remote code in model config.
+
+    Returns:
+        (model, tokenizer): The model with only the specified layers.
+    """
+    from transformers import AutoConfig
+
+    logger.info(
+        "Loading model layers [%d:%s] from %s",
+        layer_start, layer_end, model_name,
+    )
+
+    # Step 1: Load config to determine architecture
+    config = AutoConfig.from_pretrained(
+        model_name, trust_remote_code=trust_remote_code,
+    )
+
+    # Detect total layer count
+    num_layers = getattr(config, 'num_hidden_layers', None)
+    if num_layers is None:
+        num_layers = getattr(config, 'n_layer', 32)
+
+    if layer_end is None:
+        layer_end = num_layers
+    layer_end = min(layer_end, num_layers)
+
+    logger.info(
+        "Model has %d layers, loading [%d:%d] (%d layers)",
+        num_layers, layer_start, layer_end, layer_end - layer_start,
+    )
+
+    # Step 2: Load the full model then prune
+    model, tokenizer = load_model(
+        model_name=model_name,
+        max_seq_length=max_seq_length,
+        load_in_4bit=load_in_4bit,
+        dtype=dtype,
+        trust_remote_code=trust_remote_code,
+    )
+
+    # Step 3: Find and prune layers outside our range
+    # Common layer attribute paths by architecture
+    layer_attr_candidates = [
+        ("model", "layers"),              # LLaMA, Mistral, Qwen2, Gemma
+        ("model", "decoder", "layers"),   # OPT, BART
+        ("transformer", "h"),             # GPT-2, GPT-J, GPT-NeoX
+        ("gpt_neox", "layers"),           # GPT-NeoX standalone
+    ]
+
+    layers_parent = None
+    layers_attr = None
+
+    for path in layer_attr_candidates:
+        obj = model
+        parent = None
+        attr = None
+        try:
+            for part in path:
+                parent = obj
+                attr = part
+                obj = getattr(obj, part)
+            if hasattr(obj, '__len__') and len(obj) > 0:
+                layers_parent = parent
+                layers_attr = attr
+                layers_module = obj
+                break
+        except AttributeError:
+            continue
+
+    if layers_parent is None:
+        logger.warning(
+            "Could not find transformer layers in model. "
+            "Returning full model."
+        )
+        return model, tokenizer
+
+    total_found = len(layers_module)
+    logger.info(
+        "Found %d layers, pruning to [%d:%d]",
+        total_found, layer_start, layer_end,
+    )
+
+    # Step 4: Replace layers with only the assigned slice
+    end = min(layer_end, total_found)
+    if isinstance(layers_module, torch.nn.ModuleList):
+        pruned = torch.nn.ModuleList(
+            [layers_module[i] for i in range(layer_start, end)]
+        )
+    else:
+        pruned = torch.nn.ModuleList(
+            [layers_module[i] for i in range(layer_start, end)]
+        )
+    setattr(layers_parent, layers_attr, pruned)
+
+    # Step 5: Free memory from pruned layers
+    import gc
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    remaining = sum(p.numel() for p in model.parameters())
+    logger.info(
+        "Model pruned: %d/%d layers, %d params remaining",
+        end - layer_start, total_found, remaining,
+    )
+
+    return model, tokenizer
 
 
 def auto_batch_size(max_seq_length: int = 2048) -> int:
@@ -323,7 +609,7 @@ def setup_trainer(
         report_to="none",
         remove_unused_columns=False,
         dataloader_pin_memory=torch.cuda.is_available(),
-        dataloader_num_workers=4 if torch.cuda.is_available() else 0,
+        dataloader_num_workers=0,  # Windows spawn can't pickle complex collators
         torch_compile=kwargs.pop('torch_compile', False),
         **kwargs,
     )
@@ -351,26 +637,7 @@ def setup_trainer(
     else:
         tokenized_dataset = dataset
 
-    # Custom data collator that warns on excessive padding
-    import logging as _logging
-    _collator_logger = _logging.getLogger("els.llm")
-
-    class SmartLMCollator(DataCollatorForLanguageModeling):
-        """DataCollator that warns when >50% of a batch is padding tokens."""
-        def __call__(self, features, return_tensors=None):
-            batch = super().__call__(features, return_tensors=return_tensors)
-            if 'labels' in batch:
-                labels = batch['labels']
-                total_tokens = labels.numel()
-                masked_tokens = (labels == -100).sum().item()
-                if total_tokens > 0 and masked_tokens / total_tokens > 0.5:
-                    _collator_logger.warning(
-                        f"Batch has {masked_tokens/total_tokens*100:.0f}% masked tokens "
-                        f"({masked_tokens}/{total_tokens}). Consider using shorter max_seq_length "
-                        f"or filtering short samples to avoid loss=0 steps."
-                    )
-            return batch
-
+    # Use module-level SmartLMCollator (picklable on Windows)
     data_collator = SmartLMCollator(
         tokenizer=tokenizer,
         mlm=False,  # Causal LM, not masked
@@ -409,7 +676,7 @@ def setup_trainer(
                     timeout=2
                 )
             except Exception as e:
-                _collator_logger.debug(f"Metrics reporting failed (non-fatal): {e}")
+                logger.debug(f"Metrics reporting failed (non-fatal): {e}")
     
     class TrainingDiagnosticsCallback(TrainerCallback):
         """Monitors training health: detects loss=0, stagnation, and logs summary."""
@@ -433,7 +700,7 @@ def setup_trainer(
                 self.losses.append(loss)
                 if loss == 0.0:
                     self.zero_loss_steps += 1
-                    _collator_logger.warning(
+                    logger.warning(
                         f"Step {state.global_step}: loss=0.0 detected! "
                         f"This usually means the entire batch was padding. "
                         f"Total zero-loss steps so far: {self.zero_loss_steps}"
@@ -444,7 +711,7 @@ def setup_trainer(
                 else:
                     self.stagnation_count += 1
                     if self.stagnation_count >= 20:
-                        _collator_logger.warning(
+                        logger.warning(
                             f"Loss has not improved for {self.stagnation_count} steps "
                             f"(best={self.best_loss:.4f}, current={loss:.4f})"
                         )
@@ -453,7 +720,7 @@ def setup_trainer(
             import time as _time
             elapsed = _time.time() - self.start_time if self.start_time else 0
             avg_loss = sum(self.losses) / len(self.losses) if self.losses else 0
-            _collator_logger.info(
+            logger.info(
                 f"Training Summary: {state.global_step} steps, "
                 f"best_loss={self.best_loss:.4f}, avg_loss={avg_loss:.4f}, "
                 f"zero_loss_steps={self.zero_loss_steps}, "

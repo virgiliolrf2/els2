@@ -45,7 +45,10 @@ export function usePipelineTemplates() {
 export function usePipelines() {
   return useQuery({
     queryKey: ['pipelines'],
-    queryFn: () => api.get<Pipeline[]>('/client/pipelines'),
+    queryFn: async () => {
+      const res = await api.get<Pipeline[] | { pipelines: Pipeline[] }>('/client/pipelines')
+      return Array.isArray(res) ? res : res?.pipelines ?? []
+    },
     refetchInterval: (query) => {
       const pipes = query.state.data
       if (pipes?.some((p) => p.status === 'active')) return 5000

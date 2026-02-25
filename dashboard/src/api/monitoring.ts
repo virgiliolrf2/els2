@@ -27,7 +27,10 @@ export interface MonitorAlert {
 export function useMonitors() {
   return useQuery({
     queryKey: ['monitors'],
-    queryFn: () => api.get<Monitor[]>('/client/monitors'),
+    queryFn: async () => {
+      const res = await api.get<Monitor[] | { monitors: Monitor[] }>('/client/monitors')
+      return Array.isArray(res) ? res : res?.monitors ?? []
+    },
     refetchInterval: 30_000,
   })
 }
@@ -35,7 +38,10 @@ export function useMonitors() {
 export function useMonitorAlerts() {
   return useQuery({
     queryKey: ['monitor-alerts'],
-    queryFn: () => api.get<MonitorAlert[]>('/client/monitors/alerts'),
+    queryFn: async () => {
+      const res = await api.get<MonitorAlert[] | { alerts: MonitorAlert[] }>('/client/monitors/alerts')
+      return Array.isArray(res) ? res : res?.alerts ?? []
+    },
     refetchInterval: (query) => {
       const alerts = query.state.data
       if (alerts?.some((a) => !a.acknowledged)) return 15_000

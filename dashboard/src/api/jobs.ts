@@ -46,6 +46,23 @@ interface CreateJobPayload {
   lora_alpha?: number
   scheduler?: string
   max_steps?: number
+  model_type?: string
+  optimizer?: string
+  precision?: string
+  quantization?: string
+  lora_dropout?: number
+  gradient_accumulation?: number
+  max_seq_length?: number
+  warmup_steps?: number
+  gradient_clipping?: number
+  seed?: number
+  weight_decay?: number
+  dpo_beta?: number
+  max_prompt_length?: number
+  privacy_level?: string
+  hf_dataset_id?: string
+  hf_dataset_config?: string
+  preset?: string
 }
 
 interface EstimateResponse {
@@ -59,7 +76,7 @@ export function useJobs() {
     queryKey: ['jobs'],
     queryFn: async () => {
       const res = await api.get<{ jobs: Job[] } | Job[]>('/v1/jobs')
-      return Array.isArray(res) ? res : res.jobs ?? []
+      return Array.isArray(res) ? res : res?.jobs ?? []
     },
   })
 }
@@ -67,11 +84,15 @@ export function useJobs() {
 export function useJob(id: string) {
   return useQuery({
     queryKey: ['job', id],
-    queryFn: () => api.get<Job>(`/v1/jobs/${id}`),
+    queryFn: async () => {
+      const res = await api.get<{ job: Job } | Job>(`/v1/jobs/${id}`)
+      return res && 'job' in res ? res.job : res
+    },
     refetchInterval: (query) => {
       const status = query.state.data?.status
-      return status === 'ACTIVE' || status === 'QUEUED' || status === 'PENDING' ? 5000 : false
+      return status === 'ACTIVE' || status === 'QUEUED' || status === 'PENDING' ? 10000 : false
     },
+    enabled: !!id,
   })
 }
 
@@ -79,8 +100,8 @@ export function useJobMetrics(id: string, enabled: boolean) {
   return useQuery({
     queryKey: ['job-metrics', id],
     queryFn: () => api.get<JobMetrics>(`/job/metrics?job_id=${id}`),
-    refetchInterval: enabled ? 5000 : false,
-    enabled,
+    refetchInterval: enabled ? 15000 : false,
+    enabled: !!id && enabled,
   })
 }
 
@@ -92,32 +113,34 @@ export function useJobLogs(id: string, level = '', enabled = true) {
         `/v1/jobs/${id}/logs?level=${level}&limit=500`
       ),
     refetchInterval: enabled ? 5000 : false,
-    enabled,
+    enabled: !!id && enabled,
   })
 }
 
 /**
  * SSE hook for real-time job updates.
- * Falls back to polling if SSE unavailable.
+ * Connects to /api/v1/jobs/{id}/stream for live progress.
  */
 export function useJobSSE(jobId: string, onUpdate?: (data: Record<string, unknown>) => void) {
   const qc = useQueryClient()
   const token = useAuthStore((s) => s.token)
   const esRef = useRef<EventSource | null>(null)
+  const retriesRef = useRef(0)
 
   const connect = useCallback(() => {
     if (!jobId || !token) return
+    if (retriesRef.current >= 3) return
 
     const url = `/api/v1/jobs/${jobId}/stream?api_key=${encodeURIComponent(token)}`
     const es = new EventSource(url)
     esRef.current = es
 
     es.onmessage = (event) => {
+      retriesRef.current = 0
       try {
         const data = JSON.parse(event.data)
         onUpdate?.(data)
 
-        // Update React Query cache
         if (data.type === 'progress' || data.type === 'init') {
           qc.setQueryData(['job', jobId], (old: Job | undefined) => {
             if (!old) return old
@@ -128,6 +151,18 @@ export function useJobSSE(jobId: string, onUpdate?: (data: Record<string, unknow
               ...(data.step != null && { step: data.step }),
               ...(data.current_loss != null && { current_loss: data.current_loss }),
               ...(data.current_lr != null && { current_lr: data.current_lr }),
+            }
+          })
+        }
+
+        if (data.type === 'metrics') {
+          qc.setQueryData(['job-metrics', jobId], (old: JobMetrics | undefined) => {
+            if (!old) return old
+            return {
+              loss: [...old.loss, data.loss as number],
+              lr: [...old.lr, data.lr as number],
+              steps: [...old.steps, data.step as number],
+              timestamps: [...old.timestamps, Date.now() / 1000],
             }
           })
         }
@@ -143,12 +178,64 @@ export function useJobSSE(jobId: string, onUpdate?: (data: Record<string, unknow
 
     es.onerror = () => {
       es.close()
-      // Reconnect after 3 seconds
-      setTimeout(connect, 3000)
+      retriesRef.current++
+      if (retriesRef.current < 3) {
+        setTimeout(connect, 3000 * retriesRef.current)
+      }
     }
   }, [jobId, token, qc, onUpdate])
 
   useEffect(() => {
+    retriesRef.current = 0
+    connect()
+    return () => {
+      esRef.current?.close()
+    }
+  }, [connect])
+}
+
+/**
+ * SSE hook for the global jobs stream.
+ * Invalidates the jobs list cache on any job update.
+ */
+export function useJobsSSE() {
+  const qc = useQueryClient()
+  const token = useAuthStore((s) => s.token)
+  const esRef = useRef<EventSource | null>(null)
+  const retriesRef = useRef(0)
+
+  const connect = useCallback(() => {
+    if (!token) return
+    if (retriesRef.current >= 3) return
+
+    const url = `/api/v1/jobs/stream?api_key=${encodeURIComponent(token)}`
+    const es = new EventSource(url)
+    esRef.current = es
+
+    es.onmessage = (event) => {
+      retriesRef.current = 0
+      try {
+        const data = JSON.parse(event.data)
+        qc.invalidateQueries({ queryKey: ['jobs'] })
+        if (data.job_id) {
+          qc.invalidateQueries({ queryKey: ['job', data.job_id] })
+        }
+      } catch {
+        // ignore parse errors
+      }
+    }
+
+    es.onerror = () => {
+      es.close()
+      retriesRef.current++
+      if (retriesRef.current < 3) {
+        setTimeout(connect, 3000 * retriesRef.current)
+      }
+    }
+  }, [token, qc])
+
+  useEffect(() => {
+    retriesRef.current = 0
     connect()
     return () => {
       esRef.current?.close()
@@ -159,7 +246,12 @@ export function useJobSSE(jobId: string, onUpdate?: (data: Record<string, unknow
 export function useCreateJob() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (data: CreateJobPayload) => api.post<Job>('/v1/jobs', data),
+    mutationFn: async (data: CreateJobPayload) => {
+      // Map model_id to 'model' field expected by the backend
+      const { model_id, ...rest } = data
+      const res = await api.post<{ job: Job } | Job>('/v1/jobs', { model: model_id, ...rest })
+      return res && 'job' in res ? res.job : res
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }),
   })
 }
@@ -172,8 +264,19 @@ export function useCancelJob() {
   })
 }
 
+export function useDeleteJob() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.delete(`/v1/jobs/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }),
+  })
+}
+
 export function useEstimateCost() {
   return useMutation({
-    mutationFn: (data: CreateJobPayload) => api.post<EstimateResponse>('/v1/jobs/estimate', data),
+    mutationFn: (data: CreateJobPayload) => {
+      const { model_id, ...rest } = data
+      return api.post<EstimateResponse>('/v1/jobs/estimate', { model: model_id, ...rest })
+    },
   })
 }

@@ -4,34 +4,9 @@ import Select from '@/components/ui/Select'
 import Toggle from '@/components/ui/Toggle'
 import { useSettingsStore } from '@/store/settings'
 import { useAuthStore } from '@/store/auth'
+import { useTranslation } from '@/i18n/translations'
 
-const JOB_ROLES = [
-  { value: '', label: 'Selecione sua funcao' },
-  { value: 'developer', label: 'Desenvolvedor' },
-  { value: 'ml-engineer', label: 'ML Engineer' },
-  { value: 'researcher', label: 'Pesquisador' },
-  { value: 'student', label: 'Estudante' },
-  { value: 'manager', label: 'Gestor' },
-  { value: 'other', label: 'Outro' },
-]
-
-const FONT_OPTIONS = [
-  { value: 'default', label: 'Padrao' },
-  { value: 'sans', label: 'Sans' },
-  { value: 'system', label: 'Sistema' },
-  { value: 'dyslexia', label: 'Amigavel para dislexia' },
-]
-
-const LANGUAGE_OPTIONS = [
-  { value: 'pt', label: 'Portugues' },
-  { value: 'en', label: 'English' },
-]
-
-const THEME_CARDS: { value: 'light' | 'dark' | 'auto'; label: string; icon: typeof Sun }[] = [
-  { value: 'light', label: 'Claro', icon: Sun },
-  { value: 'dark', label: 'Escuro', icon: Moon },
-  { value: 'auto', label: 'Auto', icon: Monitor },
-]
+const THEME_ICONS = { light: Sun, dark: Moon, auto: Monitor } as const
 
 export default function GeneralTab() {
   const user = useAuthStore((s) => s.user)
@@ -54,104 +29,135 @@ export default function GeneralTab() {
   const jobFailedAlerts = useSettingsStore((s) => s.jobFailedAlerts)
   const setJobFailedAlerts = useSettingsStore((s) => s.setJobFailedAlerts)
 
+  const t = useTranslation()
+
   const emailPrefix = user?.email?.split('@')[0] ?? ''
+
+  const JOB_ROLES = [
+    { value: '', label: t.general.jobRoleDefault },
+    { value: 'developer', label: t.general.jobRoles.developer },
+    { value: 'ml-engineer', label: t.general.jobRoles.mlEngineer },
+    { value: 'researcher', label: t.general.jobRoles.researcher },
+    { value: 'student', label: t.general.jobRoles.student },
+    { value: 'manager', label: t.general.jobRoles.manager },
+    { value: 'other', label: t.general.jobRoles.other },
+  ]
+
+  const FONT_OPTIONS = [
+    { value: 'default', label: t.general.fontDefault },
+    { value: 'sans', label: t.general.fontSans },
+    { value: 'system', label: t.general.fontSystem },
+    { value: 'dyslexia', label: t.general.fontDyslexia },
+  ]
+
+  const LANGUAGE_OPTIONS = [
+    { value: 'pt', label: t.general.langPt },
+    { value: 'en', label: t.general.langEn },
+  ]
+
+  const THEME_CARDS: { value: 'light' | 'dark' | 'auto'; label: string }[] = [
+    { value: 'light', label: t.general.themeLight },
+    { value: 'dark', label: t.general.themeDark },
+    { value: 'auto', label: t.general.themeAuto },
+  ]
 
   return (
     <div className="space-y-10">
       {/* Perfil */}
       <section>
-        <h3 className="text-base font-semibold text-gray-900 mb-1">Perfil</h3>
-        <p className="text-sm text-gray-500 mb-5">Informacoes sobre voce para personalizar a experiencia.</p>
+        <h3 className="text-base font-semibold text-gray-900 mb-1">{t.general.profile}</h3>
+        <p className="text-sm text-gray-500 mb-5">{t.general.profileDesc}</p>
         <div className="space-y-4">
           <Input
-            label="Nome completo"
+            label={t.general.fullName}
             value={displayName || emailPrefix}
             onChange={(e) => setDisplayName(e.target.value)}
           />
           <Input
-            label="Como o Elysium deveria te chamar?"
+            label={t.general.nickname}
             value={displayName || emailPrefix}
             onChange={(e) => setDisplayName(e.target.value)}
-            hint="Esse nome sera usado nas saudacoes e interacoes"
+            hint={t.general.nicknameHint}
           />
           <Select
-            label="O que melhor descreve seu trabalho?"
+            label={t.general.jobRole}
             options={JOB_ROLES}
             value={jobRole}
             onChange={(e) => setJobRole(e.target.value)}
           />
           <div className="space-y-1.5">
             <label className="block text-sm font-medium text-gray-700">
-              Quais preferencias o Elysium deve considerar?
+              {t.general.preferencesLabel}
             </label>
             <textarea
               className="w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent resize-none"
               rows={3}
-              placeholder="ex. Eu programo principalmente em Python (nao sou iniciante em programacao)"
+              placeholder={t.general.preferencesPlaceholder}
               value={preferences}
               onChange={(e) => setPreferences(e.target.value)}
             />
-            <p className="text-xs text-gray-500">Suas preferencias serao aplicadas a todas as interacoes.</p>
+            <p className="text-xs text-gray-500">{t.general.preferencesHint}</p>
           </div>
         </div>
       </section>
 
-      {/* Notificacoes */}
+      {/* Notificações */}
       <section>
-        <h3 className="text-base font-semibold text-gray-900 mb-1">Notificacoes</h3>
-        <p className="text-sm text-gray-500 mb-5">Gerencie como voce recebe atualizacoes.</p>
+        <h3 className="text-base font-semibold text-gray-900 mb-1">{t.general.notifications}</h3>
+        <p className="text-sm text-gray-500 mb-5">{t.general.notificationsDesc}</p>
         <div className="space-y-4">
           <div>
-            <Toggle label="Notificacoes por email" enabled={emailNotifs} onChange={setEmailNotifs} />
-            <p className="text-xs text-gray-400 mt-1 ml-14">Receba atualizacoes sobre sua conta e novidades.</p>
+            <Toggle label={t.general.emailNotifs} enabled={emailNotifs} onChange={setEmailNotifs} />
+            <p className="text-xs text-gray-400 mt-1 ml-14">{t.general.emailNotifsDesc}</p>
           </div>
           <div>
-            <Toggle label="Alertas de job concluido" enabled={jobCompleteAlerts} onChange={setJobCompleteAlerts} />
-            <p className="text-xs text-gray-400 mt-1 ml-14">Seja notificado quando um treinamento terminar.</p>
+            <Toggle label={t.general.jobCompleteAlerts} enabled={jobCompleteAlerts} onChange={setJobCompleteAlerts} />
+            <p className="text-xs text-gray-400 mt-1 ml-14">{t.general.jobCompleteAlertsDesc}</p>
           </div>
           <div>
-            <Toggle label="Alertas de job com falha" enabled={jobFailedAlerts} onChange={setJobFailedAlerts} />
-            <p className="text-xs text-gray-400 mt-1 ml-14">Seja notificado quando um treinamento falhar.</p>
+            <Toggle label={t.general.jobFailedAlerts} enabled={jobFailedAlerts} onChange={setJobFailedAlerts} />
+            <p className="text-xs text-gray-400 mt-1 ml-14">{t.general.jobFailedAlertsDesc}</p>
           </div>
         </div>
       </section>
 
-      {/* Aparencia */}
+      {/* Aparência */}
       <section>
-        <h3 className="text-base font-semibold text-gray-900 mb-1">Aparencia</h3>
-        <p className="text-sm text-gray-500 mb-5">Personalize a interface visual.</p>
+        <h3 className="text-base font-semibold text-gray-900 mb-1">{t.general.appearance}</h3>
+        <p className="text-sm text-gray-500 mb-5">{t.general.appearanceDesc}</p>
 
         <div className="space-y-5">
           {/* Theme cards */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-3">Modo de cor</label>
+            <label className="block text-sm font-medium text-gray-700 mb-3">{t.general.colorMode}</label>
             <div className="grid grid-cols-3 gap-3">
-              {THEME_CARDS.map((t) => (
-                <button
-                  key={t.value}
-                  onClick={() => setTheme(t.value)}
-                  className={`flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all ${
-                    theme === t.value
-                      ? 'border-brand-500 bg-brand-50/50'
-                      : 'border-gray-200 hover:border-gray-300 bg-white'
-                  }`}
-                >
-                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-                    theme === t.value ? 'bg-brand-100' : 'bg-gray-100'
-                  }`}>
-                    <t.icon className={`w-5 h-5 ${theme === t.value ? 'text-brand-600' : 'text-gray-500'}`} />
-                  </div>
-                  <span className={`text-sm font-medium ${theme === t.value ? 'text-brand-700' : 'text-gray-700'}`}>
-                    {t.label}
-                  </span>
-                </button>
-              ))}
+              {THEME_CARDS.map((tc) => {
+                const Icon = THEME_ICONS[tc.value]
+                return (
+                  <button
+                    key={tc.value}
+                    onClick={() => setTheme(tc.value)}
+                    className={`flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all ${theme === tc.value
+                        ? 'border-brand-500 bg-brand-50/50'
+                        : 'border-gray-200 hover:border-gray-300 bg-white'
+                      }`}
+                  >
+                    <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${theme === tc.value ? 'bg-brand-100' : 'bg-gray-100'
+                      }`}>
+                      <Icon className={`w-5 h-5 ${theme === tc.value ? 'text-brand-600' : 'text-gray-500'}`} />
+                    </div>
+                    <span className={`text-sm font-medium ${theme === tc.value ? 'text-brand-700' : 'text-gray-700'}`}>
+                      {tc.label}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           </div>
 
           {/* Font selector */}
           <Select
-            label="Fonte do chat"
+            label={t.general.chatFont}
             options={FONT_OPTIONS}
             value={chatFont}
             onChange={(e) => setChatFont(e.target.value as typeof chatFont)}
@@ -159,7 +165,7 @@ export default function GeneralTab() {
 
           {/* Language */}
           <Select
-            label="Idioma"
+            label={t.general.language}
             options={LANGUAGE_OPTIONS}
             value={language}
             onChange={(e) => setLanguage(e.target.value as typeof language)}

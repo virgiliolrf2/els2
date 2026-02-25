@@ -22,13 +22,29 @@ export default function Card({
   className = '',
   onClick,
 }: CardProps) {
+  const interactive = !!onClick
+
   return (
     <motion.div
-      whileHover={hover ? { y: -2, boxShadow: '0 8px 24px -4px rgb(0 0 0 / 0.08)' } : undefined}
+      whileHover={
+        hover
+          ? {
+              y: -2,
+              boxShadow: '0 8px 24px -4px rgb(0 0 0 / 0.08), 0 0 0 1px rgb(16 185 129 / 0.1)',
+            }
+          : undefined
+      }
       onClick={onClick}
+      onKeyDown={interactive ? (e: React.KeyboardEvent) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick?.() }
+      } : undefined}
+      role={interactive ? 'button' : undefined}
+      tabIndex={interactive ? 0 : undefined}
       className={`
         bg-white rounded-2xl shadow-card border border-gray-100
-        ${hover ? 'cursor-pointer' : ''}
+        transition-colors duration-200
+        ${hover ? 'cursor-pointer hover:border-brand-200/50' : ''}
+        ${interactive ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2' : ''}
         ${paddingStyles[padding]} ${className}
       `}
     >

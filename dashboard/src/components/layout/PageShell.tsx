@@ -19,8 +19,12 @@ export default function PageShell({ title, subtitle, action, children }: PageShe
       {/* Header */}
       <div className="flex items-start justify-between mb-10">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900 tracking-tight">{title}</h1>
-          {subtitle && <p className="mt-1.5 text-sm text-gray-500">{subtitle}</p>}
+          <h1 className="text-2xl font-display font-semibold text-gray-900 tracking-tight">
+            {title}
+          </h1>
+          {subtitle && (
+            <p className="mt-1.5 text-sm text-gray-500">{subtitle}</p>
+          )}
         </div>
         {action}
       </div>

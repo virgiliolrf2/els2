@@ -1,0 +1,17 @@
+<svg viewBox="0 0 200 220" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#10B981"/>
+      <stop offset="100%" style="stop-color:#059669"/>
+    </linearGradient>
+  </defs>
+  <!-- Diamond Logo Centered -->
+  <g transform="translate(55, 10) scale(0.75)">
+    <path d="M65 5 L115 58 L65 115 L65 62 Z" fill="#0EA672"/>
+    <path d="M55 5 L5 58 L55 115 L55 62 Z" fill="#10B981"/>
+  </g>
+  <!-- Elysium Text Centered Below -->
+  <text x="100" y="180" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="800" font-size="40" fill="white" letter-spacing="-1.5">Elysium</text>
+  <!-- Tagline -->
+  <text x="100" y="205" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="400" font-size="12" fill="#9CA3AF" letter-spacing="3">DISTRIBUTED COMPUTE</text>
+</svg>

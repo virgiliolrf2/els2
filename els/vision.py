@@ -62,7 +62,8 @@ def load_model(
                 quantization_config=bnb_config,
                 device_map=device_map,
                 trust_remote_code=trust_remote_code,
-                torch_dtype=dtype or torch.float16,
+                dtype=dtype or torch.float16,
+                low_cpu_mem_usage=True,
             )
         else:
             # Generic Vision2Seq loader
@@ -71,7 +72,8 @@ def load_model(
                 quantization_config=bnb_config,
                 device_map=device_map,
                 trust_remote_code=trust_remote_code,
-                torch_dtype=dtype or torch.float16,
+                dtype=dtype or torch.float16,
+                low_cpu_mem_usage=True,
             )
     except Exception as e:
         print(f"[ELS] ⚠️ Vision2Seq failed, trying AutoModel: {e}")
@@ -81,7 +83,8 @@ def load_model(
             quantization_config=bnb_config,
             device_map=device_map,
             trust_remote_code=trust_remote_code,
-            torch_dtype=dtype or torch.float16,
+            dtype=dtype or torch.float16,
+            low_cpu_mem_usage=True,
         )
     
     processor = AutoProcessor.from_pretrained(

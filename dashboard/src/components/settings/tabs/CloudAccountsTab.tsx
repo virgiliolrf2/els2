@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Plus, Trash2, CheckCircle2, XCircle, Loader2, ChevronDown, ChevronUp } from 'lucide-react'
+import { Plus, Trash2, CheckCircle2, XCircle, Loader2, ChevronDown, ChevronUp, ExternalLink, Shield } from 'lucide-react'
 import Input from '@/components/ui/Input'
 import Select from '@/components/ui/Select'
 import Button from '@/components/ui/Button'
+import SourceIcon from '@/components/ui/SourceIcon'
 import {
   useCloudAccounts,
   useCreateCloudAccount,
@@ -13,10 +14,10 @@ import {
 import { useTranslation } from '@/i18n/translations'
 import { useOAuthPopup } from '@/hooks/useOAuthPopup'
 
-const PROVIDER_INFO: Record<string, { icon: string; color: string }> = {
-  huggingface: { icon: '🤗', color: 'bg-yellow-50 border-yellow-200' },
-  s3: { icon: '☁️', color: 'bg-orange-50 border-orange-200' },
-  gcs: { icon: '🔵', color: 'bg-blue-50 border-blue-200' },
+const PROVIDER_STYLE: Record<string, { iconKey: string; border: string; bg: string; dot: string }> = {
+  huggingface: { iconKey: 'huggingface', border: 'border-amber-200', bg: 'bg-amber-50/60', dot: 'bg-amber-400' },
+  s3:          { iconKey: 's3',          border: 'border-orange-200', bg: 'bg-orange-50/60', dot: 'bg-orange-400' },
+  gcs:         { iconKey: 'gcs',         border: 'border-blue-200',   bg: 'bg-blue-50/60',   dot: 'bg-blue-400' },
 }
 
 const AWS_REGIONS = [
@@ -35,7 +36,7 @@ const AWS_REGIONS = [
 function AccountCard({ account, t }: { account: CloudAccount; t: ReturnType<typeof useTranslation> }) {
   const deleteAccount = useDeleteCloudAccount()
   const validateAccount = useValidateCloudAccount()
-  const info = PROVIDER_INFO[account.provider] || { icon: '☁️', color: 'bg-gray-50 border-gray-200' }
+  const style = PROVIDER_STYLE[account.provider] || { iconKey: 's3', border: 'border-gray-200', bg: 'bg-gray-50', dot: 'bg-gray-400' }
 
   const providerLabel =
     account.provider === 'huggingface' ? t.cloudAccounts.providerHF :
@@ -45,20 +46,28 @@ function AccountCard({ account, t }: { account: CloudAccount; t: ReturnType<type
   const metaEntries = Object.entries(account.meta || {}).filter(([k]) => k !== 'error')
 
   return (
-    <div className={`flex items-start gap-3 p-4 rounded-xl border ${info.color}`}>
-      <span className="text-xl mt-0.5">{info.icon}</span>
+    <div className={`group relative flex items-center gap-4 p-4 rounded-xl border ${style.border} ${style.bg} transition-all hover:shadow-sm`}>
+      {/* Provider icon */}
+      <div className="w-10 h-10 rounded-xl bg-white border border-gray-100 flex items-center justify-center shrink-0 shadow-sm">
+        <SourceIcon source={style.iconKey} className="w-5 h-5" />
+      </div>
+
+      {/* Info */}
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <p className="text-sm font-semibold text-gray-900">{account.label}</p>
-          <span className="text-xs text-gray-500">{providerLabel}</span>
+          <span className="text-[11px] font-medium text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded-md">{providerLabel}</span>
           {account.meta?.auth_method === 'oauth' && (
-            <span className="text-[10px] font-medium text-violet-600 bg-violet-50 px-1.5 py-0.5 rounded-full">
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-violet-600 bg-violet-50 px-1.5 py-0.5 rounded-full border border-violet-100">
+              <Shield className="w-2.5 h-2.5" />
               OAuth
             </span>
           )}
+        </div>
+        <div className="flex items-center gap-3 mt-1">
           {account.status === 'active' ? (
             <span className="inline-flex items-center gap-1 text-xs text-emerald-600">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
               {t.cloudAccounts.statusActive}
             </span>
           ) : (
@@ -67,18 +76,20 @@ function AccountCard({ account, t }: { account: CloudAccount; t: ReturnType<type
               {t.cloudAccounts.statusInvalid}
             </span>
           )}
+          {metaEntries.length > 0 && (
+            <span className="text-xs text-gray-400">
+              {metaEntries.map(([k, v]) => `${k}: ${v}`).join(' · ')}
+            </span>
+          )}
         </div>
-        {metaEntries.length > 0 && (
-          <p className="text-xs text-gray-500 mt-1">
-            {metaEntries.map(([k, v]) => `${k}: ${v}`).join(' · ')}
-          </p>
-        )}
       </div>
-      <div className="flex items-center gap-1 shrink-0">
+
+      {/* Actions */}
+      <div className="flex items-center gap-1 shrink-0 opacity-60 group-hover:opacity-100 transition-opacity">
         <button
           onClick={() => validateAccount.mutate(account.id)}
           disabled={validateAccount.isPending}
-          className="p-1.5 rounded-lg text-gray-400 hover:text-brand-500 hover:bg-brand-50 transition-colors"
+          className="p-2 rounded-lg text-gray-400 hover:text-brand-600 hover:bg-white transition-colors"
           title="Re-validate"
         >
           {validateAccount.isPending ? (
@@ -93,7 +104,8 @@ function AccountCard({ account, t }: { account: CloudAccount; t: ReturnType<type
               deleteAccount.mutate(account.id)
             }
           }}
-          className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+          className="p-2 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+          title="Remove"
         >
           <Trash2 className="w-4 h-4" />
         </button>
@@ -166,191 +178,214 @@ function AddAccountForm({ t }: { t: ReturnType<typeof useTranslation> }) {
     )
   }
 
-  const providers: { key: Provider; label: string; icon: string }[] = [
-    { key: 'huggingface', label: t.cloudAccounts.providerHF, icon: '🤗' },
-    { key: 's3', label: t.cloudAccounts.providerS3, icon: '☁️' },
-    { key: 'gcs', label: t.cloudAccounts.providerGCS, icon: '🔵' },
+  const providers: { key: Provider; label: string; iconKey: string }[] = [
+    { key: 'huggingface', label: t.cloudAccounts.providerHF, iconKey: 'huggingface' },
+    { key: 's3', label: t.cloudAccounts.providerS3, iconKey: 's3' },
+    { key: 'gcs', label: t.cloudAccounts.providerGCS, iconKey: 'gcs' },
   ]
 
   return (
-    <div className="space-y-3">
-      {/* OAuth quick-connect buttons */}
-      <div className="flex flex-col gap-2">
+    <div className="space-y-4">
+      {/* OAuth quick-connect — branded buttons */}
+      <div className="grid grid-cols-2 gap-3">
         <button
           type="button"
           onClick={() => openOAuth('huggingface')}
-          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-yellow-300 bg-yellow-50 text-sm font-medium text-yellow-800 hover:bg-yellow-100 transition-colors"
+          className="flex items-center gap-3 px-4 py-3 rounded-xl border-2 border-amber-200 bg-gradient-to-br from-amber-50 to-yellow-50 text-sm font-semibold text-amber-900 hover:border-amber-300 hover:shadow-md hover:shadow-amber-100/50 transition-all group"
         >
-          <span className="text-lg">🤗</span>
-          {t.cloudAccounts.connectHF}
+          <div className="w-8 h-8 rounded-lg bg-white border border-amber-100 flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+            <SourceIcon source="huggingface" className="w-5 h-5" />
+          </div>
+          <div className="flex-1 text-left">
+            <div className="text-sm font-semibold">{t.cloudAccounts.connectHF}</div>
+            <div className="text-[11px] text-amber-600 font-normal">Datasets & Models</div>
+          </div>
+          <ExternalLink className="w-3.5 h-3.5 text-amber-400 opacity-0 group-hover:opacity-100 transition-opacity" />
         </button>
+
         <button
           type="button"
           onClick={() => openOAuth('google')}
-          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-blue-300 bg-blue-50 text-sm font-medium text-blue-800 hover:bg-blue-100 transition-colors"
+          className="flex items-center gap-3 px-4 py-3 rounded-xl border-2 border-blue-200 bg-gradient-to-br from-blue-50 to-sky-50 text-sm font-semibold text-blue-900 hover:border-blue-300 hover:shadow-md hover:shadow-blue-100/50 transition-all group"
         >
-          <span className="text-lg">🔵</span>
-          {t.cloudAccounts.connectGoogle}
+          <div className="w-8 h-8 rounded-lg bg-white border border-blue-100 flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+            <SourceIcon source="google" className="w-5 h-5" />
+          </div>
+          <div className="flex-1 text-left">
+            <div className="text-sm font-semibold">{t.cloudAccounts.connectGoogle}</div>
+            <div className="text-[11px] text-blue-600 font-normal">Cloud Storage</div>
+          </div>
+          <ExternalLink className="w-3.5 h-3.5 text-blue-400 opacity-0 group-hover:opacity-100 transition-opacity" />
         </button>
       </div>
 
       {/* Divider */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 py-1">
         <div className="flex-1 h-px bg-gray-200" />
-        <span className="text-xs text-gray-400">{t.cloudAccounts.orManual}</span>
+        <span className="text-xs font-medium text-gray-400 uppercase tracking-wider">{t.cloudAccounts.orManual}</span>
         <div className="flex-1 h-px bg-gray-200" />
       </div>
 
       {/* Manual accordion forms */}
-      {providers.map(({ key, label, icon }) => (
-        <div key={key} className="border border-gray-200 rounded-xl overflow-hidden">
-          <button
-            onClick={() => setExpanded(expanded === key ? null : key)}
-            className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50 transition-colors"
-          >
-            <span className="text-lg">{icon}</span>
-            <span className="text-sm font-medium text-gray-900 flex-1">{label}</span>
-            {expanded === key ? (
-              <ChevronUp className="w-4 h-4 text-gray-400" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-gray-400" />
-            )}
-          </button>
+      <div className="space-y-2">
+        {providers.map(({ key, label, iconKey }) => {
+          const isOpen = expanded === key
+          return (
+            <div key={key} className={`border rounded-xl overflow-hidden transition-colors ${isOpen ? 'border-brand-200 bg-brand-50/20' : 'border-gray-200 hover:border-gray-300'}`}>
+              <button
+                onClick={() => setExpanded(isOpen ? null : key)}
+                className="w-full flex items-center gap-3 px-4 py-3.5 text-left transition-colors"
+              >
+                <div className="w-7 h-7 rounded-lg bg-white border border-gray-100 flex items-center justify-center shadow-sm">
+                  <SourceIcon source={iconKey} className="w-4 h-4" />
+                </div>
+                <span className="text-sm font-semibold text-gray-900 flex-1">{label}</span>
+                <div className={`p-0.5 rounded-md transition-colors ${isOpen ? 'bg-brand-100 text-brand-600' : 'text-gray-400'}`}>
+                  {isOpen ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </div>
+              </button>
 
-          {expanded === key && (
-            <div className="px-4 pb-4 space-y-3 border-t border-gray-100 pt-3">
-              {createAccount.isError && (
-                <div className="flex items-center gap-2 p-2 rounded-lg bg-red-50 text-sm text-red-700">
-                  <XCircle className="w-4 h-4 shrink-0" />
-                  {createAccount.error instanceof Error ? createAccount.error.message : 'Failed'}
+              {isOpen && (
+                <div className="px-4 pb-4 space-y-3 border-t border-gray-100 pt-4">
+                  {createAccount.isError && (
+                    <div className="flex items-center gap-2 p-3 rounded-lg bg-red-50 border border-red-100 text-sm text-red-700">
+                      <XCircle className="w-4 h-4 shrink-0" />
+                      {createAccount.error instanceof Error ? createAccount.error.message : 'Failed'}
+                    </div>
+                  )}
+
+                  {key === 'huggingface' && (
+                    <>
+                      <Input
+                        label={t.cloudAccounts.labelField}
+                        placeholder="My HuggingFace"
+                        value={hfLabel}
+                        onChange={(e) => setHfLabel(e.target.value)}
+                      />
+                      <Input
+                        label={t.cloudAccounts.tokenField}
+                        type="password"
+                        placeholder="hf_..."
+                        value={hfToken}
+                        onChange={(e) => setHfToken(e.target.value)}
+                        hint="Generate a token at huggingface.co/settings/tokens"
+                      />
+                      <div className="flex justify-end pt-1">
+                        <Button
+                          size="sm"
+                          icon={<Plus className="w-4 h-4" />}
+                          loading={createAccount.isPending}
+                          disabled={!hfToken.trim() || !hfLabel.trim()}
+                          onClick={handleSubmitHF}
+                        >
+                          {createAccount.isPending ? t.cloudAccounts.validating : t.cloudAccounts.validateSave}
+                        </Button>
+                      </div>
+                    </>
+                  )}
+
+                  {key === 's3' && (
+                    <>
+                      <Input
+                        label={t.cloudAccounts.labelField}
+                        placeholder="My S3 Bucket"
+                        value={s3Label}
+                        onChange={(e) => setS3Label(e.target.value)}
+                      />
+                      <Input
+                        label={t.cloudAccounts.accessKeyField}
+                        placeholder="AKIA..."
+                        value={s3Key}
+                        onChange={(e) => setS3Key(e.target.value)}
+                      />
+                      <Input
+                        label={t.cloudAccounts.secretKeyField}
+                        type="password"
+                        placeholder="Secret access key"
+                        value={s3Secret}
+                        onChange={(e) => setS3Secret(e.target.value)}
+                      />
+                      <Select
+                        label={t.cloudAccounts.regionField}
+                        options={AWS_REGIONS}
+                        value={s3Region}
+                        onChange={(e) => setS3Region(e.target.value)}
+                      />
+                      <Input
+                        label={t.cloudAccounts.bucketField}
+                        placeholder="my-dataset-bucket"
+                        value={s3Bucket}
+                        onChange={(e) => setS3Bucket(e.target.value)}
+                      />
+                      <div className="flex justify-end pt-1">
+                        <Button
+                          size="sm"
+                          icon={<Plus className="w-4 h-4" />}
+                          loading={createAccount.isPending}
+                          disabled={!s3Key.trim() || !s3Secret.trim() || !s3Label.trim()}
+                          onClick={handleSubmitS3}
+                        >
+                          {createAccount.isPending ? t.cloudAccounts.validating : t.cloudAccounts.validateSave}
+                        </Button>
+                      </div>
+                    </>
+                  )}
+
+                  {key === 'gcs' && (
+                    <>
+                      <Input
+                        label={t.cloudAccounts.labelField}
+                        placeholder="My GCS Bucket"
+                        value={gcsLabel}
+                        onChange={(e) => setGcsLabel(e.target.value)}
+                      />
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          {t.cloudAccounts.serviceAccountField}
+                        </label>
+                        <textarea
+                          className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm font-mono resize-y min-h-[80px] focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
+                          placeholder='{"type": "service_account", ...}'
+                          value={gcsJson}
+                          onChange={(e) => setGcsJson(e.target.value)}
+                          rows={4}
+                        />
+                      </div>
+                      <Input
+                        label={t.cloudAccounts.projectIdField}
+                        placeholder="my-project-123"
+                        value={gcsProject}
+                        onChange={(e) => setGcsProject(e.target.value)}
+                      />
+                      <Input
+                        label={t.cloudAccounts.bucketField}
+                        placeholder="my-gcs-bucket"
+                        value={gcsBucket}
+                        onChange={(e) => setGcsBucket(e.target.value)}
+                      />
+                      <div className="flex justify-end pt-1">
+                        <Button
+                          size="sm"
+                          icon={<Plus className="w-4 h-4" />}
+                          loading={createAccount.isPending}
+                          disabled={!gcsJson.trim() || !gcsLabel.trim()}
+                          onClick={handleSubmitGCS}
+                        >
+                          {createAccount.isPending ? t.cloudAccounts.validating : t.cloudAccounts.validateSave}
+                        </Button>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
-
-              {key === 'huggingface' && (
-                <>
-                  <Input
-                    label={t.cloudAccounts.labelField}
-                    placeholder="My HuggingFace"
-                    value={hfLabel}
-                    onChange={(e) => setHfLabel(e.target.value)}
-                  />
-                  <Input
-                    label={t.cloudAccounts.tokenField}
-                    type="password"
-                    placeholder="hf_..."
-                    value={hfToken}
-                    onChange={(e) => setHfToken(e.target.value)}
-                  />
-                  <div className="flex justify-end pt-1">
-                    <Button
-                      size="sm"
-                      icon={<Plus className="w-4 h-4" />}
-                      loading={createAccount.isPending}
-                      disabled={!hfToken.trim() || !hfLabel.trim()}
-                      onClick={handleSubmitHF}
-                    >
-                      {createAccount.isPending ? t.cloudAccounts.validating : t.cloudAccounts.validateSave}
-                    </Button>
-                  </div>
-                </>
-              )}
-
-              {key === 's3' && (
-                <>
-                  <Input
-                    label={t.cloudAccounts.labelField}
-                    placeholder="My S3 Bucket"
-                    value={s3Label}
-                    onChange={(e) => setS3Label(e.target.value)}
-                  />
-                  <Input
-                    label={t.cloudAccounts.accessKeyField}
-                    placeholder="AKIA..."
-                    value={s3Key}
-                    onChange={(e) => setS3Key(e.target.value)}
-                  />
-                  <Input
-                    label={t.cloudAccounts.secretKeyField}
-                    type="password"
-                    placeholder="Secret access key"
-                    value={s3Secret}
-                    onChange={(e) => setS3Secret(e.target.value)}
-                  />
-                  <Select
-                    label={t.cloudAccounts.regionField}
-                    options={AWS_REGIONS}
-                    value={s3Region}
-                    onChange={(e) => setS3Region(e.target.value)}
-                  />
-                  <Input
-                    label={t.cloudAccounts.bucketField}
-                    placeholder="my-dataset-bucket"
-                    value={s3Bucket}
-                    onChange={(e) => setS3Bucket(e.target.value)}
-                  />
-                  <div className="flex justify-end pt-1">
-                    <Button
-                      size="sm"
-                      icon={<Plus className="w-4 h-4" />}
-                      loading={createAccount.isPending}
-                      disabled={!s3Key.trim() || !s3Secret.trim() || !s3Label.trim()}
-                      onClick={handleSubmitS3}
-                    >
-                      {createAccount.isPending ? t.cloudAccounts.validating : t.cloudAccounts.validateSave}
-                    </Button>
-                  </div>
-                </>
-              )}
-
-              {key === 'gcs' && (
-                <>
-                  <Input
-                    label={t.cloudAccounts.labelField}
-                    placeholder="My GCS Bucket"
-                    value={gcsLabel}
-                    onChange={(e) => setGcsLabel(e.target.value)}
-                  />
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      {t.cloudAccounts.serviceAccountField}
-                    </label>
-                    <textarea
-                      className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm font-mono resize-y min-h-[80px] focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                      placeholder='{"type": "service_account", ...}'
-                      value={gcsJson}
-                      onChange={(e) => setGcsJson(e.target.value)}
-                      rows={4}
-                    />
-                  </div>
-                  <Input
-                    label={t.cloudAccounts.projectIdField}
-                    placeholder="my-project-123"
-                    value={gcsProject}
-                    onChange={(e) => setGcsProject(e.target.value)}
-                  />
-                  <Input
-                    label={t.cloudAccounts.bucketField}
-                    placeholder="my-gcs-bucket"
-                    value={gcsBucket}
-                    onChange={(e) => setGcsBucket(e.target.value)}
-                  />
-                  <div className="flex justify-end pt-1">
-                    <Button
-                      size="sm"
-                      icon={<Plus className="w-4 h-4" />}
-                      loading={createAccount.isPending}
-                      disabled={!gcsJson.trim() || !gcsLabel.trim()}
-                      onClick={handleSubmitGCS}
-                    >
-                      {createAccount.isPending ? t.cloudAccounts.validating : t.cloudAccounts.validateSave}
-                    </Button>
-                  </div>
-                </>
-              )}
             </div>
-          )}
-        </div>
-      ))}
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -371,19 +406,27 @@ export default function CloudAccountsTab() {
             <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
           </div>
         ) : accounts && accounts.length > 0 ? (
-          <div className="space-y-2 mb-6">
+          <div className="space-y-3 mb-6">
             {accounts.map((account) => (
               <AccountCard key={account.id} account={account} t={t} />
             ))}
           </div>
         ) : (
-          <p className="text-sm text-gray-400 mb-6">{t.cloudAccounts.noAccounts}</p>
+          <div className="flex flex-col items-center py-8 mb-6 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50/50">
+            <div className="flex items-center gap-2 mb-2">
+              <SourceIcon source="s3" className="w-5 h-5 opacity-40" />
+              <SourceIcon source="gcs" className="w-5 h-5 opacity-40" />
+              <SourceIcon source="huggingface" className="w-5 h-5 opacity-40" />
+            </div>
+            <p className="text-sm font-medium text-gray-500">{t.cloudAccounts.noAccounts}</p>
+            <p className="text-xs text-gray-400 mt-0.5">Connect a provider below to get started</p>
+          </div>
         )}
       </section>
 
       {/* Add account */}
       <section>
-        <h3 className="text-base font-semibold text-gray-900 mb-3">{t.cloudAccounts.addTitle}</h3>
+        <h3 className="text-base font-semibold text-gray-900 mb-4">{t.cloudAccounts.addTitle}</h3>
         <AddAccountForm t={t} />
       </section>
     </div>

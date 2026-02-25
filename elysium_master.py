@@ -35,6 +35,14 @@ import elysium_geo
 import elysium_coordinator
 import elysium_metrics
 
+# mTLS authentication
+try:
+    from elysium_mtls import MasterCertificateAuthority, create_mtls_middleware, NodeCertificate
+    HAS_MTLS = True
+except ImportError:
+    HAS_MTLS = False
+    print("[MASTER] mTLS module not available")
+
 # Security modules for data protection pipeline
 try:
     from elysium_crypto_v2 import (
@@ -69,7 +77,8 @@ except ImportError:
     HAS_EXPORT = False
 
 # --- 1. BOOTLOADER HÍBRIDO (WINDOWS -> WSL) ---
-if os.name == 'nt' and not os.environ.get("ELYSIUM_TEST"):
+# Only run when executed directly (not when imported by V2 routes)
+if __name__ == '__main__' and os.name == 'nt' and not os.environ.get("ELYSIUM_TEST"):
     print("[BOOT] 🖥️ Detectado Windows. Preparando ambiente WSL Linux...", flush=True)
     current_script = os.path.abspath(__file__)
     drive, path = os.path.splitdrive(current_script)
@@ -84,7 +93,7 @@ if os.name == 'nt' and not os.environ.get("ELYSIUM_TEST"):
             capture_output=True, text=True, timeout=5
         )
         needs_install = "YES" not in (check.stdout or "")
-    except:
+    except (FileNotFoundError, subprocess.SubprocessError, OSError):
         needs_install = True
 
     if needs_install:
@@ -96,12 +105,43 @@ if os.name == 'nt' and not os.environ.get("ELYSIUM_TEST"):
                 timeout=60
             )
             
-            # Install packages with logs
-            packages = ["flask", "cryptography", "torch", "transformers", "datasets",
-                        "psycopg2-binary", "redis", "stripe", "python-dotenv", "requests", "hivemind"]
+            # Detect CUDA version inside WSL for proper PyTorch wheel
             pip = f"{venv_path}/bin/pip"
-            for i, pkg in enumerate(packages, 1):
-                print(f"[BOOT] [{i}/{len(packages)}] Instalando {pkg}...", flush=True)
+            torch_index = ""
+            try:
+                cuda_check = subprocess.run(
+                    ["wsl", "bash", "-c", "nvidia-smi 2>/dev/null | grep -oP 'CUDA Version:\\s*\\K[0-9]+\\.[0-9]+'"],
+                    capture_output=True, text=True, timeout=10
+                )
+                if cuda_check.returncode == 0 and cuda_check.stdout.strip():
+                    cv = cuda_check.stdout.strip()
+                    major = int(cv.split('.')[0])
+                    minor = int(cv.split('.')[1]) if '.' in cv else 0
+                    if major >= 12 and minor >= 8:
+                        torch_index = "--index-url https://download.pytorch.org/whl/cu128"
+                    elif major >= 12 and minor >= 4:
+                        torch_index = "--index-url https://download.pytorch.org/whl/cu124"
+                    elif major >= 12:
+                        torch_index = "--index-url https://download.pytorch.org/whl/cu121"
+                    else:
+                        torch_index = "--index-url https://download.pytorch.org/whl/cu118"
+                    print(f"[BOOT] 🎮 CUDA {cv} detected in WSL. PyTorch wheel: {torch_index.split('/')[-1]}", flush=True)
+                else:
+                    print("[BOOT] ⚠️ No CUDA in WSL. Installing CPU PyTorch.", flush=True)
+            except Exception:
+                print("[BOOT] ⚠️ Could not detect CUDA in WSL. Installing default PyTorch.", flush=True)
+
+            # Install packages with logs
+            packages = ["flask", "cryptography", "transformers", "datasets",
+                        "psycopg2-binary", "redis", "stripe", "python-dotenv", "requests", "hivemind"]
+            # Install PyTorch first with correct CUDA wheel
+            print(f"[BOOT] [1/{len(packages) + 1}] Instalando torch + torchvision + torchaudio...", flush=True)
+            subprocess.check_call(
+                ["wsl", "bash", "-c", f"{pip} install torch torchvision torchaudio {torch_index}"],
+                timeout=600
+            )
+            for i, pkg in enumerate(packages, 2):
+                print(f"[BOOT] [{i}/{len(packages) + 1}] Instalando {pkg}...", flush=True)
                 subprocess.check_call(
                     ["wsl", "bash", "-c", f"{pip} install {pkg}"],
                     timeout=300
@@ -190,19 +230,41 @@ if not ALLOWED_ORIGINS or ALLOWED_ORIGINS == ['']:
 @app.after_request
 def after_request(response):
     origin = request.headers.get('Origin', '')
-    # Worker API endpoints (/api/job/*) need open CORS for remote nodes
+
+    # Worker API endpoints: only allow authenticated worker origins or
+    # same-origin (no Origin header). Workers use token auth, not CORS.
     if request.path.startswith('/api/job/') or request.path.startswith('/api/storage/'):
-        response.headers.add('Access-Control-Allow-Origin', '*')
+        if origin in ALLOWED_ORIGINS:
+            response.headers['Access-Control-Allow-Origin'] = origin
+            response.headers['Vary'] = 'Origin'
+        elif not origin:
+            # Same-origin / server-to-server (no Origin header) — allow
+            pass
+        elif request.headers.get('X-Worker-Token'):
+            # Authenticated worker from any origin
+            response.headers['Access-Control-Allow-Origin'] = origin
+            response.headers['Vary'] = 'Origin'
+        # else: no CORS header → browser blocks cross-origin request
     elif origin in ALLOWED_ORIGINS:
-        response.headers.add('Access-Control-Allow-Origin', origin)
-        response.headers.add('Vary', 'Origin')
-    else:
-        # For same-origin requests (no Origin header), allow
-        if not origin:
-            response.headers.add('Access-Control-Allow-Origin', '*')
-    response.headers.add('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-API-Key,X-Worker-ID,X-Worker-Token')
-    response.headers.add('Access-Control-Allow-Methods', 'GET,PUT,POST,DELETE,OPTIONS')
-    response.headers.add('Access-Control-Allow-Credentials', 'true')
+        response.headers['Access-Control-Allow-Origin'] = origin
+        response.headers['Vary'] = 'Origin'
+    elif not origin:
+        # Same-origin requests (no Origin header)
+        pass
+
+    response.headers['Access-Control-Allow-Headers'] = (
+        'Content-Type,Authorization,X-API-Key,X-Worker-ID,X-Worker-Token'
+    )
+    response.headers['Access-Control-Allow-Methods'] = 'GET,PUT,POST,DELETE,OPTIONS'
+    response.headers['Access-Control-Allow-Credentials'] = 'true'
+
+    # Security headers on ALL responses
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['X-XSS-Protection'] = '1; mode=block'
+    response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
+    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+
     return response
 
 # --- DESIGN ASSETS ---
@@ -268,7 +330,10 @@ def get_any_active_job_id():
     for jid, m in ACTIVE_MISSIONS.items():
         if m.get('status') in ('ACTIVE', 'RUNNING'):
             return jid
-    return CURRENT_MISSION.get('job_id')
+    # Only return CURRENT_MISSION job_id if it's actually active
+    if CURRENT_MISSION.get('status') in ('ACTIVE', 'RUNNING'):
+        return CURRENT_MISSION.get('job_id')
+    return None
 
 def count_active_missions():
     """Count currently active/running missions."""
@@ -284,7 +349,7 @@ try:
         import socket
         try:
             socket.gethostbyname("redis")
-        except:
+        except (socket.gaierror, socket.herror, OSError):
              print("[CACHE] ⚠️ Host 'redis' not found. Falling back to 'localhost'.")
              redis_url = redis_url.replace("//redis:", "//localhost:")
              
@@ -302,7 +367,7 @@ def update_job_cache(job_id=None):
             REDIS_CLIENT.set("current_mission", json.dumps(CURRENT_MISSION), ex=300)
             if job_id and job_id in ACTIVE_MISSIONS:
                 REDIS_CLIENT.set(f"mission:{job_id}", json.dumps(ACTIVE_MISSIONS[job_id]), ex=300)
-        except: pass
+        except (redis.RedisError, Exception): pass
 
 def get_job_cache():
     """Reads hot-path cache."""
@@ -310,7 +375,7 @@ def get_job_cache():
         try:
             val = REDIS_CLIENT.get("current_mission")
             if val: return json.loads(val)
-        except: pass
+        except (redis.RedisError, Exception): pass
     return CURRENT_MISSION
 
 def _log_master_early(msg):
@@ -336,18 +401,21 @@ def calculate_network_stats():
     for w in workers:
         try:
             specs = json.loads(w.get('hardware_specs', '{}'))
-            gpu_name = specs.get('gpu_model', 'Unknown')
+            gpu_name = specs.get('gpu_name') or specs.get('gpu_model', 'Unknown')
             count = specs.get('gpu_count', 1)
-            
-            # Simple fuzzy match
-            tflops = 10.0 # Default fallback
+
+            # Longest-match fuzzy lookup (most specific wins)
+            tflops = 10.0  # Default fallback
+            gpu_lower = gpu_name.lower()
+            best_len = 0
             for k, v in GPU_TFLOPS_LOOKUP.items():
-                if k.lower() in gpu_name.lower():
-                    tflops = v
-                    break
-            
+                if k.lower() in gpu_lower or gpu_lower in k.lower():
+                    if len(k) > best_len:
+                        tflops = v
+                        best_len = len(k)
+
             total_tflops += tflops * count
-        except:
+        except (KeyError, ValueError, TypeError):
             pass
             
     # Convert to appropriate unit
@@ -578,7 +646,7 @@ class TaskQueue:
                     tid = str(task['id'])
                     self.redis.setex(f"{self.lease_key_prefix}{tid}", LEASE_TIMEOUT, worker_id)
                     self.redis.sadd(f"job:{self.job_id}:processing", tid)
-            except: pass
+            except (redis.RedisError, Exception): pass
         else:
             with self.lock:
                 # First, check if worker has stolen tasks assigned
@@ -627,7 +695,7 @@ class TaskQueue:
                 self.redis.srem(f"job:{self.job_id}:processing", tid)
                 self.redis.delete(f"{self.lease_key_prefix}{tid}")
                 self.redis.incr(f"job:{self.job_id}:completed_count")
-            except: pass
+            except (redis.RedisError, Exception): pass
         else:
             with self.lock:
                 # Remove lease
@@ -642,14 +710,14 @@ class TaskQueue:
     def remaining(self):
         if self.redis:
             try: return self.redis.llen(self.queue_key)
-            except: return 0
+            except (redis.RedisError, Exception): return 0
         return len(self.memory_queue)
         
     def get_stats(self):
         completed = 0
         if self.redis:
             try: completed = int(self.redis.get(f"job:{self.job_id}:completed_count") or 0)
-            except: pass
+            except (redis.RedisError, ValueError): pass
         else:
             completed = self.completed_tasks
             
@@ -791,11 +859,20 @@ class CheckpointManager:
 
 
 class Orchestrator:
+    # Priority levels by plan
+    PLAN_PRIORITIES = {
+        'enterprise': 100,
+        'pro': 50,
+        'starter': 25,
+        'free': 10,
+    }
+
     def __init__(self):
         self.topology_map = {}
         self.lock = threading.Lock()
         self.active_queues = {} # {job_id: TaskQueue}
         self.checkpoint_mgr = CheckpointManager()  # Add checkpoint manager
+        self.job_priorities = {}  # {job_id: priority_score}
     
     def schedule_job(self, job_spec):
         job_id = job_spec.get("TrainingJobName") or CURRENT_MISSION.get("job_id")
@@ -821,11 +898,11 @@ class Orchestrator:
         # Initialize hierarchical aggregator for this job
         global HIERARCHICAL_AGGREGATOR
         HIERARCHICAL_AGGREGATOR = elysium_coordinator.HierarchicalAggregator(
-            region="GLOBAL",
+            region_key="GLOBAL",
             level="GLOBAL",
             parent_url=None,  # Master IS the global aggregator
-            min_workers=max(1, num_workers // 3)
         )
+        HIERARCHICAL_AGGREGATOR.min_workers_to_aggregate = max(1, num_workers // 3)
 
         # Geo-aware scheduling: log distribution and set coordinator_url
         workers_by_region = DB.get_active_workers_by_region()
@@ -863,9 +940,18 @@ class Orchestrator:
             coord = COORDINATOR_TOPOLOGY.get_coordinator(largest_region)
             job_config["coordinator_url"] = coord['url'] if coord else None
         
+        # Calculate job priority based on user plan
+        user_plan = hyperparams.get('user_plan', 'free').lower()
+        priority = self.PLAN_PRIORITIES.get(user_plan, 10)
+        # Boost priority by submission order (earlier = slightly higher within same tier)
+        priority_score = priority * 1000 + (10000 - (int(time.time()) % 10000))
+        self.job_priorities[job_id] = priority_score
+        job_config['priority'] = priority_score
+        log_master(f"Job {job_id} priority: {priority_score} (plan: {user_plan})")
+
         with open(config_path, 'w') as f:
             json.dump(job_config, f, indent=2)
-            
+
         log_master(f"💾 Saved job configuration to {config_path}")
 
         # workers already fetched above for adaptive sharding
@@ -879,8 +965,143 @@ class Orchestrator:
         log_master(f"✅ Job {job_id} ready. {queue.remaining()} tasks queued.")
         update_job_cache()
 
+    def schedule_pipeline_job(self, job_spec, pipeline_topology=None):
+        """Schedule a SWARM pipeline-parallel training job."""
+        import json as _json
+
+        job_id = CURRENT_MISSION["job_id"]
+        hyperparams = job_spec.get("HyperParameters", {})
+        model_name = hyperparams.get("model") or job_spec.get("model")
+        dataset_name = hyperparams.get("dataset")
+        pipeline_params = hyperparams.get("pipeline", {})
+
+        log_master(f"Scheduling SWARM pipeline job {job_id}...")
+
+        workers = DB.get_active_workers()
+        num_workers = max(len(workers), 1)
+
+        # Build pipeline topology
+        if pipeline_topology is None:
+            try:
+                from training.swarm_pipeline_engine import (
+                    SwarmTopologyManager, WorkerInfo,
+                )
+
+                worker_infos = []
+                for w in workers:
+                    hw = w.get('hardware', {}) or {}
+                    worker_infos.append(WorkerInfo(
+                        worker_id=w['worker_id'],
+                        address=w.get('address', ''),
+                        gpu_vram_mb=hw.get('vram_mb', 24000),
+                        gpu_tflops=hw.get('tflops', 40),
+                        bandwidth_mbps=hw.get('bandwidth_mbps', 100),
+                        latency_ms=hw.get('latency_ms', 50),
+                        cluster_id=w.get('region', ''),
+                        is_alive=True,
+                    ))
+
+                total_layers = pipeline_params.get('total_layers', 32)
+                redundancy = pipeline_params.get('redundancy_factor', 2)
+
+                topo_mgr = SwarmTopologyManager(
+                    latency_threshold_ms=pipeline_params.get('latency_threshold_ms', 50.0),
+                )
+                pipeline_topology = topo_mgr.build_topology(
+                    workers=worker_infos,
+                    total_layers=total_layers,
+                    redundancy_factor=redundancy,
+                    job_id=job_id,
+                )
+                log_master(f"Pipeline topology: {pipeline_topology.total_stages} stages, "
+                           f"{len(pipeline_topology.clusters)} clusters")
+            except Exception as e:
+                log_master(f"Pipeline topology failed: {e}")
+                return
+
+        # Store topology for API access
+        self._pipeline_topologies = getattr(self, '_pipeline_topologies', {})
+        self._pipeline_topologies[job_id] = pipeline_topology
+
+        # Save configs per worker
+        job_dir = STORAGE_DIR / "jobs" / job_id
+        job_dir.mkdir(parents=True, exist_ok=True)
+
+        topo_path = job_dir / "pipeline_topology.json"
+        with open(topo_path, 'w') as f:
+            _json.dump(pipeline_topology.to_dict(), f, indent=2)
+
+        job_credentials = {}
+        for cred_key in ('hf_token', 'credentials'):
+            if hyperparams.get(cred_key):
+                job_credentials[cred_key] = hyperparams.pop(cred_key)
+
+        with self.lock:
+            for w in workers:
+                wid = w['worker_id']
+                worker_spec = job_spec.copy()
+
+                stage_info = {}
+                assignment = pipeline_topology.get_stage_for_worker(wid)
+                if assignment:
+                    stage_info = {
+                        'stage_id': assignment.stage_id,
+                        'layer_start': assignment.layer_start,
+                        'layer_end': assignment.layer_end,
+                        'cluster_id': assignment.cluster_id,
+                        'total_stages': pipeline_topology.total_stages,
+                        'peer_stages': pipeline_topology.get_peer_stages(
+                            assignment.stage_id
+                        ),
+                    }
+
+                pipeline_config = {
+                    "job_id": job_id,
+                    "mode": "swarm_pipeline",
+                    "model_id": model_name,
+                    "dataset": dataset_name,
+                    "hyperparameters": {**hyperparams, "pipeline": pipeline_params},
+                    "pipeline_stage": stage_info,
+                    "credentials": job_credentials,
+                }
+
+                config_path = job_dir / f"job_config_{wid}.json"
+                with open(config_path, 'w') as f:
+                    _json.dump(pipeline_config, f, indent=2)
+
+                worker_spec['ConfigUrl'] = f"/api/storage/jobs/{job_id}/job_config_{wid}.json"
+                worker_spec['HyperParameters']['mode'] = 'swarm_pipeline'
+
+                if 'Environment' not in worker_spec:
+                    worker_spec['Environment'] = {}
+                if 'hf_token' in job_credentials:
+                    worker_spec['Environment']['HF_TOKEN'] = job_credentials['hf_token']
+                if stage_info:
+                    worker_spec['Environment']['ELYSIUM_PIPELINE_STAGE'] = str(
+                        stage_info.get('stage_id', 0)
+                    )
+
+                self.topology_map[wid] = worker_spec
+
+        log_master(f"✅ Pipeline job {job_id} scheduled: "
+                   f"{num_workers} workers, {pipeline_topology.total_stages} stages")
+        update_job_cache()
+
 SCHEDULER = Orchestrator()
 BANK = elysium_bank.ElysiumBank(DB, real_money=os.environ.get('REAL_MONEY', 'false').lower() == 'true')
+
+# --- mTLS CERTIFICATE AUTHORITY ---
+MASTER_CA = None
+_mtls_middleware = None
+if HAS_MTLS and HAS_PRIVACY_MODULES:
+    try:
+        from elysium_crypto_v2 import Ed25519Keypair
+        _ca_keypair = Ed25519Keypair.generate()
+        MASTER_CA = MasterCertificateAuthority(ca_keypair=_ca_keypair, master_id="elysium-master")
+        _mtls_middleware = create_mtls_middleware(MASTER_CA)
+        print(f"[MASTER] mTLS Certificate Authority initialized. CA public key: {MASTER_CA.get_public_key().hex()[:16]}...")
+    except Exception as e:
+        print(f"[MASTER] mTLS initialization failed: {e}")
 
 # --- RATE LIMITER ---
 _rate_limiter = RateLimiter()
@@ -896,6 +1117,25 @@ def _cleanup_rate_limiter():
         time.sleep(1800)
         _rate_limiter.cleanup_memory()
 threading.Thread(target=_cleanup_rate_limiter, daemon=True).start()
+
+@app.before_request
+def _mtls_verify():
+    """Enforce mTLS for job and coordinator endpoints.
+    Accepts either mTLS certificate OR HMAC worker token."""
+    if not _mtls_middleware:
+        return
+    if request.path.startswith(('/api/job/', '/api/coordinator/')):
+        if not request.path.startswith('/api/node/register'):
+            # Try HMAC worker token first (simpler, always works)
+            worker_id = request.headers.get('X-Worker-ID')
+            worker_token = request.headers.get('X-Worker-Token')
+            if worker_id and worker_token:
+                from elysium_auth import verify_worker_token
+                if verify_worker_token(worker_id, worker_token):
+                    request.node_id = worker_id
+                    return  # Authenticated via worker token
+            # Fall back to mTLS certificate
+            _mtls_middleware()
 
 # --- WORKER AUTH ---
 WORKER_TOKENS = {}  # {worker_id: token} — in-memory auth tokens
@@ -927,10 +1167,79 @@ def verify_worker(require_token=True):
     log_master(f"⚠️ New worker first contact: {worker_id} (token will be issued at heartbeat)")
     return worker_id, None
 
+# --- mTLS NODE REGISTRATION ---
+@app.route('/api/node/register/challenge', methods=['POST'])
+def api_node_register_challenge():
+    """Step 1: Node sends its public key, gets a challenge."""
+    if not MASTER_CA:
+        return jsonify({"error": "mTLS not enabled"}), 503
+
+    data = request.json or {}
+    node_public_key_hex = data.get('public_key')
+    if not node_public_key_hex:
+        return jsonify({"error": "public_key required"}), 400
+
+    try:
+        node_public_key = bytes.fromhex(node_public_key_hex)
+    except ValueError:
+        return jsonify({"error": "Invalid public key format"}), 400
+
+    challenge = MASTER_CA.create_challenge(node_public_key)
+    log_master(f"mTLS challenge created for node (key: {node_public_key_hex[:16]}...)")
+
+    return jsonify({
+        "challenge_id": challenge.challenge_id,
+        "challenge": challenge.challenge_bytes.hex(),
+        "ca_public_key": MASTER_CA.get_public_key().hex()
+    })
+
+@app.route('/api/node/register/certificate', methods=['POST'])
+def api_node_register_certificate():
+    """Step 2: Node sends signed challenge, gets certificate."""
+    if not MASTER_CA:
+        return jsonify({"error": "mTLS not enabled"}), 503
+
+    data = request.json or {}
+    challenge_id = data.get('challenge_id')
+    signature_hex = data.get('signature')
+
+    if not challenge_id or not signature_hex:
+        return jsonify({"error": "challenge_id and signature required"}), 400
+
+    try:
+        signature = bytes.fromhex(signature_hex)
+    except ValueError:
+        return jsonify({"error": "Invalid signature format"}), 400
+
+    cert = MASTER_CA.verify_challenge_response(challenge_id, signature)
+    if not cert:
+        return jsonify({"error": "Challenge verification failed"}), 401
+
+    log_master(f"mTLS certificate issued for node {cert.node_id}")
+
+    return jsonify({
+        "certificate": cert.to_bytes().hex(),
+        "node_id": cert.node_id,
+        "expires_at": cert.expires_at
+    })
+
 # --- WORK STEALING API ---
 @app.route('/api/job/get_task/<worker_id>')
 def api_get_task(worker_id):
-    job_id = request.args.get('job_id') or get_any_active_job_id()
+    job_id = request.args.get('job_id')
+    if not job_id:
+        # Select highest-priority active job
+        active_jobs = []
+        for jid, queue in SCHEDULER.active_queues.items():
+            mission = get_mission(jid)
+            if mission and mission.get("status") in ("ACTIVE", "RUNNING") and queue.remaining() > 0:
+                priority = SCHEDULER.job_priorities.get(jid, 10)
+                active_jobs.append((priority, jid))
+        if active_jobs:
+            active_jobs.sort(reverse=True)  # Highest priority first
+            job_id = active_jobs[0][1]
+        else:
+            job_id = get_any_active_job_id()
     mission = get_mission(job_id)
     if not job_id or mission.get("status") not in ("ACTIVE", "RUNNING"):
         return jsonify({"task": "EMPTY", "reason": "No active job"})
@@ -1019,18 +1328,18 @@ def api_accept_steal():
     })
 
 # --- CHECKPOINT SYNC & ENCRYPTION ---
-@app.route('/api/job/checkpoint', methods=['POST'])
+@app.route('/api/job/checkpoint/legacy', methods=['POST'])
 @_rate_limit_decorator(limit=100, window_seconds=60)
-def api_checkpoint():
-    """Receive checkpoint from a worker."""
+def api_checkpoint_legacy():
+    """Receive checkpoint from a worker (in-memory only, used for gradient sync)."""
     d = request.json
     worker_id = d.get('worker_id')
     weights_b64 = d.get('weights')
     step = d.get('step', 0)
-    
+
     SCHEDULER.checkpoint_mgr.receive_checkpoint(worker_id, weights_b64, step)
-    log_master(f"📥 Checkpoint from {worker_id[:6]} at step {step}")
-    
+    log_master(f"📥 Checkpoint (legacy) from {worker_id[:6]} at step {step}")
+
     return jsonify({"success": True})
 
 @app.route('/api/job/latest_checkpoint')
@@ -1230,6 +1539,12 @@ def api_task_complete():
         if job_id.startswith('CLIENT_') or job_id.startswith('API_'):
             DB.update_job_status(job_id, 'ACTIVE', progress=real_progress)
 
+        # Push progress via SSE
+        try:
+            _notify_job_update(job_id, 'progress', {'status': 'ACTIVE', 'progress': real_progress})
+        except Exception:
+            pass
+
         # Auto-complete job when all tasks are done
         if stats['remaining'] == 0 and stats['completed'] >= stats['total']:
             # Update mission status (both multi-job and legacy)
@@ -1237,6 +1552,7 @@ def api_task_complete():
                 ACTIVE_MISSIONS[job_id]["status"] = "COMPLETED"
             if job_id == CURRENT_MISSION.get('job_id'):
                 CURRENT_MISSION["status"] = "COMPLETED"
+                CURRENT_MISSION["job_id"] = None
             update_job_cache(job_id)
             log_master(f"🎉 Job {job_id} COMPLETED! All {stats['total']} tasks done.", type="SUCCESS", job_id=job_id)
             # Compute actual GPU hours
@@ -1261,6 +1577,12 @@ def api_task_complete():
                 output_path = str(STORAGE_DIR / "jobs" / job_id / "output")
                 DB.update_job_output(job_id, output_path, actual_gpu_hours)
                 DB.add_job_log(job_id, f"Training completed! All {stats['total']} tasks done. Actual GPU hours: {actual_gpu_hours:.2f}")
+
+            # Push COMPLETED via SSE
+            try:
+                _notify_job_update(job_id, 'progress', {'status': 'COMPLETED', 'progress': 100})
+            except Exception:
+                pass
 
             # Finalize experiment tracking on task-based completion
             try:
@@ -1307,6 +1629,7 @@ def api_job_complete():
         ACTIVE_MISSIONS[job_id]["status"] = "COMPLETED"
     if job_id == CURRENT_MISSION.get('job_id'):
         CURRENT_MISSION["status"] = "COMPLETED"
+        CURRENT_MISSION["job_id"] = None
     update_job_cache(job_id)
     log_master(f"✅ Job {job_id} marked as COMPLETED (loss: {final_loss:.4f})", type="SUCCESS", job_id=job_id)
 
@@ -1320,6 +1643,12 @@ def api_job_complete():
         output_path = str(STORAGE_DIR / "jobs" / job_id / "output")
         CLIENT_JOBS[job_id]['output_path'] = output_path
         log_master(f"✅ CLIENT_JOBS[{job_id}] updated to COMPLETED", type="SUCCESS")
+
+    # Push COMPLETED via SSE
+    try:
+        _notify_job_update(job_id, 'progress', {'status': 'COMPLETED', 'progress': 100, 'current_loss': final_loss})
+    except Exception:
+        pass
 
     # Always update DB status for client jobs
     if job_id.startswith('CLIENT_') or job_id.startswith('API_'):
@@ -1497,6 +1826,40 @@ def api_get_checkpoint():
 
     return jsonify({"weights": None, "step": 0})
 
+# --- PROOF-OF-COMPUTE ---
+PROOF_CHAINS = {}  # {job_id: proof_chain_dict}
+
+@app.route('/api/job/<job_id>/proof/submit', methods=['POST'])
+def api_proof_submit(job_id):
+    """Worker submits proof-of-compute chain after training."""
+    data = request.json
+    if not data:
+        return jsonify({"error": "No proof data"}), 400
+
+    PROOF_CHAINS[job_id] = data
+    receipt_count = len(data.get('receipts', []))
+    log_master(f"Proof chain received for job {job_id}: {receipt_count} receipts")
+
+    return jsonify({"status": "accepted", "receipts": receipt_count})
+
+@app.route('/api/job/<job_id>/proof/verify')
+def api_proof_verify(job_id):
+    """Verify a job's proof-of-compute chain."""
+    chain_data = PROOF_CHAINS.get(job_id)
+    if not chain_data:
+        return jsonify({"error": "No proof chain found for this job"}), 404
+
+    try:
+        from elysium_proof import ProofChain
+        chain = ProofChain.from_dict(chain_data)
+        result = chain.verify_chain()
+        result['job_id'] = job_id
+        return jsonify(result)
+    except ImportError:
+        return jsonify({"error": "Proof module not available"}), 503
+    except Exception as e:
+        return jsonify({"error": f"Verification failed: {str(e)}"}), 500
+
 # --- TRAINING METRICS (TensorBoard-style) ---
 TRAINING_METRICS = {}  # {job_id: [{step, loss, lr, ts}, ...]}
 
@@ -1550,6 +1913,12 @@ def api_post_metrics():
         worker_id = d.get('worker_id', 'unknown')
         throughput = d.get('throughput', 0)
         elysium_metrics.record_training_metrics(job_id, worker_id, step, loss, throughput)
+    except Exception:
+        pass
+
+    # Push metrics via SSE for real-time chart updates
+    try:
+        _notify_job_update(job_id, 'metrics', {'step': step, 'loss': loss, 'lr': lr})
     except Exception:
         pass
 
@@ -1801,6 +2170,7 @@ GPU_HOURLY_RATE = {
     "NVIDIA GeForce RTX 4070": 0.25,
     "NVIDIA GeForce RTX 4060 Ti": 0.18,
     "NVIDIA GeForce RTX 4060": 0.14,
+    "NVIDIA GeForce RTX 4050": 0.10,
 
     # Tier 3: Budget (RTX 30 series) - Ampere
     "NVIDIA GeForce RTX 3090 Ti": 0.40,
@@ -1811,6 +2181,7 @@ GPU_HOURLY_RATE = {
     "NVIDIA GeForce RTX 3070": 0.15,
     "NVIDIA GeForce RTX 3060 Ti": 0.12,
     "NVIDIA GeForce RTX 3060": 0.09,
+    "NVIDIA GeForce RTX 3050": 0.05,
 
     # RTX 20 series - Turing
     "NVIDIA GeForce RTX 2080 Ti": 0.15,
@@ -1821,44 +2192,120 @@ GPU_HOURLY_RATE = {
     "NVIDIA GeForce RTX 2060 SUPER": 0.06,
     "NVIDIA GeForce RTX 2060": 0.05,
 
+    # GTX 16 series - Turing (no RT cores)
+    "NVIDIA GeForce GTX 1660 Ti": 0.04,
+    "NVIDIA GeForce GTX 1660 SUPER": 0.04,
+    "NVIDIA GeForce GTX 1660": 0.03,
+    "NVIDIA GeForce GTX 1650 Ti": 0.02,
+    "NVIDIA GeForce GTX 1650 SUPER": 0.03,
+    "NVIDIA GeForce GTX 1650": 0.02,
+
+    # GTX 10 series - Pascal
+    "NVIDIA GeForce GTX 1080 Ti": 0.07,
+    "NVIDIA GeForce GTX 1080": 0.05,
+    "NVIDIA GeForce GTX 1070 Ti": 0.04,
+    "NVIDIA GeForce GTX 1070": 0.03,
+    "NVIDIA GeForce GTX 1060": 0.02,
+    "NVIDIA GeForce GTX 1050 Ti": 0.01,
+
+    # TITAN series
+    "NVIDIA TITAN RTX": 0.20,
+    "NVIDIA TITAN V": 0.18,
+    "NVIDIA TITAN Xp": 0.10,
+    "NVIDIA TITAN X": 0.08,
+
+    # Quadro / RTX Professional
+    "Quadro RTX 8000": 0.30,
+    "Quadro RTX 6000": 0.25,
+    "Quadro RTX 5000": 0.18,
+    "Quadro RTX 4000": 0.10,
+    "NVIDIA RTX A6000": 0.60,
+    "NVIDIA RTX A5500": 0.45,
+    "NVIDIA RTX A5000": 0.40,
+    "NVIDIA RTX A4500": 0.30,
+    "NVIDIA RTX A4000": 0.22,
+    "NVIDIA RTX A2000": 0.08,
+    "NVIDIA RTX 6000 Ada": 0.65,
+    "NVIDIA RTX 5000 Ada": 0.45,
+    "NVIDIA RTX 4000 Ada": 0.25,
+
     # Data Center
+    "NVIDIA H200": 4.00,
     "NVIDIA H100": 3.50,
+    "NVIDIA H100 SXM": 3.80,
+    "NVIDIA H100 PCIe": 3.20,
     "NVIDIA A100": 2.80,
     "NVIDIA A100 80GB": 3.00,
+    "NVIDIA A100 40GB": 2.60,
+    "NVIDIA A40": 1.20,
+    "NVIDIA A30": 0.90,
     "NVIDIA A10G": 1.00,
+    "NVIDIA A10": 0.80,
+    "NVIDIA L40S": 1.40,
+    "NVIDIA L40": 1.20,
     "NVIDIA L4": 0.80,
     "Tesla T4": 0.45,
     "Tesla V100": 0.75,
+    "Tesla V100S": 0.80,
+    "Tesla P100": 0.35,
+    "Tesla P40": 0.30,
+    "Tesla K80": 0.08,
 
     # Fallback
     "CPU": 0.01,
 }
 
 def get_gpu_rate(gpu_name):
-    """Get hourly rate for a GPU, with fuzzy matching."""
+    """Get hourly rate for a GPU, with best-match fuzzy matching.
+
+    Uses longest-match-wins strategy to avoid 'RTX 4060' matching before
+    'RTX 4060 Ti' when the GPU name contains both substrings.
+    """
     if not gpu_name:
         return 0.01  # CPU fallback
-    # Exact match
+    # Exact match first (fastest path)
     if gpu_name in GPU_HOURLY_RATE:
         return GPU_HOURLY_RATE[gpu_name]
-    # Partial match (e.g., "GeForce RTX 4090" without "NVIDIA" prefix)
+    # Fuzzy match: find ALL matches, pick the longest key (most specific)
+    gpu_lower = gpu_name.lower()
+    best_key = None
+    best_len = 0
     for key, rate in GPU_HOURLY_RATE.items():
-        if key in gpu_name or gpu_name in key:
-            return rate
+        key_lower = key.lower()
+        if key_lower in gpu_lower or gpu_lower in key_lower:
+            if len(key) > best_len:
+                best_key = key
+                best_len = len(key)
+    if best_key:
+        return GPU_HOURLY_RATE[best_key]
     # Unknown GPU default
     return 0.05
 
-# --- GPU LOOKUP FOR CAPACITY ---
-# --- GPU LOOKUP FOR CAPACITY (FP16/Tensor Core Performance) ---
+# --- GPU LOOKUP FOR CAPACITY (FP16/Tensor Core TFlops) ---
 GPU_TFLOPS = {
     # Data Center
-    "NVIDIA H100": 3958,  # FP8 Tensor Core
-    "NVIDIA A100": 312,   # FP16 Tensor Core (Sparsity off)
+    "NVIDIA H200": 3958,
+    "NVIDIA H100": 3958,
+    "NVIDIA H100 SXM": 3958,
+    "NVIDIA H100 PCIe": 1513,
+    "NVIDIA A100": 312,
     "NVIDIA A100 80GB": 312,
+    "NVIDIA A100 40GB": 312,
+    "NVIDIA A40": 150,
+    "NVIDIA A30": 165,
     "NVIDIA A10G": 125,
+    "NVIDIA A10": 125,
+    "NVIDIA L40S": 366,
+    "NVIDIA L40": 362,
     "NVIDIA L4": 121,
+    "Tesla T4": 65,
+    "Tesla V100": 125,
+    "Tesla V100S": 130,
+    "Tesla P100": 19,
+    "Tesla P40": 12,
+    "Tesla K80": 8,
 
-    # Consumer (RTX 50 Series)
+    # RTX 50 Series - Blackwell
     "NVIDIA GeForce RTX 5090": 500,
     "NVIDIA GeForce RTX 5080": 380,
     "NVIDIA GeForce RTX 5070 Ti": 340,
@@ -1866,8 +2313,8 @@ GPU_TFLOPS = {
     "NVIDIA GeForce RTX 5060 Ti": 200,
     "NVIDIA GeForce RTX 5060": 150,
 
-    # Consumer (RTX 40 Series)
-    "NVIDIA GeForce RTX 4090": 330, # FP16 Tensor
+    # RTX 40 Series - Ada Lovelace
+    "NVIDIA GeForce RTX 4090": 330,
     "NVIDIA GeForce RTX 4080 SUPER": 248,
     "NVIDIA GeForce RTX 4080": 248,
     "NVIDIA GeForce RTX 4070 Ti SUPER": 200,
@@ -1876,8 +2323,9 @@ GPU_TFLOPS = {
     "NVIDIA GeForce RTX 4070": 178,
     "NVIDIA GeForce RTX 4060 Ti": 110,
     "NVIDIA GeForce RTX 4060": 85,
+    "NVIDIA GeForce RTX 4050": 60,
 
-    # Consumer (RTX 30 Series)
+    # RTX 30 Series - Ampere
     "NVIDIA GeForce RTX 3090 Ti": 160,
     "NVIDIA GeForce RTX 3090": 142,
     "NVIDIA GeForce RTX 3080 Ti": 136,
@@ -1886,8 +2334,9 @@ GPU_TFLOPS = {
     "NVIDIA GeForce RTX 3070": 81,
     "NVIDIA GeForce RTX 3060 Ti": 65,
     "NVIDIA GeForce RTX 3060": 51,
+    "NVIDIA GeForce RTX 3050": 32,
 
-    # Consumer (RTX 20 Series)
+    # RTX 20 Series - Turing
     "NVIDIA GeForce RTX 2080 Ti": 54,
     "NVIDIA GeForce RTX 2080 SUPER": 45,
     "NVIDIA GeForce RTX 2080": 40,
@@ -1896,16 +2345,48 @@ GPU_TFLOPS = {
     "NVIDIA GeForce RTX 2060 SUPER": 29,
     "NVIDIA GeForce RTX 2060": 26,
 
-    # Workstation / Legacy
-    "Tesla T4": 65,
-    "Tesla V100": 125,
+    # GTX 16 Series - Turing (no tensor cores, CUDA FP16)
+    "NVIDIA GeForce GTX 1660 Ti": 11,
+    "NVIDIA GeForce GTX 1660 SUPER": 10,
+    "NVIDIA GeForce GTX 1660": 10,
+    "NVIDIA GeForce GTX 1650 Ti": 6,
+    "NVIDIA GeForce GTX 1650 SUPER": 8,
+    "NVIDIA GeForce GTX 1650": 6,
+
+    # GTX 10 Series - Pascal
+    "NVIDIA GeForce GTX 1080 Ti": 11,
+    "NVIDIA GeForce GTX 1080": 9,
+    "NVIDIA GeForce GTX 1070 Ti": 8,
+    "NVIDIA GeForce GTX 1070": 7,
+    "NVIDIA GeForce GTX 1060": 4,
+    "NVIDIA GeForce GTX 1050 Ti": 3,
+
+    # TITAN
+    "NVIDIA TITAN RTX": 65,
+    "NVIDIA TITAN V": 110,
+    "NVIDIA TITAN Xp": 12,
+    "NVIDIA TITAN X": 11,
+
+    # Quadro / RTX Professional
     "Quadro RTX 8000": 130,
     "Quadro RTX 6000": 130,
-    "CPU": 0.5
+    "Quadro RTX 5000": 89,
+    "Quadro RTX 4000": 45,
+    "NVIDIA RTX A6000": 155,
+    "NVIDIA RTX A5500": 128,
+    "NVIDIA RTX A5000": 128,
+    "NVIDIA RTX A4500": 95,
+    "NVIDIA RTX A4000": 76,
+    "NVIDIA RTX A2000": 32,
+    "NVIDIA RTX 6000 Ada": 367,
+    "NVIDIA RTX 5000 Ada": 228,
+    "NVIDIA RTX 4000 Ada": 114,
+
+    "CPU": 0.5,
 }
 
-# --- PUBLIC STATS API (No Auth) ---
-
+# Alias used by calculate_network_stats()
+GPU_TFLOPS_LOOKUP = GPU_TFLOPS
 
 # --- HIVEMIND ---
 def start_dht_service():
@@ -1942,7 +2423,7 @@ def monitor_swarm_metrics():
                         if elysium_crypto.verify_signature(key_to_use, payload_str, sig):
                             if time.time() - payload.get('timestamp', 0) < 30:
                                 DB.update_worker_credit(wid, 0, 0, pub_key)  # No earnings for metrics
-                    except: pass
+                    except (Exception): pass
         time.sleep(5)
 
 # --- API ---
@@ -1998,7 +2479,7 @@ def api_dashboard_stats():
             gpu_stats[gpu_name]['count'] += 1
             gpu_stats[gpu_name]['tflops'] += tflops
             total_tflops += tflops
-        except: pass
+        except (KeyError, ValueError, TypeError, json.JSONDecodeError): pass
         
     # Queue breakdown
     queue_stats = {
@@ -2116,29 +2597,40 @@ def api_heartbeat():
 
 @app.route('/api/job/config/<worker_id>')
 def api_secure_config(worker_id):
+    active_jid = get_any_active_job_id()
+
     # Check if worker already has assignment
     with SCHEDULER.lock:
         cfg = SCHEDULER.topology_map.get(worker_id)
-    
-    # If no assignment but a job is active, dynamically assign this worker
-    active_jid = get_any_active_job_id()
-    if not cfg and active_jid:
-        job_id = active_jid
-        if job_id:
-            # Build config for this worker on-the-fly
-            mission = get_mission(job_id)
-            spec = mission.get('spec', {})
-            worker_spec = spec.copy()
-            worker_spec['CodeUrl'] = f"/api/storage/jobs/{job_id}/payload.pkl"
-            if 'HyperParameters' not in worker_spec:
-                worker_spec['HyperParameters'] = {}
-            worker_spec['HyperParameters']['mode'] = 'work_stealing'
-            
+
+    # Invalidate stale cache: if cached config points to a different job, discard it
+    if cfg and active_jid:
+        cached_url = cfg.get('ConfigUrl', '') or cfg.get('CodeUrl', '')
+        if active_jid not in cached_url:
+            cfg = None
             with SCHEDULER.lock:
-                SCHEDULER.topology_map[worker_id] = worker_spec
-            cfg = worker_spec
-            log_master(f"🆕 Late worker {worker_id} assigned to job {job_id}")
-    
+                SCHEDULER.topology_map.pop(worker_id, None)
+
+    # Build fresh config for the active job
+    if not cfg and active_jid:
+        mission = get_mission(active_jid)
+        spec = mission.get('spec', {})
+        worker_spec = spec.copy()
+        # Prefer JSON config over pickle payload
+        config_path = STORAGE_DIR / "jobs" / active_jid / "job_config.json"
+        if config_path.exists():
+            worker_spec['ConfigUrl'] = f"/api/storage/jobs/{active_jid}/job_config.json"
+        else:
+            worker_spec['CodeUrl'] = f"/api/storage/jobs/{active_jid}/payload.pkl"
+        if 'HyperParameters' not in worker_spec:
+            worker_spec['HyperParameters'] = {}
+        worker_spec['HyperParameters']['mode'] = 'work_stealing'
+
+        with SCHEDULER.lock:
+            SCHEDULER.topology_map[worker_id] = worker_spec
+        cfg = worker_spec
+        log_master(f"🆕 Worker {worker_id} assigned to job {active_jid}")
+
     return jsonify({"status": "ASSIGNED", "config": cfg}) if cfg else jsonify({"status": "WAITING"})
 
 @app.route('/api/config/public_key')
@@ -2162,6 +2654,16 @@ def api_public_key():
     if target_path.exists():
         return flask.send_file(str(target_path))
     return "Not Found", 404
+
+@app.route('/api/config/version')
+def api_config_version():
+    """Return current master version and optional auto-update fields."""
+    return jsonify({
+        "version": "1.0.0",
+        "download_url": os.environ.get("ELYSIUM_UPDATE_URL", ""),
+        "signature": os.environ.get("ELYSIUM_UPDATE_SIGNATURE", ""),
+        "signing_key": os.environ.get("ELYSIUM_SIGNING_KEY", ""),
+    })
 
 @app.route('/api/wallet/withdraw', methods=['POST'])
 def api_withdraw():
@@ -2339,12 +2841,12 @@ def api_login():
             # Admin session
             flask.session['admin_id'] = user['email']
             flask.session['wallet_id'] = user['wallet_id']
-            return jsonify({"status": "ok", "redirect": "/dashboard"})
+            return jsonify({"status": "ok", "wallet_id": user['wallet_id'], "redirect": "/dashboard"})
         else:
             # Client session
             flask.session['user_id'] = user['email']
             flask.session['wallet_id'] = user['wallet_id']
-            return jsonify({"status": "ok", "redirect": "/client/dashboard"})
+            return jsonify({"status": "ok", "wallet_id": user['wallet_id'], "redirect": "/client/dashboard"})
     return jsonify({"status": "error", "message": "Invalid email or password"}), 401
 
 @app.route('/api/auth/signup', methods=['POST'])
@@ -2576,6 +3078,7 @@ def api_job_artifacts(job_id):
         ACTIVE_MISSIONS[job_id]["status"] = "COMPLETED"
     if CURRENT_MISSION.get("job_id") == job_id:
         CURRENT_MISSION["status"] = "COMPLETED"
+        CURRENT_MISSION["job_id"] = None
     log_master(f"✅ Job {job_id} Completed successfully.", job_id=job_id)
     update_job_cache(job_id)
         
@@ -3399,7 +3902,6 @@ def client_job_detail(job_id):
 # GPU hour rates per plan (aligned with billing_plans in DB)
 BILLING_RATES = {
     'free': 0.60,
-    'starter': 0.55,
     'pro': 0.45,
     'enterprise': 0.35
 }
@@ -3416,10 +3918,9 @@ MODEL_COST_MULTIPLIERS = {
 
 # Maximum model parameters allowed per plan
 PLAN_MAX_PARAMS = {
-    'free': 1e9,       # 1B
-    'starter': 3e9,    # 3B
-    'pro': 8e9,        # 8B
-    'enterprise': 70e9 # 70B
+    'free': 7e9,       # 7B
+    'pro': 70e9,       # 70B
+    'enterprise': 70e9 # 70B+
 }
 
 def estimate_model_params(model_name):
@@ -3453,7 +3954,7 @@ def get_user_rate(user):
             subscription = DB.get_user_subscription(wallet_id)
             if subscription and subscription.get('price_per_extra_hour'):
                 return float(subscription['price_per_extra_hour'])
-        except:
+        except (Exception):
             pass
     
     # Try plan name lookup from DB
@@ -3461,7 +3962,7 @@ def get_user_rate(user):
         db_plan = DB.get_plan_by_name(plan)
         if db_plan and db_plan.get('price_per_extra_hour'):
             return float(db_plan['price_per_extra_hour'])
-    except:
+    except (Exception):
         pass
     
     # Fallback to hardcoded rates
@@ -3483,7 +3984,7 @@ def estimate_training_cost(model, dataset_path, epochs, user):
             size_mb = Path(dataset_path).stat().st_size / (1024 * 1024)
             # Rough estimate: 1MB = ~500 samples for JSON
             samples = max(100, int(size_mb * 500))
-        except:
+        except (OSError, ValueError):
             pass
     
     # Calculate Compute Units (Credits) needed
@@ -3539,12 +4040,11 @@ def check_user_credits(user, estimated_cost, estimated_hours=0):
             pass
 
         # Fallback defaults
-        if plan_name == 'enterprise': hours_included = 500
-        elif plan_name == 'pro': hours_included = 100
-        elif plan_name == 'starter': hours_included = 25
+        if plan_name == 'enterprise': hours_included = 250
+        elif plan_name == 'pro': hours_included = 50
         else: hours_included = 5  # Free plan
 
-        log_master(f"💳 Credit check via user.plan: plan={plan_name} included={hours_included} used={hours_used}")
+        log_master(f"[BILLING] Credit check via user.plan: plan={plan_name} included={hours_included} used={hours_used}")
     
     remaining_plan_hours = max(0, hours_included - hours_used)
 
@@ -3772,9 +4272,22 @@ def api_client_dataset_preview(filename):
 @app.route('/api/client/models/verify', methods=['POST'])
 def api_client_model_verify():
     """Verify a HuggingFace model exists and return metadata."""
-    if 'user_id' not in flask.session:
+    # Support both session auth and API key auth
+    authenticated = False
+    if 'user_id' in flask.session:
+        authenticated = True
+    else:
+        api_key = request.headers.get('X-API-Key') or request.headers.get(
+            'Authorization', '').replace('Bearer ', '')
+        if api_key and api_key.startswith('elk_'):
+            import hashlib as _hashlib
+            key_hash = _hashlib.sha256(api_key.encode()).hexdigest()
+            key_data = db.get_api_key_by_hash(key_hash)
+            if key_data:
+                authenticated = True
+    if not authenticated:
         return jsonify({'error': 'Not authenticated'}), 401
-    
+
     data = request.json
     model_id = data.get('model_id', '')
     
@@ -3919,6 +4432,20 @@ def api_client_jobs():
         dataset_name = data.get('dataset')
         hf_dataset_id = data.get('hf_dataset_id')  # e.g., "wikitext", "tatsu-lab/alpaca"
         hf_dataset_config = data.get('hf_dataset_config')  # e.g., "wikitext-2-raw-v1"
+
+        # Auto-detect HuggingFace dataset from dataset_name if user pasted a URL or HF ID
+        if dataset_name and not hf_dataset_id:
+            dn_lower = dataset_name.strip().lower()
+            if 'huggingface.co/datasets/' in dn_lower:
+                import re as _re
+                _m = _re.search(r'huggingface\.co/datasets/([^/\s?#]+(?:/[^/\s?#]+)?)', dataset_name)
+                if _m:
+                    hf_dataset_id = _m.group(1).rstrip('/')
+                    dataset_name = None  # Not an uploaded file
+            elif not dn_lower.endswith(('.json', '.jsonl', '.csv', '.parquet', '.txt')) and '/' in dataset_name and not dataset_name.startswith(('/', 'C:', '\\')):
+                # Looks like a HF dataset ID (e.g. "tatsu-lab/alpaca")
+                hf_dataset_id = dataset_name.strip()
+                dataset_name = None
 
         # Training hyperparameters
         epochs = int(data.get('epochs', 1))
@@ -4118,7 +4645,7 @@ def api_client_jobs():
                 "training_method": training_method,
 
                 # Dataset (uploaded path OR HuggingFace)
-                "dataset": str(dataset_path) if dataset_path else (hf_dataset_id or "wikitext"),
+                "dataset": str(dataset_path) if (dataset_path and dataset_path.exists()) else (hf_dataset_id or dataset_name or "wikitext"),
                 "dataset_config": hf_dataset_config,
 
                 # Training params
@@ -4168,6 +4695,12 @@ def api_client_jobs():
         CLIENT_JOBS[job_id]['status'] = 'QUEUED'
         CLIENT_JOBS[job_id]['logs'].append(f"[{time.strftime('%H:%M:%S')}] Job created (privacy: {privacy_level}). Estimated cost: ${estimated_cost:.2f}")
         CLIENT_JOBS[job_id]['logs'].append(f"[{time.strftime('%H:%M:%S')}] Credits deducted: ${estimated_cost:.2f}")
+
+        # Push QUEUED via SSE
+        try:
+            _notify_job_update(job_id, 'progress', {'status': 'QUEUED'})
+        except Exception:
+            pass
 
         log_master(f"🚀 Client job created: {job_id} by {wallet_id[:8]} (${estimated_cost:.2f} deducted)")
 
@@ -4265,6 +4798,12 @@ def api_cancel_job(job_id):
     job['logs'].append(f"[{time.strftime('%H:%M:%S')}] Job cancelled by user")
     DB.update_job_status(job_id, 'CANCELLED')
 
+    # Push CANCELLED via SSE
+    try:
+        _notify_job_update(job_id, 'progress', {'status': 'CANCELLED'})
+    except Exception:
+        pass
+
     # Stop the active mission
     if job_id in ACTIVE_MISSIONS:
         ACTIVE_MISSIONS[job_id]['status'] = 'CANCELLED'
@@ -4276,7 +4815,7 @@ def api_cancel_job(job_id):
         if hasattr(queue, 'redis') and queue.redis:
             try:
                 queue.redis.delete(queue.queue_key)
-            except: pass
+            except (redis.RedisError, Exception): pass
         elif hasattr(queue, 'memory_queue'):
             with queue.lock:
                 queue.memory_queue.clear()
@@ -4697,7 +5236,7 @@ CLIENT_DASHBOARD_TEMPLATE = """
                             <svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
                         </div>
                     </div>
-                    {% set hours_inc = 500 if user.plan == 'enterprise' else (100 if user.plan == 'pro' else (25 if user.plan == 'starter' else 5)) %}
+                    {% set hours_inc = 250 if user.plan == 'enterprise' else (50 if user.plan == 'pro' else 5) %}
                     {% set rem = (hours_inc - usage.gpu_hours_used) %}
                     <div class="flex items-baseline gap-1">
                         <p class="text-3xl font-bold text-slate-900">{{ "%.1f"|format(rem if rem > 0 else 0) }}h</p>
@@ -6630,10 +7169,9 @@ def client_billing():
     plans = DB.get_all_plans() if hasattr(DB, 'get_all_plans') else []
     if not plans:
         plans = [
-            {'name': 'free', 'price_monthly': 0, 'gpu_hours_included': 5, 'max_model_size': '1B'},
-            {'name': 'starter', 'price_monthly': 49, 'gpu_hours_included': 25, 'max_model_size': '3B'},
-            {'name': 'pro', 'price_monthly': 149, 'gpu_hours_included': 100, 'max_model_size': '8B'},
-            {'name': 'enterprise', 'price_monthly': 499, 'gpu_hours_included': 500, 'max_model_size': '70B'}
+            {'name': 'free', 'price_monthly': 0, 'gpu_hours_included': 5, 'max_model_size': '7B'},
+            {'name': 'pro', 'price_monthly': 29, 'gpu_hours_included': 50, 'max_model_size': '70B'},
+            {'name': 'enterprise', 'price_monthly': 199, 'gpu_hours_included': 250, 'max_model_size': '70B+'}
         ]
 
     # Build real usage stats for this month
@@ -6721,9 +7259,8 @@ def api_subscribe():
     # Plan pricing (enterprise handled via Contact Sales)
     PLAN_PRICES = {
         'free': 0,
-        'starter': 49,
-        'pro': 149,
-        'enterprise': 499
+        'pro': 29,
+        'enterprise': 199
     }
 
     # Enterprise should go through sales, not self-serve checkout
@@ -6952,6 +7489,12 @@ def _get_or_create_stripe_customer(user):
 # --- BILLING: Stripe Elements Integration (for React Dashboard) ---
 
 BILLING_PLAN_CATALOG = {
+    'free': {
+        'name': 'Free Plan',
+        'amount': 0,
+        'gpu_hours_included': 5,
+        'price_per_extra_hour': 0.50,
+    },
     'pro': {
         'name': 'Pro Plan',
         'amount': 2900,
@@ -6979,19 +7522,40 @@ def api_billing_overview():
     txs = DB.get_user_transactions(wallet_id) if hasattr(DB, 'get_user_transactions') else []
     pm = DB.get_payment_method(wallet_id) if hasattr(DB, 'get_payment_method') else None
 
-    gpu_hours_used = float(sub.get('gpu_hours_used', 0) or 0) if sub else 0
-    gpu_hours_included = plan.get('gpu_hours_included', 0) if plan else 0
     current_plan = user.get('plan', 'free')
+    catalog_entry = BILLING_PLAN_CATALOG.get(current_plan, BILLING_PLAN_CATALOG['free'])
+
+    if sub:
+        gpu_hours_used = float(sub.get('gpu_hours_used', 0) or 0)
+        gpu_hours_included = plan.get('gpu_hours_included', 0) if plan else catalog_entry['gpu_hours_included']
+    else:
+        # No subscription row (free users) — aggregate from client_jobs this month
+        gpu_hours_used = 0.0
+        try:
+            _now = time.time()
+            _t = time.localtime(_now)
+            _month_start = time.mktime((_t.tm_year, _t.tm_mon, 1, 0, 0, 0, 0, 0, -1))
+            with DB.get_cursor() as _cur:
+                _cur.execute(DB._fix_query(
+                    "SELECT COALESCE(SUM(gpu_hours_used), 0) as total FROM client_jobs WHERE wallet_id=%s AND created_at >= %s"
+                ), (wallet_id, _month_start))
+                _row = _cur.fetchone()
+                if _row:
+                    gpu_hours_used = float(_row['total'] or 0)
+        except Exception:
+            pass
+        gpu_hours_included = catalog_entry['gpu_hours_included']
 
     extra_hours = max(0, gpu_hours_used - gpu_hours_included) if gpu_hours_included > 0 else 0
-    extra_rate = BILLING_PLAN_CATALOG.get(current_plan, {}).get('price_per_extra_hour', 0.50)
+    extra_rate = catalog_entry.get('price_per_extra_hour', 0.50)
     extra_cost = round(extra_hours * extra_rate, 2)
 
     return jsonify({
         'balance': float(user.get('balance', 0) or 0),
         'plan': current_plan,
+        'plan_name': catalog_entry.get('name', 'Free Plan'),
         'subscription': dict(sub) if sub else None,
-        'plan_details': dict(plan) if plan else None,
+        'plan_details': dict(plan) if plan else {'gpu_hours_included': gpu_hours_included, 'name': catalog_entry.get('name')},
         'gpu_hours_used': gpu_hours_used,
         'gpu_hours_included': gpu_hours_included,
         'extra_hours': extra_hours,
@@ -7663,7 +8227,7 @@ OPENAPI_SPEC = {
                 "properties": {
                     "wallet_id": {"type": "string"},
                     "email": {"type": "string"},
-                    "plan": {"type": "string", "enum": ["free", "starter", "pro", "enterprise"]},
+                    "plan": {"type": "string", "enum": ["free", "pro", "enterprise"]},
                     "balance": {"type": "number", "example": 45.50},
                     "spending_limit": {"type": "number", "nullable": True},
                     "subscription": {
@@ -7886,11 +8450,21 @@ def generate_client_api_key(wallet_id, user_email, name="default"):
     """Generate API key for a client. Returns (raw_key, key_prefix)."""
     import secrets
     import hashlib
-    raw_key = f"elk_{secrets.token_hex(24)}"
-    key_prefix = raw_key[:8]
-    key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
-    DB.create_api_key(key_hash, key_prefix, user_email, wallet_id, name, key_value=raw_key)
-    return raw_key, key_prefix
+    for attempt in range(3):
+        raw_key = f"elk_{secrets.token_hex(24)}"
+        key_prefix = raw_key[:8]
+        key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
+        success = DB.create_api_key(key_hash, key_prefix, user_email, wallet_id, name, key_value=raw_key)
+        if success:
+            # Verify key is actually readable from DB
+            stored = DB.get_api_key_by_hash(key_hash)
+            if stored and stored.get('wallet_id') == wallet_id:
+                return raw_key, key_prefix
+            print(f"[AUTH] ⚠️ API key created but verification failed (attempt {attempt+1})")
+        else:
+            print(f"[AUTH] ⚠️ API key creation failed for {user_email} (attempt {attempt+1})")
+    # Final fallback: raise so login endpoint returns a clear error
+    raise RuntimeError(f"Failed to persist API key for {user_email} after 3 attempts")
 
 def verify_api_key():
     """Verify API key from header or query param. Returns wallet_id or None."""
@@ -7947,7 +8521,15 @@ def api_client_login_json():
     wallet_id = user['wallet_id']
 
     # Generate API key for this session
-    raw_key, _ = generate_client_api_key(wallet_id, email, name="dashboard-session")
+    try:
+        raw_key, _ = generate_client_api_key(wallet_id, email, name="dashboard-session")
+    except RuntimeError as e:
+        print(f"[AUTH] ❌ Login key generation failed: {e}")
+        return jsonify({"error": "Server error creating session. Please try again."}), 500
+
+    # Also set Flask session as fallback auth
+    flask.session['user_id'] = email
+    flask.session['wallet_id'] = wallet_id
 
     return jsonify({
         "api_key": raw_key,
@@ -8063,9 +8645,8 @@ def api_v1_account():
         hours_used = float(subscription.get('gpu_hours_used', 0) or 0)
     else:
         hours_used = 0.0
-        if plan_name == 'enterprise': hours_included = 500
-        elif plan_name == 'pro': hours_included = 100
-        elif plan_name == 'starter': hours_included = 25
+        if plan_name == 'enterprise': hours_included = 250
+        elif plan_name == 'pro': hours_included = 50
         else: hours_included = 5
 
     max_model = PLAN_MAX_PARAMS.get(plan_name, 1e9)
@@ -8419,9 +9000,12 @@ def api_v1_job_stream(job_id):
             try: _job_subscribers.get(job_id, []).remove(q)
             except ValueError: pass
 
-    return flask.Response(generate(), mimetype='text/event-stream',
-        headers={'Cache-Control': 'no-cache', 'Connection': 'keep-alive',
-                 'X-Accel-Buffering': 'no', 'Access-Control-Allow-Origin': '*'})
+    sse_headers = {'Cache-Control': 'no-cache', 'Connection': 'keep-alive',
+                    'X-Accel-Buffering': 'no'}
+    sse_origin = request.headers.get('Origin', '')
+    if sse_origin in ALLOWED_ORIGINS:
+        sse_headers['Access-Control-Allow-Origin'] = sse_origin
+    return flask.Response(generate(), mimetype='text/event-stream', headers=sse_headers)
 
 
 @app.route('/api/v1/jobs/stream')
@@ -8451,9 +9035,12 @@ def api_v1_jobs_stream():
             try: _global_subscribers.remove(q)
             except ValueError: pass
 
-    return flask.Response(generate(), mimetype='text/event-stream',
-        headers={'Cache-Control': 'no-cache', 'Connection': 'keep-alive',
-                 'X-Accel-Buffering': 'no', 'Access-Control-Allow-Origin': '*'})
+    sse_headers2 = {'Cache-Control': 'no-cache', 'Connection': 'keep-alive',
+                     'X-Accel-Buffering': 'no'}
+    sse_origin2 = request.headers.get('Origin', '')
+    if sse_origin2 in ALLOWED_ORIGINS:
+        sse_headers2['Access-Control-Allow-Origin'] = sse_origin2
+    return flask.Response(generate(), mimetype='text/event-stream', headers=sse_headers2)
 
 
 # --- JOB LOGS API ---
@@ -8588,6 +9175,19 @@ def api_v1_jobs():
         dataset_name = data.get('dataset')
         hf_dataset_id = data.get('hf_dataset_id')
         hf_dataset_config = data.get('hf_dataset_config')
+
+        # Auto-detect HuggingFace dataset from dataset_name if user pasted a URL or HF ID
+        if dataset_name and not hf_dataset_id:
+            dn_lower = dataset_name.strip().lower()
+            if 'huggingface.co/datasets/' in dn_lower:
+                import re as _re
+                _m = _re.search(r'huggingface\.co/datasets/([^/\s?#]+(?:/[^/\s?#]+)?)', dataset_name)
+                if _m:
+                    hf_dataset_id = _m.group(1).rstrip('/')
+                    dataset_name = None
+            elif not dn_lower.endswith(('.json', '.jsonl', '.csv', '.parquet', '.txt')) and '/' in dataset_name and not dataset_name.startswith(('/', 'C:', '\\')):
+                hf_dataset_id = dataset_name.strip()
+                dataset_name = None
 
         # Training hyperparameters
         epochs = int(data.get('epochs', 1))
@@ -8754,7 +9354,7 @@ def api_v1_jobs():
                 "model_id": model,
                 "model_type": model_type,
                 "training_method": training_method,
-                "dataset": str(dataset_path) if dataset_path else (hf_dataset_id or "wikitext"),
+                "dataset": str(dataset_path) if (dataset_path and dataset_path.exists()) else (hf_dataset_id or dataset_name or "wikitext"),
                 "dataset_config": hf_dataset_config,
                 "epochs": epochs,
                 "batch_size": batch_size,
@@ -8860,43 +9460,92 @@ def api_v1_download(job_id):
     if job.get('status') != 'COMPLETED':
         return jsonify({'error': 'Job not completed yet. Status: ' + job.get('status', 'UNKNOWN')}), 400
 
-    # Resolve output directory (mirroring dashboard download logic)
+    # Resolve output directory — check multiple locations
     output_path = job.get('output_path')
-    output_dir = Path(output_path) if output_path else (STORAGE_DIR / "jobs" / job_id / "output")
+    candidates = []
+    if output_path:
+        candidates.append(Path(output_path))
+    candidates.append(STORAGE_DIR / "jobs" / job_id / "output")
 
-    # Case 1: output_path is a single file
-    if output_dir.is_file():
-        return flask.send_file(str(output_dir), as_attachment=True,
-                               download_name=f"model_{job_id[:16]}.zip")
-
-    # Case 2: output_path is a directory
-    if output_dir.is_dir():
-        all_files = list(output_dir.rglob('*'))
+    def _serve_dir(d):
+        """Serve a directory of model files."""
+        all_files = list(d.rglob('*'))
         real_files = [f for f in all_files if f.is_file()]
         if not real_files:
-            return jsonify({'error': 'Output directory is empty'}), 404
+            return None
 
         if len(real_files) == 1:
             return flask.send_file(str(real_files[0]), as_attachment=True,
                                    download_name=real_files[0].name)
 
-        # Multiple files — zip
         zip_path = STORAGE_DIR / "jobs" / job_id / f"model_{job_id[:16]}"
         zip_full = Path(str(zip_path) + ".zip")
         if not zip_full.exists():
-            shutil.make_archive(str(zip_path), 'zip', str(output_dir))
+            zip_full.parent.mkdir(parents=True, exist_ok=True)
+            shutil.make_archive(str(zip_path), 'zip', str(d))
         return flask.send_file(str(zip_full), as_attachment=True,
                                download_name=f"model_{job_id[:16]}.zip")
 
-    # Fallback: check checkpoints
+    # Try each candidate output directory
+    for output_dir in candidates:
+        if output_dir.is_file():
+            return flask.send_file(str(output_dir), as_attachment=True,
+                                   download_name=f"model_{job_id[:16]}.zip")
+        if output_dir.is_dir():
+            result = _serve_dir(output_dir)
+            if result:
+                return result
+
+    # Fallback: check checkpoints directory
     checkpoints_dir = STORAGE_DIR / "jobs" / job_id / "checkpoints"
     if checkpoints_dir.is_dir():
+        # Prefer checkpoint_latest.tar
         latest = checkpoints_dir / "checkpoint_latest.tar"
         if latest.exists():
             return flask.send_file(str(latest), as_attachment=True,
                                    download_name=f"model_{job_id[:16]}.tar")
+        # Check for any .tar or .tar.zst checkpoint file
+        for ckpt in sorted(checkpoints_dir.glob("checkpoint_*"), reverse=True):
+            if ckpt.is_file():
+                return flask.send_file(str(ckpt), as_attachment=True,
+                                       download_name=f"model_{job_id[:16]}{ckpt.suffix}")
 
-    return jsonify({'error': 'Model files not found'}), 404
+    # Final fallback: check if model files exist on local Windows path (same-machine setup)
+    try:
+        import subprocess
+        # Check if runner saved locally and we can access via /mnt/c/
+        win_home = subprocess.check_output(['cmd.exe', '/c', 'echo', '%USERPROFILE%'],
+                                           timeout=3).decode().strip().replace('\\', '/')
+        if win_home and '%' not in win_home:
+            mnt_path = '/mnt/' + win_home[0].lower() + win_home[2:]
+            local_candidates = [
+                Path(mnt_path) / '.elysium_storage' / 'jobs' / job_id / 'output',
+            ]
+            for lc in local_candidates:
+                if lc.is_dir():
+                    result = _serve_dir(lc)
+                    if result:
+                        return result
+    except Exception:
+        pass
+
+    # Auto-correct: mark this ghost job as FAILED so the user isn't misled
+    log_master(f"⚠️ Download for {job_id}: no model files found. Correcting status to FAILED.", type="WARNING")
+    DB.update_job_status(job_id, 'FAILED')
+    DB.add_job_log(job_id, "Status corrected: no model output files found. The training may not have completed successfully.")
+    if job_id in CLIENT_JOBS:
+        CLIENT_JOBS[job_id]['status'] = 'FAILED'
+    try:
+        _notify_job_update(job_id, 'progress', {'status': 'FAILED'})
+    except Exception:
+        pass
+
+    return jsonify({
+        'error': 'Model files not found. Job status has been corrected to FAILED.',
+        'detail': 'The training output was not uploaded to the master. '
+                  'This may happen if the worker crashed during upload or the training did not fully complete. '
+                  'Please delete this job and start a new training run.',
+    }), 404
 
 # --- NOTIFICATION ENDPOINTS ---
 
@@ -9023,6 +9672,191 @@ def send_job_notification(job_id, status, wallet_id, user_email=None):
         pass
 
 
+# ---------------------------------------------------------------------------
+# SWARM Pipeline Endpoints
+# ---------------------------------------------------------------------------
+
+# In-memory activation/gradient relay buffers (master acts as relay for P2P)
+_PIPELINE_ACTIVATIONS = {}   # (job_id, stage_id, mb_id) -> bytes
+_PIPELINE_GRADIENTS = {}     # (job_id, stage_id, mb_id) -> bytes
+_PIPELINE_LOCK = threading.Lock()
+
+
+@app.route('/api/v1/pipeline/topology/<job_id>/<worker_id>', methods=['GET'])
+def api_v1_pipeline_topology(job_id, worker_id):
+    """Return pipeline stage assignment for a specific worker."""
+    topologies = getattr(SCHEDULER, '_pipeline_topologies', {})
+    topology = topologies.get(job_id)
+
+    if not topology:
+        # Try loading from disk
+        topo_path = STORAGE_DIR / "jobs" / job_id / "pipeline_topology.json"
+        if topo_path.exists():
+            try:
+                from training.swarm_pipeline_engine import PipelineTopology
+                with open(topo_path) as f:
+                    topology = PipelineTopology.from_dict(json.load(f))
+                topologies[job_id] = topology
+            except Exception as e:
+                return jsonify({'error': f'Failed to load topology: {e}'}), 500
+        else:
+            return jsonify({'error': 'No pipeline topology for this job'}), 404
+
+    assignment = topology.get_stage_for_worker(worker_id)
+    if not assignment:
+        return jsonify({'error': f'Worker {worker_id} not assigned to any stage'}), 404
+
+    return jsonify({
+        'job_id': job_id,
+        'worker_id': worker_id,
+        'stage_id': assignment.stage_id,
+        'layer_start': assignment.layer_start,
+        'layer_end': assignment.layer_end,
+        'cluster_id': assignment.cluster_id,
+        'total_stages': topology.total_stages,
+        'peer_stages': topology.get_peer_stages(assignment.stage_id),
+    })
+
+
+@app.route('/api/v1/pipeline/topology/<job_id>', methods=['GET'])
+def api_v1_pipeline_topology_full(job_id):
+    """Return full pipeline topology for a job."""
+    topologies = getattr(SCHEDULER, '_pipeline_topologies', {})
+    topology = topologies.get(job_id)
+
+    if not topology:
+        topo_path = STORAGE_DIR / "jobs" / job_id / "pipeline_topology.json"
+        if topo_path.exists():
+            try:
+                with open(topo_path) as f:
+                    return jsonify(json.load(f))
+            except Exception as e:
+                return jsonify({'error': str(e)}), 500
+        return jsonify({'error': 'No pipeline topology'}), 404
+
+    return jsonify(topology.to_dict())
+
+
+@app.route('/api/v1/pipeline/reassign', methods=['POST'])
+def api_v1_pipeline_reassign():
+    """Reassign a dead worker's stage to a backup or idle node."""
+    data = request.get_json(force=True)
+    job_id = data.get('job_id')
+    dead_worker_id = data.get('dead_worker_id')
+
+    if not job_id or not dead_worker_id:
+        return jsonify({'error': 'job_id and dead_worker_id required'}), 400
+
+    topologies = getattr(SCHEDULER, '_pipeline_topologies', {})
+    topology = topologies.get(job_id)
+    if not topology:
+        return jsonify({'error': 'No topology for job'}), 404
+
+    try:
+        from training.swarm_pipeline_engine import SwarmTopologyManager, WorkerInfo
+        workers = DB.get_active_workers()
+        worker_infos = [
+            WorkerInfo(
+                worker_id=w['worker_id'],
+                address=w.get('address', ''),
+                gpu_vram_mb=(w.get('hardware') or {}).get('vram_mb', 24000),
+                is_alive=True,
+            )
+            for w in workers
+        ]
+
+        topo_mgr = SwarmTopologyManager()
+        updated = topo_mgr.rebalance(topology, dead_worker_id, worker_infos)
+        topologies[job_id] = updated
+
+        # Persist updated topology
+        topo_path = STORAGE_DIR / "jobs" / job_id / "pipeline_topology.json"
+        with open(topo_path, 'w') as f:
+            json.dump(updated.to_dict(), f, indent=2)
+
+        log_master(f"Pipeline rebalanced for job {job_id}: removed {dead_worker_id}")
+        return jsonify({'status': 'rebalanced', 'topology': updated.to_dict()})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/v1/pipeline/activation', methods=['POST'])
+def api_v1_pipeline_send_activation():
+    """Relay activation data between pipeline stages."""
+    stage_id = request.headers.get('X-Stage-ID', '0')
+    mb_id = request.headers.get('X-Microbatch-ID', '0')
+    job_id = request.headers.get('X-Job-ID', '')
+
+    data = request.get_data()
+    key = (job_id, int(stage_id), int(mb_id))
+
+    with _PIPELINE_LOCK:
+        _PIPELINE_ACTIVATIONS[key] = data
+        # Cleanup old entries (keep last 100)
+        if len(_PIPELINE_ACTIVATIONS) > 100:
+            oldest = sorted(_PIPELINE_ACTIVATIONS.keys())[:50]
+            for k in oldest:
+                _PIPELINE_ACTIVATIONS.pop(k, None)
+
+    return jsonify({'status': 'ok'}), 200
+
+
+@app.route('/api/v1/pipeline/activation', methods=['GET'])
+def api_v1_pipeline_recv_activation():
+    """Receive activation data for a pipeline stage."""
+    stage_id = int(request.args.get('stage_id', 0))
+    mb_id = int(request.args.get('microbatch_id', 0))
+    job_id = request.args.get('job_id', '')
+
+    # The activation for stage N comes from stage N-1
+    key = (job_id, stage_id - 1, mb_id)
+
+    with _PIPELINE_LOCK:
+        data = _PIPELINE_ACTIVATIONS.pop(key, None)
+
+    if data:
+        return data, 200, {'Content-Type': 'application/octet-stream'}
+    return '', 204
+
+
+@app.route('/api/v1/pipeline/gradient', methods=['POST'])
+def api_v1_pipeline_send_gradient():
+    """Relay gradient data between pipeline stages (backward pass)."""
+    stage_id = request.headers.get('X-Stage-ID', '0')
+    mb_id = request.headers.get('X-Microbatch-ID', '0')
+    job_id = request.headers.get('X-Job-ID', '')
+
+    data = request.get_data()
+    key = (job_id, int(stage_id), int(mb_id))
+
+    with _PIPELINE_LOCK:
+        _PIPELINE_GRADIENTS[key] = data
+        if len(_PIPELINE_GRADIENTS) > 100:
+            oldest = sorted(_PIPELINE_GRADIENTS.keys())[:50]
+            for k in oldest:
+                _PIPELINE_GRADIENTS.pop(k, None)
+
+    return jsonify({'status': 'ok'}), 200
+
+
+@app.route('/api/v1/pipeline/gradient', methods=['GET'])
+def api_v1_pipeline_recv_gradient():
+    """Receive gradient data for a pipeline stage (from next stage)."""
+    stage_id = int(request.args.get('stage_id', 0))
+    mb_id = int(request.args.get('microbatch_id', 0))
+    job_id = request.args.get('job_id', '')
+
+    # Gradient for stage N comes from stage N+1
+    key = (job_id, stage_id + 1, mb_id)
+
+    with _PIPELINE_LOCK:
+        data = _PIPELINE_GRADIENTS.pop(key, None)
+
+    if data:
+        return data, 200, {'Content-Type': 'application/octet-stream'}
+    return '', 204
+
+
 @app.route('/api/v1/jobs/<job_id>/cancel', methods=['POST'])
 def api_v1_cancel_job(job_id):
     """Cancel a running job via API with proportional refund."""
@@ -9065,7 +9899,7 @@ def api_v1_cancel_job(job_id):
         if hasattr(queue, 'redis') and queue.redis:
             try:
                 queue.redis.delete(queue.queue_key)
-            except: pass
+            except (redis.RedisError, Exception): pass
         elif hasattr(queue, 'memory_queue'):
             with queue.lock:
                 queue.memory_queue.clear()
@@ -9083,6 +9917,46 @@ def api_v1_cancel_job(job_id):
         'refund': round(refund_amount, 2),
         'credits_used': round(credits_used, 2)
     })
+
+@app.route('/api/v1/jobs/<job_id>', methods=['DELETE'])
+def api_v1_delete_job(job_id):
+    """Delete a finished job (completed, failed, or cancelled)."""
+    wallet_id = verify_api_key()
+    if not wallet_id:
+        if 'user_id' not in flask.session:
+            return jsonify({'error': 'Unauthorized. Provide X-API-Key header.'}), 401
+        user = DB.get_user_by_email(flask.session['user_id'])
+        wallet_id = user['wallet_id'] if user else ''
+
+    job = CLIENT_JOBS.get(job_id)
+    if not job:
+        job_db = DB.get_client_job(job_id) if hasattr(DB, 'get_client_job') else None
+        if job_db:
+            job = dict(job_db)
+    if not job:
+        return jsonify({'error': 'Job not found'}), 404
+    if job.get('wallet_id') != wallet_id:
+        return jsonify({'error': 'Not authorized'}), 403
+    if job.get('status') in ('ACTIVE', 'QUEUED', 'PENDING'):
+        return jsonify({'error': 'Cannot delete an active job. Cancel it first.'}), 400
+
+    # Remove from in-memory cache
+    CLIENT_JOBS.pop(job_id, None)
+    TRAINING_METRICS.pop(job_id, None)
+    ACTIVE_MISSIONS.pop(job_id, None)
+
+    # Remove from DB
+    if hasattr(DB, 'delete_client_job'):
+        DB.delete_client_job(job_id)
+
+    # Clean up storage
+    job_dir = STORAGE_DIR / "jobs" / job_id
+    if job_dir.exists():
+        import shutil
+        shutil.rmtree(job_dir, ignore_errors=True)
+
+    log_master(f"🗑️ Job {job_id[:16]} deleted by user", job_id=job_id)
+    return jsonify({'success': True})
 
 @app.route('/api/v1/auth/apikey', methods=['POST'])
 @_rate_limit_decorator(limit=10, window_seconds=60)
@@ -9156,7 +10030,6 @@ def api_openapi():
 STRIPE_SECRET_KEY = os.environ.get('STRIPE_SECRET_KEY', '')
 STRIPE_WEBHOOK_SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET', 'whsec_xxx')
 STRIPE_PRICE_IDS = {
-    'starter': os.environ.get('STRIPE_PRICE_STARTER', 'price_starter'),
     'pro': os.environ.get('STRIPE_PRICE_PRO', 'price_pro'),
     'enterprise': os.environ.get('STRIPE_PRICE_ENTERPRISE', 'price_enterprise')
 }
@@ -9207,8 +10080,8 @@ def api_billing_checkout():
         return jsonify({'error': 'Stripe not configured'}), 500
     
     data = request.json or {}
-    plan_name = data.get('plan', 'starter')
-    
+    plan_name = data.get('plan', 'pro')
+
     if plan_name not in STRIPE_PRICE_IDS:
         return jsonify({'error': 'Invalid plan'}), 400
     
@@ -9246,7 +10119,7 @@ def api_billing_webhook():
     if event['type'] == 'checkout.session.completed':
         session = event['data']['object']
         wallet_id = session.get('client_reference_id')
-        plan_name = session.get('metadata', {}).get('plan', 'starter')
+        plan_name = session.get('metadata', {}).get('plan', 'pro')
         customer_id = session.get('customer')
         subscription_id = session.get('subscription')
         
@@ -9999,7 +10872,7 @@ def execute_client_job(job_id):
             if isinstance(tp, str):
                 try:
                     tp = json.loads(tp)
-                except:
+                except (json.JSONDecodeError, ValueError):
                     tp = {}
             hf_dataset = tp.get('hf_dataset_id') or tp.get('dataset')
 
@@ -10018,7 +10891,7 @@ def execute_client_job(job_id):
         if isinstance(tp, str):
             try:
                 tp = json.loads(tp)
-            except:
+            except (json.JSONDecodeError, ValueError):
                 tp = {}
         dataset_config = tp.get('hf_dataset_config') or tp.get('dataset_config')
 
@@ -10027,7 +10900,7 @@ def execute_client_job(job_id):
     if isinstance(training_params, str):
         try:
             training_params = json.loads(training_params)
-        except:
+        except (json.JSONDecodeError, ValueError):
             training_params = {}
 
     # ========== PRIVACY LEVEL HANDLING ==========
@@ -10159,8 +11032,13 @@ def execute_client_job(job_id):
 
     # TRIGGER ORCHESTRATOR
     try:
-        SCHEDULER.schedule_job(spec)
-        DB.add_job_log(job_id, "Job dispatched to scheduler swarm")
+        strategy = job_config.get('hyperparameters', {}).get('pipeline', {}).get('strategy', '')
+        if strategy == 'swarm_pipeline' or job_config.get('mode') == 'swarm_pipeline':
+            SCHEDULER.schedule_pipeline_job(spec)
+            DB.add_job_log(job_id, "Pipeline job dispatched to SWARM scheduler")
+        else:
+            SCHEDULER.schedule_job(spec)
+            DB.add_job_log(job_id, "Job dispatched to scheduler swarm")
     except Exception as e:
         log_master(f"❌ Scheduler failed: {e}", type="ERROR")
         DB.update_job_status(job_id, 'FAILED')
@@ -10334,13 +11212,24 @@ def api_client_job_progress():
     # NOTE: GPU hours are already tracked upfront when the job is created (line 3556).
     # Do NOT add them again here — that causes double-charging.
 
-    # If completed, set output path
+    # If completed, check for output files (checkpoint may still be uploading)
     if status == 'COMPLETED':
-        output_path = str(STORAGE_DIR / "jobs" / job_id / "output")
-        DB.update_job_output(job_id, output_path, data.get('total_gpu_hours', 0))
-        DB.add_job_log(job_id, "Training completed successfully!")
-        if job_id in CLIENT_JOBS:
-            CLIENT_JOBS[job_id]['output_path'] = output_path
+        output_dir = STORAGE_DIR / "jobs" / job_id / "output"
+        checkpoints_dir = STORAGE_DIR / "jobs" / job_id / "checkpoints"
+        has_output = (output_dir.is_dir() and any(output_dir.rglob('*')))
+        has_checkpoint = (checkpoints_dir.is_dir() and any(checkpoints_dir.glob('checkpoint_*')))
+
+        if has_output or has_checkpoint:
+            output_path = str(output_dir)
+            DB.update_job_output(job_id, output_path, data.get('total_gpu_hours', 0))
+            DB.add_job_log(job_id, "Training completed successfully!")
+            if job_id in CLIENT_JOBS:
+                CLIENT_JOBS[job_id]['output_path'] = output_path
+        else:
+            # Checkpoint upload may still be in-flight — accept COMPLETED,
+            # the download endpoint will verify files exist at download time
+            log_master(f"⚠️ Job {job_id} COMPLETED but output not yet found (checkpoint may still be uploading).", type="WARNING")
+            DB.add_job_log(job_id, "Training completed. Waiting for checkpoint upload.")
 
     return jsonify({'status': 'ok'})
 
@@ -10460,6 +11349,14 @@ if __name__ == "__main__":
     if HAS_EXPORT:
         elysium_export.init_export_routes(app, DB, STORAGE_DIR)
         print("[BOOT] Export/merge routes registered.")
+    # ─── Node Auth Routes (separate from enterprise auth) ────────
+    try:
+        from routes.node_auth import init_node_auth_routes
+        init_node_auth_routes(app, DB, log_master)
+        print("[BOOT] Node auth routes registered.")
+    except Exception as e:
+        print(f"[BOOT] Node auth routes skipped: {e}")
+
     # ─── Phase 2: Competitive Feature Routes ─────────────────────
     try:
         from routes.experiments import init_experiment_routes
@@ -10474,6 +11371,13 @@ if __name__ == "__main__":
         print("[BOOT] Hyperparameter tuning routes registered.")
     except Exception as e:
         print(f"[BOOT] Tuning routes skipped: {e}")
+
+    try:
+        from routes.datasets import init_dataset_routes
+        init_dataset_routes(app, DB, log_master, CLIENT_DATASETS_DIR)
+        print("[BOOT] Dataset workshop routes registered.")
+    except Exception as e:
+        print(f"[BOOT] Dataset routes skipped: {e}")
 
     try:
         from routes.registry import init_registry_routes
@@ -10509,6 +11413,37 @@ if __name__ == "__main__":
         print("[BOOT] Fairness/bias routes registered.")
     except Exception as e:
         print(f"[BOOT] Fairness routes skipped: {e}")
+
+    try:
+        from routes.ai_chat import init_ai_chat_routes
+        init_ai_chat_routes(app, DB, log_master, CLIENT_JOBS)
+        print("[BOOT] AI chat routes registered.")
+    except Exception as e:
+        print(f"[BOOT] AI chat routes skipped: {e}")
+
+    try:
+        from routes.cloud_accounts import init_cloud_account_routes
+        init_cloud_account_routes(app, DB, log_master, CLIENT_DATASETS_DIR)
+        print("[BOOT] Cloud account routes registered.")
+    except Exception as e:
+        print(f"[BOOT] Cloud account routes skipped: {e}")
+
+    try:
+        from routes.features import init_feature_routes
+        # Create a minimal scheduler-like object for feature routes
+        class _FeatureScheduler:
+            class job_priority_queue:
+                @staticmethod
+                def enqueue(*a, **kw): pass
+                @staticmethod
+                def size(): return 0
+                @staticmethod
+                def get_all(): return []
+            active_queues = {}
+        init_feature_routes(app, DB, _FeatureScheduler(), CURRENT_MISSION, log_master, {})
+        print("[BOOT] Feature routes registered (inference, SSE, dataset validation).")
+    except Exception as e:
+        print(f"[BOOT] Feature routes skipped: {e}")
 
     # Initialize privacy/security system (KeyManager, E2E keys)
     init_privacy_system()

@@ -47,9 +47,10 @@ export interface ModelCard {
 export function useFairnessReports(modelId?: number) {
   return useQuery({
     queryKey: ['fairness-reports', modelId],
-    queryFn: () => {
+    queryFn: async () => {
       const path = modelId ? `/client/fairness?model_id=${modelId}` : '/client/fairness'
-      return api.get<FairnessReport[]>(path)
+      const res = await api.get<FairnessReport[] | { reports: FairnessReport[] }>(path)
+      return Array.isArray(res) ? res : res?.reports ?? []
     },
   })
 }

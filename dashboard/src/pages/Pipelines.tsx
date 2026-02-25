@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import {
   Workflow, Plus, Play, CheckCircle, XCircle,
-  Trash2, AlertTriangle, ArrowRight, Clock,
+  Trash2, AlertTriangle, ArrowRight, Clock, GitBranch,
 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import PageShell from '@/components/layout/PageShell'
@@ -10,9 +10,9 @@ import Button from '@/components/ui/Button'
 import Modal from '@/components/ui/Modal'
 import Input from '@/components/ui/Input'
 import Badge from '@/components/ui/Badge'
-import Spinner from '@/components/ui/Spinner'
+import { SkeletonCard, SkeletonList } from '@/components/ui/Skeleton'
+import QueryErrorState from '@/components/ui/QueryErrorState'
 import EmptyState from '@/components/ui/EmptyState'
-import Toast from '@/components/ui/Toast'
 import PipelineFlow, { StepBadge } from '@/components/pipelines/PipelineFlow'
 import { useToast } from '@/hooks/useToast'
 import { fadeScale } from '@/utils/animations'
@@ -22,12 +22,12 @@ import {
 } from '@/api/pipelines'
 
 export default function Pipelines() {
-  const { data: pipelines = [], isLoading } = usePipelines()
+  const { data: pipelines = [], isLoading, isError, error, refetch } = usePipelines()
   const { data: templates = {} } = usePipelineTemplates()
   const createPipeline = useCreatePipeline()
   const runPipeline = useRunPipeline()
   const deletePipeline = useDeletePipeline()
-  const { toast, showSuccess, showError } = useToast()
+  const { showSuccess, showError } = useToast()
 
   const [showCreate, setShowCreate] = useState(false)
   const [selectedPipeline, setSelectedPipeline] = useState<Pipeline | null>(null)
@@ -36,7 +36,6 @@ export default function Pipelines() {
   const [description, setDescription] = useState('')
   const [selectedTemplate, setSelectedTemplate] = useState('fine-tune-deploy')
 
-  // Auto-select first pipeline
   const activePipeline = selectedPipeline ?? (pipelines.length > 0 ? pipelines[0] : null)
 
   const handleCreate = () => {
@@ -44,12 +43,7 @@ export default function Pipelines() {
     createPipeline.mutate(
       { name, description, template: selectedTemplate },
       {
-        onSuccess: () => {
-          setShowCreate(false)
-          setName('')
-          setDescription('')
-          showSuccess('Pipeline created')
-        },
+        onSuccess: () => { setShowCreate(false); setName(''); setDescription(''); showSuccess('Pipeline created') },
         onError: (err) => showError(err.message),
       },
     )
@@ -64,21 +58,28 @@ export default function Pipelines() {
 
   const handleDelete = (pipeline: Pipeline) => {
     deletePipeline.mutate(pipeline.id, {
-      onSuccess: () => {
-        setShowConfirmDelete(null)
-        if (activePipeline?.id === pipeline.id) setSelectedPipeline(null)
-        showSuccess('Pipeline deleted')
-      },
+      onSuccess: () => { setShowConfirmDelete(null); if (activePipeline?.id === pipeline.id) setSelectedPipeline(null); showSuccess('Pipeline deleted') },
       onError: (err) => showError(err.message),
     })
   }
 
   const latestRun = activePipeline?.runs?.[0]
 
+  if (isError) {
+    return (
+      <PageShell title="ML Pipelines" subtitle="Automate your ML workflows from data to deployment.">
+        <QueryErrorState error={error} onRetry={refetch} />
+      </PageShell>
+    )
+  }
+
   if (isLoading) {
     return (
       <PageShell title="ML Pipelines" subtitle="Automate your ML workflows from data to deployment.">
-        <div className="flex items-center justify-center py-32"><Spinner size="lg" /></div>
+        <div className="flex gap-6">
+          <SkeletonList rows={3} className="w-64 shrink-0" />
+          <SkeletonCard className="flex-1" />
+        </div>
       </PageShell>
     )
   }
@@ -93,8 +94,6 @@ export default function Pipelines() {
         </Button>
       }
     >
-      <Toast toast={toast} />
-
       {pipelines.length === 0 ? (
         <EmptyState
           icon={<Workflow className="w-7 h-7" />}
@@ -103,102 +102,138 @@ export default function Pipelines() {
           action={{ label: 'New Pipeline', onClick: () => setShowCreate(true) }}
         />
       ) : (
-        <>
-          {/* Pipeline tabs */}
-          <motion.div {...fadeScale(0)} className="flex items-center gap-2 mb-6 overflow-x-auto pb-1">
-            {pipelines.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => setSelectedPipeline(p)}
-                className={`px-4 py-2 rounded-xl text-sm font-medium transition-all whitespace-nowrap ${
-                  activePipeline?.id === p.id
-                    ? 'bg-brand-50 text-brand-700 border border-brand-200'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200 border border-transparent'
-                }`}
-              >
-                {p.name}
-                <span className={`ml-2 w-1.5 h-1.5 rounded-full inline-block ${
-                  p.status === 'active' ? 'bg-emerald-500' : 'bg-gray-400'
-                }`} />
-              </button>
-            ))}
+        <div className="flex flex-col lg:flex-row gap-6">
+          {/* Sidebar — Pipeline list */}
+          <motion.div {...fadeScale(0)} className="lg:w-64 shrink-0">
+            <div className="space-y-1.5">
+              {pipelines.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => setSelectedPipeline(p)}
+                  className={`w-full text-left px-4 py-3 rounded-xl transition-all ${
+                    activePipeline?.id === p.id
+                      ? 'bg-brand-gradient text-white shadow-brand-sm'
+                      : 'bg-white border border-gray-100 text-gray-700 hover:border-gray-200 hover:shadow-soft'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <GitBranch className={`w-4 h-4 ${activePipeline?.id === p.id ? 'text-white/80' : 'text-gray-400'}`} />
+                    <span className="text-sm font-medium truncate">{p.name}</span>
+                  </div>
+                  <div className={`flex items-center gap-2 mt-1 text-xs ${activePipeline?.id === p.id ? 'text-white/60' : 'text-gray-400'}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${p.status === 'active' ? 'bg-emerald-400' : 'bg-gray-300'}`} />
+                    {p.status} &middot; {p.runs?.length ?? 0} runs
+                  </div>
+                </button>
+              ))}
+            </div>
           </motion.div>
 
+          {/* Main content */}
           {activePipeline && (
-            <div className="space-y-6">
-              {/* Visual Flow */}
+            <div className="flex-1 space-y-6">
+              {/* Flow visualization card — blueprint feel */}
               <motion.div {...fadeScale(0.05)}>
-                <Card>
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-sm font-semibold text-gray-900">Pipeline Flow</h3>
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        icon={<Play className="w-3.5 h-3.5" />}
-                        onClick={() => handleRun(activePipeline.id)}
-                        loading={runPipeline.isPending}
-                      >
-                        Run Now
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        icon={<Trash2 className="w-3.5 h-3.5" />}
-                        onClick={() => setShowConfirmDelete(activePipeline)}
-                      >
-                        Delete
-                      </Button>
+                <Card className="!p-0 overflow-hidden">
+                  {/* Blueprint Schematic Header — Indigo identity */}
+                  <div className="relative overflow-hidden">
+                    <div className="absolute inset-0 bg-gradient-to-r from-indigo-950 via-slate-900 to-indigo-950" />
+                    <div className="absolute inset-0 bg-swarm opacity-20" />
+                    <div className="absolute top-0 left-1/3 w-32 h-32 bg-indigo-500/10 rounded-full blur-[60px]" />
+                    <div className="relative px-6 py-4 flex items-center justify-between">
+                      <div>
+                        <div className="flex items-center gap-2 mb-0.5">
+                          <GitBranch className="w-4 h-4 text-indigo-400" />
+                          <h3 className="text-sm font-display font-semibold text-white">{activePipeline.name}</h3>
+                          <span className="text-[10px] font-mono text-indigo-300/50 bg-indigo-500/10 px-2 py-0.5 rounded">
+                            {activePipeline.steps?.length ?? 0} steps
+                          </span>
+                        </div>
+                        {activePipeline.description && (
+                          <p className="text-xs text-indigo-200/50 mt-0.5">{activePipeline.description}</p>
+                        )}
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          icon={<Play className="w-3.5 h-3.5" />}
+                          onClick={() => handleRun(activePipeline.id)}
+                          loading={runPipeline.isPending}
+                        >
+                          Run Now
+                        </Button>
+                        <Button
+                          size="sm" variant="danger"
+                          icon={<Trash2 className="w-3.5 h-3.5" />}
+                          onClick={() => setShowConfirmDelete(activePipeline)}
+                        >
+                          Delete
+                        </Button>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="overflow-x-auto">
+                  {/* Flow diagram area — Blueprint grid background */}
+                  <div className="p-6 bg-[linear-gradient(rgba(99,102,241,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(99,102,241,0.03)_1px,transparent_1px)] bg-[size:20px_20px] overflow-x-auto border-t border-indigo-100/30">
                     <PipelineFlow
                       steps={activePipeline.steps}
                       stepResults={latestRun?.step_results}
                     />
                   </div>
-
-                  {activePipeline.description && (
-                    <p className="text-xs text-gray-500 mt-3">{activePipeline.description}</p>
-                  )}
                 </Card>
               </motion.div>
 
-              {/* Run History */}
+              {/* Run History — Timeline style */}
               {activePipeline.runs && activePipeline.runs.length > 0 && (
                 <motion.div {...fadeScale(0.1)}>
                   <Card>
-                    <h3 className="text-sm font-semibold text-gray-900 mb-4">Run History</h3>
-                    <div className="flex items-center gap-3 overflow-x-auto pb-2">
-                      {activePipeline.runs.map((run) => (
-                        <div
-                          key={run.id}
-                          className={`shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium ${
-                            run.status === 'completed'
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                              : run.status === 'failed'
-                                ? 'bg-red-50 border-red-200 text-red-700'
-                                : 'bg-blue-50 border-blue-200 text-blue-700'
-                          }`}
-                        >
-                          {run.status === 'completed' ? <CheckCircle className="w-3.5 h-3.5" /> :
-                           run.status === 'failed' ? <XCircle className="w-3.5 h-3.5" /> :
-                           <Play className="w-3.5 h-3.5 animate-pulse" />}
-                          <span>Run #{run.id}</span>
-                          {run.started_at && (
-                            <span className="text-xs opacity-70">
-                              {new Date(run.started_at * 1000).toLocaleDateString()}
-                            </span>
-                          )}
-                        </div>
-                      ))}
+                    <h3 className="text-sm font-display font-semibold text-gray-900 mb-4 flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-gray-400" />
+                      Run History
+                    </h3>
+                    <div className="relative pl-6 space-y-4">
+                      {/* Vertical timeline line */}
+                      <div className="absolute left-[11px] top-1 bottom-1 w-0.5 bg-gray-200 rounded-full" />
+
+                      {activePipeline.runs.map((run) => {
+                        const isSuccess = run.status === 'completed'
+                        const isFailed = run.status === 'failed'
+                        return (
+                          <div key={run.id} className="relative flex items-start gap-3">
+                            {/* Timeline dot */}
+                            <div className={`absolute -left-6 top-1 w-3 h-3 rounded-full border-2 border-white ${
+                              isSuccess ? 'bg-emerald-500' : isFailed ? 'bg-red-500' : 'bg-blue-500 animate-pulse'
+                            }`} />
+                            <div className={`flex-1 p-3 rounded-xl border ${
+                              isSuccess ? 'bg-emerald-50/30 border-emerald-200/40' :
+                              isFailed ? 'bg-red-50/30 border-red-200/40' :
+                              'bg-blue-50/30 border-blue-200/40'
+                            }`}>
+                              <div className="flex items-center gap-2">
+                                {isSuccess ? <CheckCircle className="w-3.5 h-3.5 text-emerald-500" /> :
+                                 isFailed ? <XCircle className="w-3.5 h-3.5 text-red-500" /> :
+                                 <Play className="w-3.5 h-3.5 text-blue-500 animate-pulse" />}
+                                <span className="text-sm font-medium text-gray-900">Run #{run.id}</span>
+                                <Badge variant={isSuccess ? 'success' : isFailed ? 'error' : 'info'} className="text-[10px]">
+                                  {run.status}
+                                </Badge>
+                                {run.started_at && (
+                                  <span className="ml-auto text-xs text-gray-400">
+                                    {new Date(run.started_at * 1000).toLocaleDateString()}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })}
                     </div>
                   </Card>
                 </motion.div>
               )}
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* Create Modal */}
@@ -237,22 +272,18 @@ export default function Pipelines() {
         </div>
       </Modal>
 
-      {/* Confirm Delete Modal */}
+      {/* Confirm Delete */}
       <Modal open={!!showConfirmDelete} onClose={() => setShowConfirmDelete(null)} title="Delete Pipeline" size="sm">
         <div className="space-y-6 pt-1">
-          <div className="flex items-start gap-3.5 p-4 bg-red-50 rounded-xl border border-red-200">
+          <div className="flex items-start gap-3.5 p-4 bg-red-50 rounded-xl border border-red-200/50">
             <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
             <p className="text-[14px] text-red-700 leading-relaxed">
               This will permanently delete <strong>{showConfirmDelete?.name}</strong> and all its run history.
             </p>
           </div>
           <div className="flex gap-3">
-            <Button variant="ghost" className="flex-1" onClick={() => setShowConfirmDelete(null)}>
-              Cancel
-            </Button>
-            <Button variant="danger" className="flex-1" loading={deletePipeline.isPending} onClick={() => showConfirmDelete && handleDelete(showConfirmDelete)}>
-              Delete Pipeline
-            </Button>
+            <Button variant="ghost" className="flex-1" onClick={() => setShowConfirmDelete(null)}>Cancel</Button>
+            <Button variant="danger" className="flex-1" loading={deletePipeline.isPending} onClick={() => showConfirmDelete && handleDelete(showConfirmDelete)}>Delete Pipeline</Button>
           </div>
         </div>
       </Modal>

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import {
-  GitMerge, Plus, Trophy, CheckCircle, XCircle,
-  AlertTriangle, Square, ArrowUp, ArrowDown,
+  GitMerge, Plus, Trophy, AlertTriangle, Square,
+  ArrowUp, ArrowDown, Swords, Crown,
 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import PageShell from '@/components/layout/PageShell'
@@ -10,9 +10,9 @@ import Button from '@/components/ui/Button'
 import Modal from '@/components/ui/Modal'
 import Input from '@/components/ui/Input'
 import Badge from '@/components/ui/Badge'
-import Spinner from '@/components/ui/Spinner'
+import { SkeletonCard, SkeletonStatsRow } from '@/components/ui/Skeleton'
+import QueryErrorState from '@/components/ui/QueryErrorState'
 import EmptyState from '@/components/ui/EmptyState'
-import Toast from '@/components/ui/Toast'
 import { useToast } from '@/hooks/useToast'
 import { slideIn } from '@/utils/animations'
 import {
@@ -22,12 +22,12 @@ import {
 import { useRegistryModels } from '@/api/registry'
 
 export default function ABTesting() {
-  const { data: tests = [], isLoading } = useABTests()
+  const { data: tests = [], isLoading, isError, error, refetch } = useABTests()
   const { data: registryModels = [] } = useRegistryModels()
   const createTest = useCreateABTest()
   const updateTest = useUpdateABTest()
   const promoteWinner = usePromoteABWinner()
-  const { toast, showSuccess, showError } = useToast()
+  const { showSuccess, showError } = useToast()
 
   const [showCreate, setShowCreate] = useState(false)
   const [selectedTestId, setSelectedTestId] = useState<number | null>(null)
@@ -38,9 +38,8 @@ export default function ABTesting() {
   const [modelBId, setModelBId] = useState<number | null>(null)
   const [trafficSplit, setTrafficSplit] = useState(50)
 
-  // Auto-select first test
   const activeTestId = selectedTestId ?? (tests.length > 0 ? tests[0].id : null)
-  const { data: detailTest } = useABTest(activeTestId || 0)
+  const { data: detailTest } = useABTest(activeTestId ?? 0)
   const detail = detailTest || tests.find((t) => t.id === activeTestId) || null
 
   const handleCreate = () => {
@@ -48,46 +47,26 @@ export default function ABTesting() {
     createTest.mutate(
       { name, model_a_id: modelAId, model_b_id: modelBId, traffic_split: trafficSplit / 100 },
       {
-        onSuccess: () => {
-          setShowCreate(false)
-          setName('')
-          setModelAId(null)
-          setModelBId(null)
-          setTrafficSplit(50)
-          showSuccess('A/B test created')
-        },
+        onSuccess: () => { setShowCreate(false); setName(''); setModelAId(null); setModelBId(null); setTrafficSplit(50); showSuccess('A/B test created') },
         onError: (err) => showError(err.message),
       },
     )
   }
 
   const handleStop = (test: ABTest) => {
-    updateTest.mutate(
-      { id: test.id, status: 'stopped' },
-      {
-        onSuccess: () => {
-          setShowConfirmStop(null)
-          showSuccess('Test stopped')
-        },
-        onError: (err) => showError(err.message),
-      },
-    )
+    updateTest.mutate({ id: test.id, status: 'stopped' }, {
+      onSuccess: () => { setShowConfirmStop(null); showSuccess('Test stopped') },
+      onError: (err) => showError(err.message),
+    })
   }
 
   const handlePromote = (testId: number, winner: string) => {
-    promoteWinner.mutate(
-      { id: testId, winner },
-      {
-        onSuccess: () => {
-          setShowConfirmPromote(null)
-          showSuccess(`Variant ${winner.toUpperCase()} promoted`)
-        },
-        onError: (err) => showError(err.message),
-      },
-    )
+    promoteWinner.mutate({ id: testId, winner }, {
+      onSuccess: () => { setShowConfirmPromote(null); showSuccess(`Variant ${winner.toUpperCase()} promoted`) },
+      onError: (err) => showError(err.message),
+    })
   }
 
-  // Determine winner for metrics
   const metricsA = detail?.metrics?.a
   const metricsB = detail?.metrics?.b
   const aSuccessRate = metricsA?.success_rate ?? 0
@@ -96,10 +75,19 @@ export default function ABTesting() {
   const bLatency = metricsB?.avg_latency ?? Infinity
   const suggestedWinner = bSuccessRate > aSuccessRate && bLatency <= aLatency ? 'b' : aSuccessRate > bSuccessRate ? 'a' : null
 
+  if (isError) {
+    return (
+      <PageShell title="A/B Testing" subtitle="Compare model variants with live traffic splitting.">
+        <QueryErrorState error={error} onRetry={refetch} />
+      </PageShell>
+    )
+  }
+
   if (isLoading) {
     return (
       <PageShell title="A/B Testing" subtitle="Compare model variants with live traffic splitting.">
-        <div className="flex items-center justify-center py-32"><Spinner size="lg" /></div>
+        <SkeletonCard className="mb-6" />
+        <SkeletonStatsRow count={2} />
       </PageShell>
     )
   }
@@ -114,8 +102,6 @@ export default function ABTesting() {
         </Button>
       }
     >
-      <Toast toast={toast} />
-
       {tests.length === 0 ? (
         <EmptyState
           icon={<GitMerge className="w-7 h-7" />}
@@ -125,171 +111,162 @@ export default function ABTesting() {
         />
       ) : (
         <>
-          {/* Test selector */}
-          <motion.div {...slideIn(0)} className="flex items-center gap-2 mb-6 overflow-x-auto pb-1">
-            {tests.map((test) => (
-              <button
-                key={test.id}
-                onClick={() => setSelectedTestId(test.id)}
-                className={`px-4 py-2 rounded-xl text-sm font-medium transition-all whitespace-nowrap ${
-                  activeTestId === test.id
-                    ? 'bg-brand-50 text-brand-700 border border-brand-200'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200 border border-transparent'
-                }`}
-              >
-                {test.name}
-                {test.winner && <Trophy className="w-3 h-3 inline ml-1 text-amber-500" />}
-              </button>
-            ))}
+          {/* Test Selector — Arena Match Cards */}
+          <motion.div {...slideIn(0)} className="flex items-center gap-3 mb-6 overflow-x-auto pb-1">
+            {tests.map((test) => {
+              const isActive = activeTestId === test.id
+              const hasWinner = !!test.winner
+              const isRunning = test.status === 'running'
+              return (
+                <button
+                  key={test.id}
+                  onClick={() => setSelectedTestId(test.id)}
+                  className={`relative px-5 py-3 rounded-xl text-sm font-medium transition-all whitespace-nowrap border-2 ${
+                    isActive
+                      ? hasWinner
+                        ? 'border-emerald-400 bg-emerald-50/80 text-emerald-800 shadow-sm'
+                        : 'border-blue-400 bg-gradient-to-r from-blue-50 to-violet-50 text-blue-800 shadow-sm'
+                      : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:shadow-sm'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {isRunning && !hasWinner && (
+                      <span className="relative flex h-2 w-2">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500" />
+                      </span>
+                    )}
+                    <Swords className={`w-3.5 h-3.5 ${isActive ? hasWinner ? 'text-emerald-500' : 'text-blue-500' : 'text-gray-400'}`} />
+                    {test.name}
+                    {hasWinner && <Crown className="w-3.5 h-3.5 text-amber-500" />}
+                  </div>
+                </button>
+              )
+            })}
           </motion.div>
 
           {detail && (
             <div className="space-y-6">
-              {/* Variant Cards — Side by Side */}
-              <motion.div {...slideIn(0.05)} className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                {/* Variant A */}
-                <div className={`rounded-2xl border-2 p-6 ${
-                  detail.winner === 'a' ? 'border-emerald-300 bg-emerald-50/30' : 'border-blue-200 bg-blue-50/20'
-                }`}>
-                  <div className="flex items-center justify-between mb-5">
-                    <div>
-                      <p className="text-xs font-semibold text-gray-400 uppercase">Variant A</p>
-                      <p className="text-sm font-bold text-gray-900">{detail.model_a_name || `Model #${detail.model_a_id}`}</p>
-                      <Badge variant="default">Control</Badge>
-                    </div>
-                    {detail.winner === 'a' && <Trophy className="w-5 h-5 text-emerald-500" />}
-                  </div>
-                  <div className="space-y-3 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-gray-500">Requests</span>
-                      <span className="font-mono font-medium text-gray-900">{(metricsA?.total_requests ?? 0).toLocaleString()}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-gray-500">Success</span>
-                      <span className="font-mono font-medium text-gray-900">
-                        {((metricsA?.success_rate ?? 0) * 100).toFixed(1)}%
-                        {aSuccessRate > bSuccessRate && <span className="ml-1 text-emerald-500 text-xs">★</span>}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-gray-500">Latency</span>
-                      <span className="font-mono font-medium text-gray-900">
-                        {(metricsA?.avg_latency ?? 0).toFixed(0)}ms
-                        {aLatency < bLatency && <span className="ml-1 text-emerald-500 text-xs">★</span>}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-gray-500">Errors</span>
-                      <span className="font-mono font-medium text-gray-900">{((metricsA?.error_rate ?? 0) * 100).toFixed(1)}%</span>
-                    </div>
-                  </div>
-                  {detail.status === 'running' && (
-                    <div className="mt-5">
-                      <Button
-                        size="sm"
-                        onClick={() => setShowConfirmPromote({ test: detail, winner: 'a' })}
-                        icon={<Trophy className="w-3.5 h-3.5" />}
-                      >
-                        Promote A
-                      </Button>
-                    </div>
-                  )}
-                </div>
+              {/* Versus Arena — Hero section */}
+              <motion.div {...slideIn(0.05)}>
+                <div className="relative overflow-hidden rounded-2xl">
+                  {/* Dark arena background */}
+                  <div className="absolute inset-0 bg-gradient-to-r from-blue-950 via-gray-900 to-violet-950" />
+                  <div className="absolute inset-0 bg-swarm opacity-10" />
+                  <div className="absolute left-0 top-0 w-1/2 h-full bg-blue-500/5" />
+                  <div className="absolute right-0 top-0 w-1/2 h-full bg-violet-500/5" />
 
-                {/* Variant B */}
-                <div className={`rounded-2xl border-2 p-6 ${
-                  detail.winner === 'b' ? 'border-emerald-300 bg-emerald-50/30' : 'border-violet-200 bg-violet-50/20'
-                }`}>
-                  <div className="flex items-center justify-between mb-5">
-                    <div>
-                      <p className="text-xs font-semibold text-gray-400 uppercase">Variant B</p>
-                      <p className="text-sm font-bold text-gray-900">{detail.model_b_name || `Model #${detail.model_b_id}`}</p>
-                      <Badge variant="default">Challenger</Badge>
-                    </div>
-                    {detail.winner === 'b' && <Trophy className="w-5 h-5 text-emerald-500" />}
-                  </div>
-                  <div className="space-y-3 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-gray-500">Requests</span>
-                      <span className="font-mono font-medium text-gray-900">{(metricsB?.total_requests ?? 0).toLocaleString()}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-gray-500">Success</span>
-                      <span className="font-mono font-medium text-gray-900">
-                        {((metricsB?.success_rate ?? 0) * 100).toFixed(1)}%
-                        {bSuccessRate > aSuccessRate && <span className="ml-1 text-emerald-500 text-xs">★</span>}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-gray-500">Latency</span>
-                      <span className="font-mono font-medium text-gray-900">
-                        {(metricsB?.avg_latency ?? 0).toFixed(0)}ms
-                        {bLatency < aLatency && <span className="ml-1 text-emerald-500 text-xs">★</span>}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-gray-500">Errors</span>
-                      <span className="font-mono font-medium text-gray-900">{((metricsB?.error_rate ?? 0) * 100).toFixed(1)}%</span>
-                    </div>
-                  </div>
-                  {detail.status === 'running' && (
-                    <div className="mt-5 flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => setShowConfirmPromote({ test: detail, winner: 'b' })}
-                        icon={<Trophy className="w-3.5 h-3.5" />}
-                      >
-                        Promote B
-                      </Button>
-                      {suggestedWinner === 'b' && (
-                        <Badge variant="success">BETTER</Badge>
+                  <div className="relative grid grid-cols-[1fr,auto,1fr] gap-4 p-8">
+                    {/* Variant A */}
+                    <div className={`rounded-xl p-5 border ${detail.winner === 'a' ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-blue-500/20 bg-blue-500/5'}`}>
+                      <div className="flex items-center justify-between mb-4">
+                        <div>
+                          <p className="text-[10px] font-bold text-blue-400 uppercase tracking-wider">Variant A</p>
+                          <p className="text-sm font-display font-bold text-white mt-0.5">{detail.model_a_name || `Model #${detail.model_a_id}`}</p>
+                          <span className="text-[10px] text-blue-300/60 uppercase">Control</span>
+                        </div>
+                        {detail.winner === 'a' && <Crown className="w-6 h-6 text-emerald-400" />}
+                      </div>
+                      <div className="space-y-2.5 text-sm">
+                        <div className="flex justify-between"><span className="text-gray-400">Requests</span><span className="font-mono font-medium text-white">{(metricsA?.total_requests ?? 0).toLocaleString()}</span></div>
+                        <div className="flex justify-between"><span className="text-gray-400">Success</span><span className="font-mono font-medium text-white">{((metricsA?.success_rate ?? 0) * 100).toFixed(1)}%{aSuccessRate > bSuccessRate && <span className="ml-1 text-emerald-400 text-xs">best</span>}</span></div>
+                        <div className="flex justify-between"><span className="text-gray-400">Latency</span><span className="font-mono font-medium text-white">{(metricsA?.avg_latency ?? 0).toFixed(0)}ms{aLatency < bLatency && <span className="ml-1 text-emerald-400 text-xs">best</span>}</span></div>
+                        <div className="flex justify-between"><span className="text-gray-400">Errors</span><span className="font-mono font-medium text-white">{((metricsA?.error_rate ?? 0) * 100).toFixed(1)}%</span></div>
+                      </div>
+                      {detail.status === 'running' && (
+                        <div className="mt-4">
+                          <Button size="sm" onClick={() => setShowConfirmPromote({ test: detail, winner: 'a' })} icon={<Trophy className="w-3.5 h-3.5" />}>
+                            Promote A
+                          </Button>
+                        </div>
                       )}
                     </div>
-                  )}
+
+                    {/* VS Badge */}
+                    <div className="flex items-center justify-center">
+                      <div className="relative">
+                        <div className="w-16 h-16 rounded-full bg-gradient-to-br from-blue-600 to-violet-600 flex items-center justify-center shadow-lg">
+                          <Swords className="w-7 h-7 text-white" />
+                        </div>
+                        <div className="absolute -bottom-5 left-1/2 -translate-x-1/2">
+                          <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">VS</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Variant B */}
+                    <div className={`rounded-xl p-5 border ${detail.winner === 'b' ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-violet-500/20 bg-violet-500/5'}`}>
+                      <div className="flex items-center justify-between mb-4">
+                        <div>
+                          <p className="text-[10px] font-bold text-violet-400 uppercase tracking-wider">Variant B</p>
+                          <p className="text-sm font-display font-bold text-white mt-0.5">{detail.model_b_name || `Model #${detail.model_b_id}`}</p>
+                          <span className="text-[10px] text-violet-300/60 uppercase">Challenger</span>
+                        </div>
+                        {detail.winner === 'b' && <Crown className="w-6 h-6 text-emerald-400" />}
+                        {suggestedWinner === 'b' && !detail.winner && <Badge variant="success" className="!text-[9px]">LEADING</Badge>}
+                      </div>
+                      <div className="space-y-2.5 text-sm">
+                        <div className="flex justify-between"><span className="text-gray-400">Requests</span><span className="font-mono font-medium text-white">{(metricsB?.total_requests ?? 0).toLocaleString()}</span></div>
+                        <div className="flex justify-between"><span className="text-gray-400">Success</span><span className="font-mono font-medium text-white">{((metricsB?.success_rate ?? 0) * 100).toFixed(1)}%{bSuccessRate > aSuccessRate && <span className="ml-1 text-emerald-400 text-xs">best</span>}</span></div>
+                        <div className="flex justify-between"><span className="text-gray-400">Latency</span><span className="font-mono font-medium text-white">{(metricsB?.avg_latency ?? 0).toFixed(0)}ms{bLatency < aLatency && <span className="ml-1 text-emerald-400 text-xs">best</span>}</span></div>
+                        <div className="flex justify-between"><span className="text-gray-400">Errors</span><span className="font-mono font-medium text-white">{((metricsB?.error_rate ?? 0) * 100).toFixed(1)}%</span></div>
+                      </div>
+                      {detail.status === 'running' && (
+                        <div className="mt-4">
+                          <Button size="sm" variant="secondary" onClick={() => setShowConfirmPromote({ test: detail, winner: 'b' })} icon={<Trophy className="w-3.5 h-3.5" />}>
+                            Promote B
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </motion.div>
 
-              {/* Traffic Split Bar */}
+              {/* Traffic Split Bar — Animated */}
               <motion.div {...slideIn(0.1)}>
                 <Card className="!p-5">
-                  <h3 className="text-sm font-semibold text-gray-700 mb-3">Traffic Split</h3>
-                  <div className="flex h-4 rounded-full overflow-hidden">
-                    <div
-                      className="bg-blue-500 transition-all"
-                      style={{ width: `${Math.round((1 - (detail.traffic_split || 0.5)) * 100)}%` }}
-                    />
-                    <div
-                      className="bg-violet-500 transition-all"
-                      style={{ width: `${Math.round((detail.traffic_split || 0.5) * 100)}%` }}
-                    />
+                  <h3 className="text-sm font-display font-semibold text-gray-700 mb-3">Traffic Split</h3>
+                  <div className="flex h-5 rounded-full overflow-hidden shadow-inner bg-gray-100">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${Math.round((1 - (detail.traffic_split || 0.5)) * 100)}%` }}
+                      transition={{ duration: 0.8, ease: 'easeOut' }}
+                      className="bg-gradient-to-r from-blue-500 to-blue-400 flex items-center justify-end pr-2"
+                    >
+                      <span className="text-[10px] font-bold text-white/90">{Math.round((1 - (detail.traffic_split || 0.5)) * 100)}%</span>
+                    </motion.div>
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${Math.round((detail.traffic_split || 0.5) * 100)}%` }}
+                      transition={{ duration: 0.8, ease: 'easeOut' }}
+                      className="bg-gradient-to-r from-violet-500 to-violet-400 flex items-center pl-2"
+                    >
+                      <span className="text-[10px] font-bold text-white/90">{Math.round((detail.traffic_split || 0.5) * 100)}%</span>
+                    </motion.div>
                   </div>
                   <div className="flex justify-between mt-2 text-xs text-gray-500">
-                    <span className="flex items-center gap-1">
-                      <div className="w-2 h-2 rounded-full bg-blue-500" />
-                      A: {Math.round((1 - (detail.traffic_split || 0.5)) * 100)}%
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <div className="w-2 h-2 rounded-full bg-violet-500" />
-                      B: {Math.round((detail.traffic_split || 0.5) * 100)}%
-                    </span>
+                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-blue-500" /> Variant A</span>
+                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-violet-500" /> Variant B</span>
                   </div>
                 </Card>
               </motion.div>
 
-              {/* Metrics Table with Delta */}
+              {/* Metrics Delta Table */}
               {metricsA && metricsB && (
                 <motion.div {...slideIn(0.15)}>
-                  <Card className="!p-5">
-                    <h3 className="text-sm font-semibold text-gray-700 mb-4">Metrics Comparison</h3>
+                  <Card className="!p-0 overflow-hidden">
+                    <div className="px-5 pt-4 pb-3">
+                      <h3 className="text-sm font-display font-semibold text-gray-700">Metrics Comparison</h3>
+                    </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm">
                         <thead>
-                          <tr className="border-b border-gray-200">
-                            <th className="py-2 px-4 text-left text-xs font-semibold text-gray-500 uppercase">Metric</th>
-                            <th className="py-2 px-4 text-right text-xs font-semibold text-gray-500 uppercase">A</th>
-                            <th className="py-2 px-4 text-right text-xs font-semibold text-gray-500 uppercase">B</th>
-                            <th className="py-2 px-4 text-right text-xs font-semibold text-gray-500 uppercase">Delta</th>
+                          <tr className="border-y border-gray-200 bg-gray-50/60">
+                            <th className="py-2.5 px-4 text-left text-[10px] font-bold text-gray-400 uppercase tracking-wider">Metric</th>
+                            <th className="py-2.5 px-4 text-right text-[10px] font-bold text-blue-400 uppercase tracking-wider">A</th>
+                            <th className="py-2.5 px-4 text-right text-[10px] font-bold text-violet-400 uppercase tracking-wider">B</th>
+                            <th className="py-2.5 px-4 text-right text-[10px] font-bold text-gray-400 uppercase tracking-wider">Delta</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100">
@@ -303,10 +280,10 @@ export default function ABTesting() {
                             const isBetter = row.higher ? delta > 0 : delta < 0
                             return (
                               <tr key={row.label} className="hover:bg-gray-50">
-                                <td className="py-2 px-4 font-medium text-gray-700">{row.label}</td>
-                                <td className="py-2 px-4 text-right font-mono">{row.fmt(row.a)}</td>
-                                <td className="py-2 px-4 text-right font-mono">{row.fmt(row.b)}</td>
-                                <td className={`py-2 px-4 text-right font-mono flex items-center justify-end gap-1 ${
+                                <td className="py-2.5 px-4 font-medium text-gray-700">{row.label}</td>
+                                <td className="py-2.5 px-4 text-right font-mono">{row.fmt(row.a)}</td>
+                                <td className="py-2.5 px-4 text-right font-mono">{row.fmt(row.b)}</td>
+                                <td className={`py-2.5 px-4 text-right font-mono flex items-center justify-end gap-1 ${
                                   delta === 0 ? 'text-gray-400' : isBetter ? 'text-emerald-600' : 'text-red-600'
                                 }`}>
                                   {delta !== 0 && (isBetter ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
@@ -322,15 +299,47 @@ export default function ABTesting() {
                 </motion.div>
               )}
 
+              {/* Recommendation / Significance Card */}
+              {metricsA && metricsB && (metricsA.total_requests ?? 0) + (metricsB.total_requests ?? 0) > 0 && (
+                <motion.div {...slideIn(0.2)}>
+                  <div className={`flex items-center gap-4 px-5 py-3.5 rounded-xl border ${
+                    suggestedWinner
+                      ? 'bg-emerald-50/50 border-emerald-200/50'
+                      : 'bg-gray-50 border-gray-200/50'
+                  }`}>
+                    {suggestedWinner ? (
+                      <>
+                        <div className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center">
+                          <Trophy className="w-4 h-4 text-emerald-600" />
+                        </div>
+                        <div className="flex-1">
+                          <p className="text-sm font-semibold text-emerald-800">
+                            Variant {suggestedWinner.toUpperCase()} is leading
+                          </p>
+                          <p className="text-xs text-emerald-600/70">
+                            Higher success rate{suggestedWinner === 'b' && bLatency <= aLatency ? ' and lower latency' : ''}
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="w-8 h-8 rounded-lg bg-gray-100 flex items-center justify-center">
+                          <GitMerge className="w-4 h-4 text-gray-500" />
+                        </div>
+                        <div className="flex-1">
+                          <p className="text-sm font-semibold text-gray-700">No clear winner yet</p>
+                          <p className="text-xs text-gray-500">Continue collecting data for a decisive result</p>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+
               {/* Stop button */}
               {detail.status === 'running' && (
-                <motion.div {...slideIn(0.2)}>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    icon={<Square className="w-3.5 h-3.5" />}
-                    onClick={() => setShowConfirmStop(detail)}
-                  >
+                <motion.div {...slideIn(0.25)}>
+                  <Button variant="danger" size="sm" icon={<Square className="w-3.5 h-3.5" />} onClick={() => setShowConfirmStop(detail)}>
                     Stop Test
                   </Button>
                 </motion.div>
@@ -351,13 +360,7 @@ export default function ABTesting() {
             ) : (
               <div className="space-y-2 max-h-36 overflow-y-auto">
                 {registryModels.filter((m) => m.stage === 'production' || m.stage === 'staging').map((model) => (
-                  <button
-                    key={model.id}
-                    onClick={() => setModelAId(model.id)}
-                    className={`w-full text-left px-4 py-3 rounded-xl border-2 transition-all ${
-                      modelAId === model.id ? 'border-brand-500 bg-brand-50' : 'border-gray-200 hover:border-gray-300'
-                    }`}
-                  >
+                  <button key={model.id} onClick={() => setModelAId(model.id)} className={`w-full text-left px-4 py-3 rounded-xl border-2 transition-all ${modelAId === model.id ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-gray-300'}`}>
                     <span className="text-sm font-medium text-gray-900">{model.name}</span>
                     <span className="text-xs text-gray-400 ml-2">v{model.version} &middot; {model.stage}</span>
                   </button>
@@ -369,13 +372,7 @@ export default function ABTesting() {
             <label className="block text-[13px] font-semibold text-gray-700 mb-2">Model B (Challenger)</label>
             <div className="space-y-2 max-h-36 overflow-y-auto">
               {registryModels.filter((m) => m.id !== modelAId && (m.stage === 'production' || m.stage === 'staging')).map((model) => (
-                <button
-                  key={model.id}
-                  onClick={() => setModelBId(model.id)}
-                  className={`w-full text-left px-4 py-3 rounded-xl border-2 transition-all ${
-                    modelBId === model.id ? 'border-brand-500 bg-brand-50' : 'border-gray-200 hover:border-gray-300'
-                  }`}
-                >
+                <button key={model.id} onClick={() => setModelBId(model.id)} className={`w-full text-left px-4 py-3 rounded-xl border-2 transition-all ${modelBId === model.id ? 'border-violet-500 bg-violet-50' : 'border-gray-200 hover:border-gray-300'}`}>
                   <span className="text-sm font-medium text-gray-900">{model.name}</span>
                   <span className="text-xs text-gray-400 ml-2">v{model.version} &middot; {model.stage}</span>
                 </button>
@@ -383,14 +380,9 @@ export default function ABTesting() {
             </div>
           </div>
           <div>
-            <label className="block text-[13px] font-semibold text-gray-700 mb-2">
-              Traffic to Variant B: {trafficSplit}%
-            </label>
+            <label className="block text-[13px] font-semibold text-gray-700 mb-2">Traffic to Variant B: {trafficSplit}%</label>
             <input type="range" min="5" max="95" step="5" value={trafficSplit} onChange={(e) => setTrafficSplit(Number(e.target.value))} className="w-full accent-brand-500" />
-            <div className="flex justify-between text-xs text-gray-400 mt-1">
-              <span>A: {100 - trafficSplit}%</span>
-              <span>B: {trafficSplit}%</span>
-            </div>
+            <div className="flex justify-between text-xs text-gray-400 mt-1"><span>A: {100 - trafficSplit}%</span><span>B: {trafficSplit}%</span></div>
           </div>
           <Button onClick={handleCreate} className="w-full" loading={createTest.isPending} disabled={!name.trim() || !modelAId || !modelBId} icon={<GitMerge className="w-4 h-4" />}>
             Create Test
@@ -401,7 +393,7 @@ export default function ABTesting() {
       {/* Confirm Stop */}
       <Modal open={!!showConfirmStop} onClose={() => setShowConfirmStop(null)} title="Stop A/B Test" size="sm">
         <div className="space-y-6 pt-1">
-          <div className="flex items-start gap-3.5 p-4 bg-red-50 rounded-xl border border-red-200">
+          <div className="flex items-start gap-3.5 p-4 bg-red-50 rounded-xl border border-red-200/50">
             <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
             <p className="text-[14px] text-red-700">This will stop the test and freeze all metrics.</p>
           </div>
@@ -415,11 +407,9 @@ export default function ABTesting() {
       {/* Confirm Promote */}
       <Modal open={!!showConfirmPromote} onClose={() => setShowConfirmPromote(null)} title="Promote Winner" size="sm">
         <div className="space-y-6 pt-1">
-          <div className="flex items-start gap-3.5 p-4 bg-amber-50 rounded-xl border border-amber-200">
+          <div className="flex items-start gap-3.5 p-4 bg-amber-50 rounded-xl border border-amber-200/50">
             <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-            <p className="text-[14px] text-amber-700">
-              Variant {showConfirmPromote?.winner?.toUpperCase()} will be promoted to production.
-            </p>
+            <p className="text-[14px] text-amber-700">Variant {showConfirmPromote?.winner?.toUpperCase()} will be promoted to production.</p>
           </div>
           <div className="flex gap-3">
             <Button variant="ghost" className="flex-1" onClick={() => setShowConfirmPromote(null)}>Cancel</Button>

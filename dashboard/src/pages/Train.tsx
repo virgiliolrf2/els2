@@ -28,7 +28,7 @@ export default function Train() {
   const createJob = useCreateJob()
   const estimate = useEstimateCost()
 
-  // Auto-estimate when reaching step 3
+  // Auto-estimate when reaching step 3 or config changes on that step
   useEffect(() => {
     if (step === 2 && model && dataset) {
       estimate.mutate({
@@ -42,26 +42,32 @@ export default function Train() {
         lora_r: config.lora_r,
       })
     }
-  }, [step])
+  }, [step, model, dataset, config.training_method, config.epochs, config.max_steps, config.batch_size, config.learning_rate, config.lora_r]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const canNext = step === 0 ? !!model : step === 1 ? !!dataset : true
 
   const handleTrain = async () => {
-    const result = await createJob.mutateAsync({
-      model_id: model,
-      dataset,
-      training_method: config.training_method,
-      epochs: config.epochs || undefined,
-      max_steps: config.max_steps || undefined,
-      batch_size: config.batch_size || undefined,
-      learning_rate: parseFloat(config.learning_rate),
-      lora_r: config.lora_r,
-      lora_alpha: config.lora_alpha,
-      scheduler: config.scheduler,
-    })
-    // Small delay for the success animation
-    await new Promise((r) => setTimeout(r, 1500))
-    navigate(`/jobs/${result.job_id}`)
+    try {
+      const result = await createJob.mutateAsync({
+        model_id: model,
+        dataset,
+        training_method: config.training_method,
+        epochs: config.epochs || undefined,
+        max_steps: config.max_steps || undefined,
+        batch_size: config.batch_size || undefined,
+        learning_rate: parseFloat(config.learning_rate),
+        lora_r: config.lora_r,
+        lora_alpha: config.lora_alpha,
+        scheduler: config.scheduler,
+      })
+      // Small delay for the success animation
+      await new Promise((r) => setTimeout(r, 1500))
+      const jobId = result.job_id ?? (result as unknown as Record<string, unknown>).id
+      if (jobId) navigate(`/jobs/${jobId}`)
+      else navigate('/jobs')
+    } catch {
+      // Error state handled by createJob.isError in the UI
+    }
   }
 
   return (
@@ -78,9 +84,9 @@ export default function Train() {
                 if (i < step) setStep(i)
               }}
               className={`
-                flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-colors
+                flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200
                 ${i === step
-                  ? 'bg-brand-500 text-white'
+                  ? 'bg-brand-gradient text-white shadow-brand-sm'
                   : i < step
                   ? 'bg-brand-100 text-brand-700 cursor-pointer hover:bg-brand-200'
                   : 'bg-gray-100 text-gray-400'
@@ -92,14 +98,17 @@ export default function Train() {
               <span className="sm:hidden">{i + 1}</span>
             </button>
             {i < STEPS.length - 1 && (
-              <div className={`w-8 h-0.5 rounded ${i < step ? 'bg-brand-300' : 'bg-gray-200'}`} />
+              <div className={`w-8 h-0.5 rounded ${i < step ? 'bg-brand-gradient' : 'bg-gray-200'}`} />
             )}
           </div>
         ))}
       </div>
 
       {/* Step content */}
-      <Card padding="lg" className="max-w-3xl mx-auto">
+      <Card padding="lg" className="max-w-3xl mx-auto relative overflow-hidden">
+        {/* Subtle gradient line at top */}
+        <div className="absolute top-0 left-0 right-0 h-[2px] bg-brand-gradient" />
+
         <AnimatePresence mode="wait">
           {step === 0 && (
             <motion.div
@@ -109,7 +118,7 @@ export default function Train() {
               exit={{ opacity: 0, x: -20 }}
               transition={{ duration: 0.2 }}
             >
-              <h2 className="text-lg font-semibold text-gray-900 mb-1">Select a base model</h2>
+              <h2 className="text-lg font-display font-semibold text-gray-900 mb-1">Select a base model</h2>
               <p className="text-sm text-gray-500 mb-6">Browse popular models or use any model ID for fine-tuning or pre-training from scratch</p>
               <ModelPicker value={model} onChange={setModel} />
             </motion.div>
@@ -123,7 +132,7 @@ export default function Train() {
               exit={{ opacity: 0, x: -20 }}
               transition={{ duration: 0.2 }}
             >
-              <h2 className="text-lg font-semibold text-gray-900 mb-1">Choose your dataset</h2>
+              <h2 className="text-lg font-display font-semibold text-gray-900 mb-1">Choose your dataset</h2>
               <p className="text-sm text-gray-500 mb-6">Use a HuggingFace dataset, upload your own, or pick from your library</p>
               <DatasetPicker value={dataset} onChange={setDataset} />
             </motion.div>
@@ -138,26 +147,26 @@ export default function Train() {
               transition={{ duration: 0.2 }}
               className="space-y-6"
             >
-              <h2 className="text-lg font-semibold text-gray-900 mb-1">Review & Launch</h2>
+              <h2 className="text-lg font-display font-semibold text-gray-900 mb-1">Review & Launch</h2>
 
               {/* Summary */}
               <div className="grid grid-cols-2 gap-4">
-                <div className="p-4 bg-gray-50 rounded-xl">
+                <div className="p-4 bg-gray-50 rounded-xl border border-gray-100">
                   <p className="text-xs text-gray-500 mb-1">Model</p>
-                  <p className="text-sm font-semibold text-gray-900 truncate">{model}</p>
+                  <p className="text-sm font-semibold text-gray-900 font-mono truncate">{model}</p>
                 </div>
-                <div className="p-4 bg-gray-50 rounded-xl">
+                <div className="p-4 bg-gray-50 rounded-xl border border-gray-100">
                   <p className="text-xs text-gray-500 mb-1">Dataset</p>
-                  <p className="text-sm font-semibold text-gray-900 truncate">{dataset}</p>
+                  <p className="text-sm font-semibold text-gray-900 font-mono truncate">{dataset}</p>
                 </div>
               </div>
 
               {/* GPU compatibility */}
-              <div className="flex items-center gap-3 p-4 bg-emerald-50 rounded-xl border border-emerald-200">
+              <div className="flex items-center gap-3 p-4 bg-emerald-50 rounded-xl border border-emerald-200/50">
                 <Check className="w-5 h-5 text-emerald-500 shrink-0" />
                 <div>
-                  <p className="text-sm font-medium text-emerald-700">RTX 5070 — Compatible</p>
-                  <p className="text-xs text-emerald-600">4-bit quantization enabled automatically</p>
+                  <p className="text-sm font-medium text-emerald-700">Compatible with network GPUs</p>
+                  <p className="text-xs text-emerald-600">{config.training_method === 'lora' ? 'LoRA — memory efficient' : 'Full precision'} training selected</p>
                 </div>
               </div>
 
@@ -174,9 +183,9 @@ export default function Train() {
 
               {/* Error */}
               {createJob.isError && (
-                <div className="flex items-center gap-3 p-4 bg-red-50 rounded-xl border border-red-200">
+                <div className="flex items-center gap-3 p-4 bg-red-50 rounded-xl border border-red-200/50">
                   <AlertTriangle className="w-5 h-5 text-red-500 shrink-0" />
-                  <p className="text-sm text-red-700">{createJob.error.message}</p>
+                  <p className="text-sm text-red-700">{createJob.error?.message || 'An error occurred'}</p>
                 </div>
               )}
 

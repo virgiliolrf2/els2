@@ -24,8 +24,60 @@
 }
 
 @layer components {
+  /* Screen reader only */
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+
   .glass {
     @apply bg-white/70 backdrop-blur-xl border border-white/20;
+  }
+
+  /* Brand gradient text */
+  .text-gradient {
+    @apply bg-clip-text text-transparent bg-brand-gradient;
+  }
+
+  /* Brand gradient border (pseudo-element technique) */
+  .border-gradient {
+    position: relative;
+    border: 1px solid transparent;
+    background-clip: padding-box;
+  }
+  .border-gradient::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(135deg, #10b981, #06b6d4);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  /* Swarm background pattern — subtle node grid */
+  .bg-swarm {
+    background-image:
+      radial-gradient(circle at 1px 1px, rgb(16 185 129 / 0.07) 1px, transparent 0);
+    background-size: 40px 40px;
+  }
+
+  /* Mesh ambient glow behind main content */
+  .bg-mesh {
+    background-image:
+      radial-gradient(at 20% 80%, rgb(16 185 129 / 0.08) 0%, transparent 50%),
+      radial-gradient(at 80% 20%, rgb(6 182 212 / 0.06) 0%, transparent 50%);
   }
 }
 
@@ -37,33 +89,41 @@ html.dark {
   color-scheme: dark;
 }
 
+/* Smooth dark mode transition */
+html {
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+html body {
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
 /* ── Body ── */
 html.dark body {
-  background-color: #0c0d14;
+  background-color: #0a0b10;
   color: #e5e7eb;
 }
 
 /* ── Surfaces ── */
 html.dark .bg-white {
-  background-color: #16171f;
+  background-color: #12131a;
 }
 html.dark .bg-white\/70 {
-  background-color: rgba(22, 23, 31, 0.8);
+  background-color: rgba(18, 19, 26, 0.8);
 }
 html.dark .bg-white\/80 {
-  background-color: rgba(22, 23, 31, 0.85);
+  background-color: rgba(18, 19, 26, 0.85);
 }
 html.dark .bg-gray-50 {
-  background-color: #111219;
+  background-color: #0e0f16;
 }
 html.dark .bg-gray-50\/50 {
-  background-color: rgba(17, 18, 25, 0.5);
+  background-color: rgba(14, 15, 22, 0.5);
 }
 html.dark .bg-gray-50\/80 {
-  background-color: rgba(17, 18, 25, 0.8);
+  background-color: rgba(14, 15, 22, 0.8);
 }
 html.dark .bg-gray-100 {
-  background-color: #1e1f2a;
+  background-color: #1c1d27;
 }
 html.dark .bg-gray-200 {
   background-color: #2a2c38;
@@ -86,7 +146,7 @@ html.dark .text-gray-500 {
   color: #7c8293;
 }
 html.dark .text-gray-400 {
-  color: #5e6373;
+  color: #8b92a5;
 }
 html.dark .text-gray-300 {
   color: #4b5563;
@@ -94,10 +154,10 @@ html.dark .text-gray-300 {
 
 /* ── Borders ── */
 html.dark .border-gray-50 {
-  border-color: #1a1b25;
+  border-color: #16171f;
 }
 html.dark .border-gray-100 {
-  border-color: #22232e;
+  border-color: #1c1d27;
 }
 html.dark .border-gray-200 {
   border-color: #2a2c38;
@@ -109,9 +169,9 @@ html.dark .border-white\/20 {
   border-color: rgba(255, 255, 255, 0.06);
 }
 
-/* ── Glass ── */
+/* ── Glass (dark) ── */
 html.dark .glass {
-  background-color: rgba(22, 23, 31, 0.8);
+  background-color: rgba(18, 19, 26, 0.75);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
   border-color: rgba(255, 255, 255, 0.06);
@@ -121,7 +181,7 @@ html.dark .glass {
 html.dark select,
 html.dark input:not([type='checkbox']):not([type='radio']):not([type='range']),
 html.dark textarea {
-  background-color: #16171f;
+  background-color: #12131a;
   border-color: #2a2c38;
   color: #e5e7eb;
 }
@@ -131,19 +191,19 @@ html.dark textarea:focus {
   border-color: transparent;
 }
 html.dark select option {
-  background-color: #16171f;
+  background-color: #12131a;
   color: #e5e7eb;
 }
 
 /* ── Hover states ── */
 html.dark .hover\:bg-gray-100:hover {
-  background-color: #22232e;
+  background-color: #1c1d27;
 }
 html.dark .hover\:bg-gray-200:hover {
   background-color: #2a2c38;
 }
 html.dark .hover\:bg-gray-50:hover {
-  background-color: #1a1b25;
+  background-color: #16171f;
 }
 html.dark .hover\:text-gray-900:hover {
   color: #f3f4f6;
@@ -152,7 +212,10 @@ html.dark .hover\:text-gray-700:hover {
   color: #d1d5db;
 }
 html.dark .hover\:text-gray-600:hover {
-  color: #9ca3af;
+  color: #d1d5db;
+}
+html.dark .hover\:bg-gray-50\/50:hover {
+  background-color: rgba(28, 29, 39, 0.5);
 }
 html.dark .hover\:border-gray-300:hover {
   border-color: #374151;
@@ -168,27 +231,30 @@ html.dark .shadow-elevated {
 }
 
 /* ── Scrollbar (dark) ── */
+html.dark ::-webkit-scrollbar-track {
+  background: #0a0b10;
+}
 html.dark ::-webkit-scrollbar-thumb {
-  background-color: #374151;
+  background-color: #2a2c38;
 }
 html.dark ::-webkit-scrollbar-thumb:hover {
-  background-color: #4b5563;
+  background-color: #374151;
 }
 
 /* ── Modal backdrop ── */
 html.dark .bg-black\/20 {
-  background-color: rgba(0, 0, 0, 0.55);
+  background-color: rgba(0, 0, 0, 0.6);
 }
 
 /* ── Brand tints ── */
 html.dark .bg-brand-50 {
-  background-color: rgba(5, 150, 105, 0.1);
+  background-color: rgba(16, 185, 129, 0.08);
 }
 html.dark .bg-brand-50\/50 {
-  background-color: rgba(5, 150, 105, 0.06);
+  background-color: rgba(16, 185, 129, 0.05);
 }
 html.dark .bg-brand-100 {
-  background-color: rgba(5, 150, 105, 0.15);
+  background-color: rgba(16, 185, 129, 0.12);
 }
 
 /* ── Colored tint backgrounds ── */
@@ -204,6 +270,20 @@ html.dark .bg-blue-50 {
 html.dark .bg-emerald-50 {
   background-color: rgba(16, 185, 129, 0.1);
 }
+html.dark .bg-cyan-50 {
+  background-color: rgba(6, 182, 212, 0.1);
+}
+
+/* ── Colored tint text (dark) ── */
+html.dark .text-amber-600 {
+  color: #fbbf24;
+}
+html.dark .text-amber-800 {
+  color: #fcd34d;
+}
+html.dark .text-amber-900 {
+  color: #fde68a;
+}
 
 /* ── Colored tint borders ── */
 html.dark .border-red-100 {
@@ -212,8 +292,27 @@ html.dark .border-red-100 {
 html.dark .border-amber-100 {
   border-color: rgba(245, 158, 11, 0.15);
 }
+html.dark .border-amber-200 {
+  border-color: rgba(245, 158, 11, 0.2);
+}
+html.dark .border-amber-200\/60 {
+  border-color: rgba(245, 158, 11, 0.15);
+}
 html.dark .border-blue-100 {
   border-color: rgba(59, 130, 246, 0.15);
+}
+html.dark .border-emerald-200 {
+  border-color: rgba(16, 185, 129, 0.2);
+}
+
+/* ── Amber banner (API key created) ── */
+html.dark .bg-amber-100\/50 {
+  background-color: rgba(245, 158, 11, 0.08);
+}
+html.dark .dark-amber-banner code {
+  background-color: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
 }
 
 /* ── Colored hover tints ── */
@@ -227,15 +326,18 @@ html.dark .hover\:bg-blue-50:hover {
   background-color: rgba(59, 130, 246, 0.15);
 }
 html.dark .hover\:bg-brand-50:hover {
-  background-color: rgba(5, 150, 105, 0.15);
+  background-color: rgba(16, 185, 129, 0.12);
 }
 
 /* ── Dividers ── */
 html.dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]) {
-  border-color: #22232e;
+  border-color: #1c1d27;
 }
 
 /* ── Ring ── */
+html.dark .ring-white {
+  --tw-ring-color: #12131a;
+}
 html.dark .ring-brand-500 {
   --tw-ring-color: #10b981;
 }
@@ -245,5 +347,24 @@ html.dark .from-gray-700 {
   --tw-gradient-from: #2a2c38;
 }
 html.dark .to-gray-900 {
-  --tw-gradient-to: #16171f;
+  --tw-gradient-to: #12131a;
+}
+
+/* ── Swarm dots in dark mode ── */
+html.dark .bg-swarm {
+  background-image:
+    radial-gradient(circle at 1px 1px, rgb(16 185 129 / 0.04) 1px, transparent 0);
+}
+
+/* ═══════════════════════════════════════
+   Reduced Motion
+   ═══════════════════════════════════════ */
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
