@@ -13,7 +13,7 @@ Quick Start:
         epochs   = 3,
     )
 
-    job.stream()                         # live metrics in terminal
+    job.stream()                         # live metrics in terminal (SSE)
     job.download("./llama3-finetuned")   # download trained model
 
 Pre-Training:
@@ -35,11 +35,14 @@ import io
 import json
 import os
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from typing import List, Optional
 
 import requests
+from urllib3.util.retry import Retry
+from requests.adapters import HTTPAdapter
 
 
 # ==================== EXCEPTIONS ====================
@@ -62,6 +65,18 @@ class ModelTooLargeError(ElysiumError):
 
 class JobError(ElysiumError):
     """Raised when a job operation fails."""
+
+
+class NotFoundError(ElysiumError):
+    """Raised when the requested resource is not found (404)."""
+
+
+class RateLimitError(ElysiumError):
+    """Raised on 429 Too Many Requests. Check retry_after attribute."""
+
+    def __init__(self, message: str, retry_after: Optional[float] = None):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 # ==================== CONFIG DATACLASSES ====================
@@ -169,6 +184,29 @@ class PreTrainingConfig:
     min_doc_length: int = 64
     dedup: bool = True
     seed: int = 42
+
+
+@dataclass
+class ExportConfig:
+    """
+    Post-training export configuration.
+
+    Attributes:
+        safetensors: Always export SafeTensors (default True).
+        gguf:        Export GGUF format for llama.cpp inference.
+        gguf_quant:  GGUF quantization methods (e.g. ["q4_k_m", "q5_k_m"]).
+        push_to_hub: Auto-push to HuggingFace Hub after export.
+        hub_repo:    HuggingFace repo ID (e.g. "username/model-name").
+        hub_token:   HuggingFace API token (falls back to HF_TOKEN env var).
+        hub_private: Make the HF Hub repo private.
+    """
+    safetensors: bool = True
+    gguf: bool = False
+    gguf_quant: List[str] = field(default_factory=lambda: ["q4_k_m"])
+    push_to_hub: bool = False
+    hub_repo: Optional[str] = None
+    hub_token: Optional[str] = None
+    hub_private: bool = False
 
 
 # ==================== TERMINAL REPORTER ====================
@@ -313,17 +351,23 @@ class Job:
         self._data  = data
         return self
 
-    def stream(self, interval: int = 3) -> None:
+    def stream(self, interval: int = 3, use_sse: bool = True) -> None:
         """
         Stream live training metrics to the terminal with a rich progress display.
         Blocks until the job reaches a terminal state.
 
         Args:
-            interval: Polling interval in seconds.
+            interval: Polling interval in seconds (used when SSE is unavailable).
+            use_sse:  If True, prefer SSE streaming; falls back to polling on failure.
         """
         reporter = TerminalReporter()
         reporter.start(self)
-        for event in self._client.stream_progress(self.id, interval=interval):
+        source = (
+            self._client.stream_progress_sse(self.id)
+            if use_sse
+            else self._client.stream_progress(self.id, interval=interval)
+        )
+        for event in source:
             self.status = event.get('status', self.status)
             reporter.update(event)
         reporter.finish(self)
@@ -355,17 +399,20 @@ class Job:
         self.status = 'CANCELLED'
         return result
 
-    def download(self, output_path: str = ".") -> str:
+    def download(self, output_path: str = ".", progress_callback=None) -> str:
         """
         Download trained model files to a local directory.
 
         Args:
-            output_path: Directory to extract/save model files.
+            output_path:       Directory to extract/save model files.
+            progress_callback: Optional callback(downloaded_bytes, total_bytes).
 
         Returns:
             Path to the output directory.
         """
-        return self._client.download_model(self.id, output_path)
+        return self._client.download_model(
+            self.id, output_path, progress_callback=progress_callback,
+        )
 
     def metrics(self) -> dict:
         """
@@ -375,6 +422,33 @@ class Job:
             dict with a "metrics" list of per-step dicts.
         """
         return self._client.get_metrics(self.id)
+
+    def logs(self, level: str = None, limit: int = 200) -> list:
+        """
+        Get training logs for this job.
+
+        Args:
+            level: Filter by log level (INFO, WARNING, ERROR).
+            limit: Max number of log entries.
+
+        Returns:
+            List of log entry dicts.
+        """
+        data = self._client.get_job_logs(self.id, level=level, limit=limit)
+        return data.get('logs', data if isinstance(data, list) else [])
+
+    def register(self, name: str, **kwargs) -> dict:
+        """
+        Register the trained model in the model registry.
+
+        Args:
+            name:   Display name for the model in the registry.
+            **kwargs: Additional args forwarded to client.register_model().
+
+        Returns:
+            dict with the registered model info.
+        """
+        return self._client.register_model(name=name, job_id=self.id, **kwargs)
 
     def __repr__(self) -> str:
         return f"<Job id={self.id!r} status={self.status!r} model={self.model!r}>"
@@ -387,13 +461,14 @@ class Client:
     Elysium API client for programmatic access.
 
     Args:
-        api_key:  API key (elk_...). Falls back to ELYSIUM_API_KEY env var.
-        base_url: Master server URL. Falls back to ELYSIUM_MASTER_URL env var
-                  or http://127.0.0.1:5000.
-        timeout:  Default request timeout in seconds.
+        api_key:     API key (elk_...). Falls back to ELYSIUM_API_KEY env var.
+        base_url:    Master server URL. Falls back to ELYSIUM_MASTER_URL env var
+                     or http://127.0.0.1:5000.
+        timeout:     Default request timeout in seconds.
+        max_retries: Number of automatic retries on transient failures (429/5xx).
     """
 
-    def __init__(self, api_key=None, base_url=None, timeout=30):
+    def __init__(self, api_key=None, base_url=None, timeout=30, max_retries=3):
         self.api_key  = api_key or os.environ.get("ELYSIUM_API_KEY", "")
         self.base_url = (
             base_url or os.environ.get("ELYSIUM_MASTER_URL", "http://127.0.0.1:5000")
@@ -403,6 +478,17 @@ class Client:
         if self.api_key:
             self._session.headers['X-API-Key']     = self.api_key
             self._session.headers['Authorization'] = f'Bearer {self.api_key}'
+
+        # Retry adapter for transient failures
+        retry = Retry(
+            total=max_retries,
+            backoff_factor=0.5,  # 0.5s, 1s, 2s
+            status_forcelist=[429, 500, 502, 503, 504],
+            raise_on_status=False,
+        )
+        adapter = HTTPAdapter(max_retries=retry)
+        self._session.mount('http://', adapter)
+        self._session.mount('https://', adapter)
 
     def _request(self, method, path, **kwargs):
         """Make an authenticated request to the Elysium API."""
@@ -431,6 +517,24 @@ class Client:
             if 'Model too large' in err_msg:
                 raise ModelTooLargeError(detail.get('message', err_msg))
             raise ElysiumError(f"API error 403: {err_msg}")
+        if resp.status_code == 404:
+            try:
+                detail = resp.json().get('error', resp.text)
+            except Exception:
+                detail = resp.text
+            raise NotFoundError(f"Not found: {path} — {detail}")
+        if resp.status_code == 429:
+            retry_after = None
+            ra = resp.headers.get('Retry-After')
+            if ra:
+                try:
+                    retry_after = float(ra)
+                except ValueError:
+                    pass
+            raise RateLimitError(
+                f"Rate limited on {path}. Retry-After: {ra or 'unknown'}",
+                retry_after=retry_after,
+            )
         if resp.status_code >= 400:
             try:
                 detail = resp.json().get('error', resp.text)
@@ -451,6 +555,29 @@ class Client:
             subscription, and plan_limits.
         """
         return self._request('GET', '/api/v1/account')
+
+    # ── Billing & Usage ──────────────────────────────────────────────────────
+
+    def get_billing_overview(self) -> dict:
+        """Get billing overview including plan, balance, payment method, and recent charges."""
+        return self._request('GET', '/api/client/billing/overview')
+
+    def get_transactions(self, limit: int = 50) -> dict:
+        """Get billing transaction history."""
+        return self._request('GET', '/api/client/billing/transactions', params={'limit': limit})
+
+    def get_spending_limit(self) -> dict:
+        """Get current monthly spending limit."""
+        return self._request('GET', '/api/client/billing/spending-limit')
+
+    def set_spending_limit(self, limit: float) -> dict:
+        """
+        Set monthly spending limit.
+
+        Args:
+            limit: Maximum monthly spend in USD.
+        """
+        return self._request('POST', '/api/client/billing/spending-limit', json={'limit': limit})
 
     # ── Cost Estimation ───────────────────────────────────────────────────────
 
@@ -480,6 +607,7 @@ class Client:
         lora: Optional[LoRAConfig] = None,
         scheduler: Optional[SchedulerConfig] = None,
         pretrain: Optional[PreTrainingConfig] = None,
+        export: Optional[ExportConfig] = None,
         **kwargs,
     ) -> Job:
         """
@@ -548,6 +676,18 @@ class Client:
             kwargs['seed']            = pretrain.seed
             if pretrain.eval_dataset_id:
                 kwargs['eval_dataset_id'] = pretrain.eval_dataset_id
+
+        # Resolve ExportConfig → kwargs
+        if isinstance(export, ExportConfig):
+            kwargs['export'] = {
+                'safetensors': export.safetensors,
+                'gguf': export.gguf,
+                'gguf_quant': export.gguf_quant,
+                'push_to_hub': export.push_to_hub,
+                'hub_repo': export.hub_repo,
+                'hub_token': export.hub_token,
+                'hub_private': export.hub_private,
+            }
 
         result = self.launch(model_id=model_id, **kwargs)
         return Job(result, self)
@@ -667,13 +807,40 @@ class Client:
         """Get training metrics history for a job."""
         return self._request('GET', '/api/job/metrics', params={'job_id': job_id})
 
-    def download_model(self, job_id: str, output_path: str = ".") -> str:
+    # ── Job Logs ─────────────────────────────────────────────────────────────
+
+    def get_job_logs(self, job_id: str, level: str = None,
+                     limit: int = 200, offset: int = 0) -> dict:
+        """
+        Get training logs for a job.
+
+        Args:
+            job_id: The job ID.
+            level:  Filter by log level (INFO, WARNING, ERROR).
+            limit:  Max number of log entries to return.
+            offset: Number of entries to skip (for pagination).
+
+        Returns:
+            dict with 'logs' list of log entry dicts.
+        """
+        params = {'limit': limit, 'offset': offset}
+        if level:
+            params['level'] = level
+        return self._request('GET', f'/api/v1/jobs/{job_id}/logs', params=params)
+
+    # ── Download ─────────────────────────────────────────────────────────────
+
+    def download_model(self, job_id: str, output_path: str = ".",
+                       progress_callback=None, chunk_size: int = 1048576) -> str:
         """
         Download trained model files to a local directory.
 
         Args:
-            job_id:      The job ID.
-            output_path: Local directory to save/extract files.
+            job_id:            The job ID.
+            output_path:       Local directory to save/extract files.
+            progress_callback: Optional callback(downloaded_bytes, total_bytes).
+                               total_bytes may be None if server doesn't send Content-Length.
+            chunk_size:        Download chunk size in bytes (default 1 MB).
 
         Returns:
             Path to the output directory.
@@ -681,27 +848,56 @@ class Client:
         url  = f"{self.base_url}/api/v1/jobs/{job_id}/download"
         resp = self._session.get(url, timeout=300, stream=True)
 
+        if resp.status_code == 401:
+            raise AuthenticationError("Invalid or missing API key.")
         if resp.status_code == 403:
             raise ElysiumError("Not authorized to download this job's model.")
+        if resp.status_code == 404:
+            raise NotFoundError(f"Model not found for job {job_id}.")
         if resp.status_code != 200:
             raise JobError(f"Download failed: {resp.status_code}")
 
         os.makedirs(output_path, exist_ok=True)
 
+        total_bytes = None
+        cl = resp.headers.get('Content-Length')
+        if cl:
+            try:
+                total_bytes = int(cl)
+            except ValueError:
+                pass
+
         content_type = resp.headers.get('Content-Type', '')
         disposition  = resp.headers.get('Content-Disposition', '')
-        if 'zip' in content_type or disposition.endswith('.zip'):
-            import zipfile
-            zip_data = io.BytesIO(resp.content)
-            with zipfile.ZipFile(zip_data, 'r') as zf:
-                zf.extractall(output_path)
-            print(f"Model extracted to {output_path}")
-        else:
-            filepath = os.path.join(output_path, f"model_{job_id}.bin")
-            with open(filepath, 'wb') as f:
-                for chunk in resp.iter_content(chunk_size=8192):
-                    f.write(chunk)
-            print(f"Model saved to {filepath}")
+        is_zip = 'zip' in content_type or disposition.endswith('.zip')
+
+        # Stream to temp file first (avoid loading entire zip in memory)
+        tmp_fd, tmp_path = tempfile.mkstemp(
+            suffix='.zip' if is_zip else '.bin',
+            dir=output_path,
+        )
+        try:
+            downloaded = 0
+            with os.fdopen(tmp_fd, 'wb') as tmp_f:
+                for chunk in resp.iter_content(chunk_size=chunk_size):
+                    tmp_f.write(chunk)
+                    downloaded += len(chunk)
+                    if progress_callback:
+                        progress_callback(downloaded, total_bytes)
+
+            if is_zip:
+                import zipfile
+                with zipfile.ZipFile(tmp_path, 'r') as zf:
+                    zf.extractall(output_path)
+                print(f"Model extracted to {output_path}")
+            else:
+                final_path = os.path.join(output_path, f"model_{job_id}.bin")
+                os.replace(tmp_path, final_path)
+                tmp_path = None  # Don't delete in finally
+                print(f"Model saved to {final_path}")
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                os.remove(tmp_path)
 
         return output_path
 
@@ -724,6 +920,92 @@ class Client:
     def list_datasets(self) -> dict:
         """List uploaded datasets."""
         return self._request('GET', '/api/v1/datasets')
+
+    def delete_dataset(self, filename: str) -> dict:
+        """Delete an uploaded dataset."""
+        return self._request('DELETE', f'/api/v1/datasets/{filename}')
+
+    def get_dataset_stats(self, filename: str) -> dict:
+        """
+        Get detailed statistics for a dataset (row count, columns, size, etc.).
+
+        Args:
+            filename: Dataset filename as returned by list_datasets().
+        """
+        return self._request('GET', f'/api/v1/datasets/{filename}/stats')
+
+    def preview_dataset(self, filename: str, page: int = 1,
+                        page_size: int = 50, search: str = None) -> dict:
+        """
+        Get a paginated preview of dataset contents.
+
+        Args:
+            filename:  Dataset filename.
+            page:      Page number (1-based).
+            page_size: Number of rows per page.
+            search:    Optional text filter.
+        """
+        params = {'page': page, 'page_size': page_size}
+        if search:
+            params['search'] = search
+        return self._request('GET', f'/api/v1/datasets/{filename}/preview-paginated',
+                             params=params)
+
+    def rename_dataset(self, filename: str, new_name: str) -> dict:
+        """
+        Rename an uploaded dataset.
+
+        Args:
+            filename: Current dataset filename.
+            new_name: New filename.
+        """
+        return self._request('POST', f'/api/v1/datasets/{filename}/rename',
+                             json={'new_name': new_name})
+
+    def convert_dataset(self, filename: str, target_format: str) -> dict:
+        """
+        Convert a dataset to a different format (csv, jsonl, parquet).
+
+        Args:
+            filename:      Dataset filename.
+            target_format: Target format string.
+        """
+        return self._request('POST', f'/api/v1/datasets/{filename}/convert',
+                             json={'target_format': target_format})
+
+    def filter_dataset(self, filename: str, column: str, operator: str,
+                       value: str, save_as: str = None) -> dict:
+        """
+        Filter a dataset by column value and optionally save the result.
+
+        Args:
+            filename: Dataset filename.
+            column:   Column name to filter on.
+            operator: Filter operator (eq, neq, contains, gt, lt, etc.).
+            value:    Value to compare against.
+            save_as:  If set, save filtered result as a new dataset.
+        """
+        payload = {'column': column, 'operator': operator, 'value': value}
+        if save_as:
+            payload['save_as'] = save_as
+        return self._request('POST', f'/api/v1/datasets/{filename}/filter',
+                             json=payload)
+
+    def split_dataset(self, filename: str, train_ratio: float = 0.8,
+                      val_ratio: float = 0.1, seed: int = 42) -> dict:
+        """
+        Split a dataset into train/validation/test sets.
+
+        Args:
+            filename:    Dataset filename.
+            train_ratio: Fraction for training set (default 0.8).
+            val_ratio:   Fraction for validation set (default 0.1).
+                         Test set gets the remainder.
+            seed:        Random seed for reproducibility.
+        """
+        return self._request('POST', f'/api/v1/datasets/{filename}/split',
+                             json={'train_ratio': train_ratio,
+                                   'val_ratio': val_ratio, 'seed': seed})
 
     # ── API Keys ──────────────────────────────────────────────────────────────
 
@@ -748,11 +1030,20 @@ class Client:
             params={'unread_only': '1' if unread_only else '0'},
         )
 
+    def mark_notification_read(self, notification_id: str) -> dict:
+        """Mark a single notification as read."""
+        return self._request('POST', f'/api/notifications/{notification_id}/read')
+
+    def mark_all_notifications_read(self) -> dict:
+        """Mark all notifications as read."""
+        return self._request('POST', '/api/notifications/read-all')
+
     # ── Streaming ─────────────────────────────────────────────────────────────
 
     def stream_progress(self, job_id: str, interval: int = 3):
         """
         Generator that yields progress dicts until the job reaches a terminal state.
+        Uses polling. For real-time updates, prefer stream_progress_sse().
 
         Args:
             job_id:   The job ID to poll.
@@ -761,7 +1052,11 @@ class Client:
         Yields:
             dict with keys: status, progress, loss, step, lr, tokens_per_sec, job_id.
         """
+        _TERMINAL = ('COMPLETED', 'FAILED', 'CANCELLED', 'STOPPED')
         last_step = -1
+        consecutive_errors = 0
+        consecutive_conn_errors = 0
+
         while True:
             try:
                 data   = self.get_job(job_id)
@@ -778,18 +1073,458 @@ class Client:
                     'job_id':         job_id,
                 }
 
+                # Reset error counters on success
+                consecutive_errors = 0
+                consecutive_conn_errors = 0
+
                 if event['step'] != last_step:
                     yield event
                     last_step = event['step']
 
-                if status in ('COMPLETED', 'FAILED', 'CANCELLED', 'STOPPED'):
+                if status in _TERMINAL:
                     yield event
                     return
 
-            except Exception:
-                pass
+            except (AuthenticationError, KeyboardInterrupt):
+                raise
+            except (ConnectionError, requests.ConnectionError, requests.Timeout) as e:
+                consecutive_conn_errors += 1
+                if consecutive_conn_errors >= 10:
+                    raise ElysiumError(
+                        f"Lost connection to server after {consecutive_conn_errors} "
+                        f"consecutive failures: {e}"
+                    ) from e
+            except ElysiumError:
+                consecutive_errors += 1
+                if consecutive_errors >= 5:
+                    raise
 
             time.sleep(interval)
+
+    def stream_progress_sse(self, job_id: str):
+        """
+        Generator that yields progress dicts via Server-Sent Events (SSE).
+        Falls back to polling (stream_progress) if SSE connection fails.
+
+        Args:
+            job_id: The job ID to stream.
+
+        Yields:
+            dict with keys: type, status, progress, loss, step, lr, tokens_per_sec, job_id.
+        """
+        _TERMINAL = ('COMPLETED', 'FAILED', 'CANCELLED', 'STOPPED')
+        url = f"{self.base_url}/api/v1/jobs/{job_id}/stream"
+
+        try:
+            resp = self._session.get(url, stream=True, timeout=(10, 60))
+            if resp.status_code != 200:
+                # SSE not available, fall back to polling
+                yield from self.stream_progress(job_id)
+                return
+        except Exception:
+            yield from self.stream_progress(job_id)
+            return
+
+        try:
+            for line in resp.iter_lines(decode_unicode=True):
+                if line is None:
+                    continue
+                line = line.strip()
+                if not line or line.startswith(':'):
+                    continue  # skip empty lines and keepalive comments
+                if line.startswith('data: '):
+                    raw = line[6:]
+                    try:
+                        data = json.loads(raw)
+                    except json.JSONDecodeError:
+                        continue
+
+                    event = {
+                        'type':           data.get('type', 'update'),
+                        'status':         data.get('status', 'UNKNOWN'),
+                        'progress':       data.get('progress', 0),
+                        'loss':           data.get('current_loss') or data.get('loss'),
+                        'step':           data.get('step', 0),
+                        'lr':             data.get('current_lr') or data.get('lr'),
+                        'tokens_per_sec': data.get('tokens_per_sec'),
+                        'job_id':         job_id,
+                    }
+                    yield event
+
+                    if event['status'] in _TERMINAL:
+                        return
+        except (KeyboardInterrupt, AuthenticationError):
+            raise
+        except Exception:
+            # SSE stream broke, fall back to polling for the remainder
+            yield from self.stream_progress(job_id)
+
+    # ── Model Registry ───────────────────────────────────────────────────────
+
+    def list_models(self) -> list:
+        """List all models in the registry."""
+        data = self._request('GET', '/api/client/registry')
+        return data.get('models', data if isinstance(data, list) else [])
+
+    def get_model(self, model_id: int) -> dict:
+        """Get detailed information about a registered model."""
+        return self._request('GET', f'/api/client/registry/{model_id}')
+
+    def register_model(self, name: str, description: str = None,
+                       job_id: str = None, model_path: str = None,
+                       metrics: dict = None, tags: list = None,
+                       config: dict = None) -> dict:
+        """
+        Register a new model in the registry.
+
+        Args:
+            name:        Display name for the model.
+            description: Optional model description.
+            job_id:      Training job ID that produced this model.
+            model_path:  Path to model artifacts.
+            metrics:     Dict of evaluation metrics.
+            tags:        List of string tags for categorization.
+            config:      Model configuration dict.
+        """
+        payload = {'name': name}
+        if description is not None:
+            payload['description'] = description
+        if job_id is not None:
+            payload['job_id'] = job_id
+        if model_path is not None:
+            payload['model_path'] = model_path
+        if metrics is not None:
+            payload['metrics'] = metrics
+        if tags is not None:
+            payload['tags'] = tags
+        if config is not None:
+            payload['config'] = config
+        return self._request('POST', '/api/client/registry', json=payload)
+
+    def update_model(self, model_id: int, **kwargs) -> dict:
+        """
+        Update a registered model's metadata.
+
+        Args:
+            model_id: Registry model ID.
+            **kwargs: Fields to update (name, description, tags, config, metrics).
+        """
+        return self._request('PUT', f'/api/client/registry/{model_id}', json=kwargs)
+
+    def delete_model(self, model_id: int) -> dict:
+        """Delete a model from the registry."""
+        return self._request('DELETE', f'/api/client/registry/{model_id}')
+
+    def promote_model(self, model_id: int, stage: str) -> dict:
+        """
+        Promote a model to a lifecycle stage.
+
+        Args:
+            model_id: Registry model ID.
+            stage:    Target stage (e.g. "staging", "production", "archived").
+        """
+        return self._request('POST', f'/api/client/registry/{model_id}/promote',
+                             json={'stage': stage})
+
+    def deploy_model(self, model_id: int, endpoint_name: str = None,
+                     instance_type: str = None, **kwargs) -> dict:
+        """
+        Deploy a registered model to an inference endpoint.
+
+        Args:
+            model_id:      Registry model ID.
+            endpoint_name: Name for the deployment endpoint.
+            instance_type: Compute instance type.
+            **kwargs:      Additional deployment options.
+        """
+        payload = {**kwargs}
+        if endpoint_name is not None:
+            payload['endpoint_name'] = endpoint_name
+        if instance_type is not None:
+            payload['instance_type'] = instance_type
+        return self._request('POST', f'/api/client/registry/{model_id}/deploy',
+                             json=payload)
+
+    def compare_models(self, model_ids: list) -> dict:
+        """
+        Compare multiple models side-by-side.
+
+        Args:
+            model_ids: List of registry model IDs to compare.
+        """
+        return self._request('POST', '/api/client/registry/compare',
+                             json={'model_ids': model_ids})
+
+    def search_models(self, q: str = None, stage: str = None,
+                      tag: str = None) -> list:
+        """
+        Search models in the registry.
+
+        Args:
+            q:     Search query string.
+            stage: Filter by lifecycle stage.
+            tag:   Filter by tag.
+        """
+        params = {}
+        if q:
+            params['q'] = q
+        if stage:
+            params['stage'] = stage
+        if tag:
+            params['tag'] = tag
+        data = self._request('GET', '/api/client/registry/search', params=params)
+        return data.get('models', data if isinstance(data, list) else [])
+
+    def get_model_card(self, model_id: int) -> dict:
+        """Get the model card (documentation, metrics, usage info) for a registered model."""
+        return self._request('GET', f'/api/client/registry/{model_id}/card')
+
+    def get_model_versions(self, model_id: int) -> dict:
+        """Get version history for a registered model."""
+        return self._request('GET', f'/api/client/registry/{model_id}/versions')
+
+    # ── Experiments ──────────────────────────────────────────────────────────
+
+    def list_experiments(self) -> list:
+        """List all experiments."""
+        data = self._request('GET', '/api/client/experiments')
+        return data.get('experiments', data if isinstance(data, list) else [])
+
+    def get_experiment(self, experiment_id: int) -> dict:
+        """Get detailed information about an experiment."""
+        return self._request('GET', f'/api/client/experiments/{experiment_id}')
+
+    def create_experiment(self, name: str, description: str = None,
+                          tags: list = None, config: dict = None,
+                          job_id: str = None) -> dict:
+        """
+        Create a new experiment for tracking.
+
+        Args:
+            name:        Experiment name.
+            description: Optional description.
+            tags:        List of string tags.
+            config:      Experiment configuration dict.
+            job_id:      Associated training job ID.
+        """
+        payload = {'name': name}
+        if description is not None:
+            payload['description'] = description
+        if tags is not None:
+            payload['tags'] = tags
+        if config is not None:
+            payload['config'] = config
+        if job_id is not None:
+            payload['job_id'] = job_id
+        return self._request('POST', '/api/client/experiments', json=payload)
+
+    def update_experiment(self, experiment_id: int, **kwargs) -> dict:
+        """
+        Update an experiment's metadata.
+
+        Args:
+            experiment_id: Experiment ID.
+            **kwargs:      Fields to update (name, description, tags, config, status).
+        """
+        return self._request('PUT', f'/api/client/experiments/{experiment_id}',
+                             json=kwargs)
+
+    def log_experiment_metrics(self, experiment_id: int, step: int,
+                               metrics: dict) -> dict:
+        """
+        Log metrics for an experiment at a given step.
+
+        Args:
+            experiment_id: Experiment ID.
+            step:          Training step number.
+            metrics:       Dict of metric name → value (e.g. {"loss": 0.42, "acc": 0.91}).
+        """
+        return self._request('POST', f'/api/client/experiments/{experiment_id}/metrics',
+                             json={'step': step, 'metrics': metrics})
+
+    def compare_experiments(self, experiment_ids: list) -> dict:
+        """
+        Compare multiple experiments side-by-side.
+
+        Args:
+            experiment_ids: List of experiment IDs to compare.
+        """
+        return self._request('POST', '/api/client/experiments/compare',
+                             json={'experiment_ids': experiment_ids})
+
+    # ── Monitoring ───────────────────────────────────────────────────────────
+
+    def list_monitors(self) -> list:
+        """List all model monitors."""
+        data = self._request('GET', '/api/client/monitors')
+        return data.get('monitors', data if isinstance(data, list) else [])
+
+    def get_monitor(self, monitor_id: int) -> dict:
+        """Get detailed information about a monitor."""
+        return self._request('GET', f'/api/client/monitors/{monitor_id}')
+
+    def create_monitor(self, model_id: int, alert_threshold: float = None,
+                       check_interval: int = None, baseline: dict = None) -> dict:
+        """
+        Create a new model monitor for drift detection.
+
+        Args:
+            model_id:        Registry model ID to monitor.
+            alert_threshold: Drift threshold to trigger alerts (0.0–1.0).
+            check_interval:  Check interval in seconds.
+            baseline:        Baseline metrics dict for comparison.
+        """
+        payload = {'model_id': model_id}
+        if alert_threshold is not None:
+            payload['alert_threshold'] = alert_threshold
+        if check_interval is not None:
+            payload['check_interval'] = check_interval
+        if baseline is not None:
+            payload['baseline'] = baseline
+        return self._request('POST', '/api/client/monitors', json=payload)
+
+    def update_monitor(self, monitor_id: int, **kwargs) -> dict:
+        """
+        Update a monitor's configuration.
+
+        Args:
+            monitor_id: Monitor ID.
+            **kwargs:   Fields to update (alert_threshold, check_interval, baseline, enabled).
+        """
+        return self._request('PUT', f'/api/client/monitors/{monitor_id}', json=kwargs)
+
+    def list_alerts(self) -> list:
+        """List all monitoring alerts."""
+        data = self._request('GET', '/api/client/monitors/alerts')
+        return data.get('alerts', data if isinstance(data, list) else [])
+
+    def acknowledge_alert(self, alert_id: int) -> dict:
+        """Acknowledge a monitoring alert."""
+        return self._request('POST', f'/api/client/monitors/alerts/{alert_id}/ack')
+
+    # ── Webhooks ─────────────────────────────────────────────────────────────
+
+    def list_webhooks(self) -> list:
+        """List registered webhooks."""
+        data = self._request('GET', '/api/webhooks')
+        return data.get('webhooks', data if isinstance(data, list) else [])
+
+    def create_webhook(self, url: str, events: list) -> dict:
+        """
+        Register a new webhook.
+
+        Args:
+            url:    Webhook callback URL.
+            events: List of event types to subscribe to
+                    (e.g. ["job.completed", "job.failed"]).
+        """
+        return self._request('POST', '/api/webhooks', json={'url': url, 'events': events})
+
+    def delete_webhook(self, webhook_id: str) -> dict:
+        """Delete a webhook by ID."""
+        return self._request('DELETE', f'/api/webhooks/{webhook_id}')
+
+    # ── Pipelines ────────────────────────────────────────────────────────────
+
+    def list_pipeline_templates(self) -> list:
+        """List available pipeline templates."""
+        data = self._request('GET', '/api/client/pipelines/templates')
+        return data.get('templates', data if isinstance(data, list) else [])
+
+    def list_pipelines(self) -> list:
+        """List all pipelines."""
+        data = self._request('GET', '/api/client/pipelines')
+        return data.get('pipelines', data if isinstance(data, list) else [])
+
+    def get_pipeline(self, pipeline_id: int) -> dict:
+        """Get detailed information about a pipeline."""
+        return self._request('GET', f'/api/client/pipelines/{pipeline_id}')
+
+    def create_pipeline(self, name: str, template: str = None,
+                        description: str = None, steps: list = None,
+                        schedule: str = None) -> dict:
+        """
+        Create a new ML pipeline.
+
+        Args:
+            name:        Pipeline name.
+            template:    Template ID to base the pipeline on.
+            description: Optional description.
+            steps:       List of pipeline step dicts.
+            schedule:    Cron expression for scheduled execution.
+        """
+        payload = {'name': name}
+        if template is not None:
+            payload['template'] = template
+        if description is not None:
+            payload['description'] = description
+        if steps is not None:
+            payload['steps'] = steps
+        if schedule is not None:
+            payload['schedule'] = schedule
+        return self._request('POST', '/api/client/pipelines', json=payload)
+
+    def delete_pipeline(self, pipeline_id: int) -> dict:
+        """Delete a pipeline."""
+        return self._request('DELETE', f'/api/client/pipelines/{pipeline_id}')
+
+    def run_pipeline(self, pipeline_id: int) -> dict:
+        """Trigger a pipeline execution."""
+        return self._request('POST', f'/api/client/pipelines/{pipeline_id}/run')
+
+    # ── Inference ────────────────────────────────────────────────────────────
+
+    def infer(self, prompt: str, job_id: str = None, model: str = None,
+              system_prompt: str = None, max_tokens: int = None,
+              temperature: float = None, top_p: float = None) -> dict:
+        """
+        Run inference on a trained model.
+
+        Args:
+            prompt:        Input text prompt.
+            job_id:        Job ID of the trained model to use.
+            model:         Alternative: model name/path.
+            system_prompt: Optional system prompt for chat models.
+            max_tokens:    Maximum tokens to generate.
+            temperature:   Sampling temperature (0.0–2.0).
+            top_p:         Top-p (nucleus) sampling.
+
+        Returns:
+            dict with generated text and metadata.
+        """
+        payload = {'prompt': prompt}
+        if job_id is not None:
+            payload['job_id'] = job_id
+        if model is not None:
+            payload['model'] = model
+        if system_prompt is not None:
+            payload['system_prompt'] = system_prompt
+        if max_tokens is not None:
+            payload['max_tokens'] = max_tokens
+        if temperature is not None:
+            payload['temperature'] = temperature
+        if top_p is not None:
+            payload['top_p'] = top_p
+        return self._request('POST', '/api/inference', json=payload)
+
+    def classify(self, text: str, job_id: str = None, model: str = None) -> dict:
+        """
+        Run classification inference.
+
+        Args:
+            text:   Input text to classify.
+            job_id: Job ID of the trained model.
+            model:  Alternative: model name/path.
+
+        Returns:
+            dict with classification results (labels, scores).
+        """
+        payload = {'text': text}
+        if job_id is not None:
+            payload['job_id'] = job_id
+        if model is not None:
+            payload['model'] = model
+        return self._request('POST', '/api/inference/classify', json=payload)
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
@@ -819,14 +1554,16 @@ class Client:
 _global_client: Optional[Client] = None
 
 
-def configure(api_key: str = None, base_url: str = None, timeout: int = 30) -> Client:
+def configure(api_key: str = None, base_url: str = None, timeout: int = 30,
+              max_retries: int = 3) -> Client:
     """
     Configure the default module-level client.
 
     Args:
-        api_key:  API key (elk_...). Falls back to ELYSIUM_API_KEY env var.
-        base_url: Master server URL. Falls back to ELYSIUM_MASTER_URL env var.
-        timeout:  Default request timeout in seconds.
+        api_key:     API key (elk_...). Falls back to ELYSIUM_API_KEY env var.
+        base_url:    Master server URL. Falls back to ELYSIUM_MASTER_URL env var.
+        timeout:     Default request timeout in seconds.
+        max_retries: Number of automatic retries on transient failures.
 
     Returns:
         The configured Client instance.
@@ -837,7 +1574,10 @@ def configure(api_key: str = None, base_url: str = None, timeout: int = 30) -> C
         job = elysium.train(model_id="meta-llama/Meta-Llama-3-8B", dataset="...")
     """
     global _global_client
-    _global_client = Client(api_key=api_key, base_url=base_url, timeout=timeout)
+    _global_client = Client(
+        api_key=api_key, base_url=base_url,
+        timeout=timeout, max_retries=max_retries,
+    )
     return _global_client
 
 
@@ -847,6 +1587,7 @@ def train(
     lora: Optional[LoRAConfig] = None,
     scheduler: Optional[SchedulerConfig] = None,
     pretrain: Optional[PreTrainingConfig] = None,
+    export: Optional[ExportConfig] = None,
     **kwargs,
 ) -> Job:
     """
@@ -871,6 +1612,7 @@ def train(
     return _global_client.train(
         model_id=model_id, dataset=dataset,
         lora=lora, scheduler=scheduler, pretrain=pretrain,
+        export=export,
         **kwargs,
     )
 
