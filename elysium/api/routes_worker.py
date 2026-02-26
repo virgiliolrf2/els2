@@ -420,37 +420,9 @@ def api_key_exchange():
 
 
 # ─── Heartbeat ──────────────────────────────────────────────
-
-@worker_bp.route('/heartbeat', methods=['POST'])
-def api_heartbeat():
-    """Worker heartbeat with token management."""
-    d = request.json or {}
-    worker_id = d.get('worker_id')
-
-    if not worker_id:
-        return jsonify({"error": "worker_id required"}), 400
-
-    from elysium.api.middleware import get_worker_token_store
-    token_store = get_worker_token_store()
-    token = token_store.generate_token(worker_id)
-
-    # Update worker in DB
-    try:
-        services = _get_services()
-        db = services.get('db')
-        if db:
-            db.update_worker_heartbeat(worker_id)
-        else:
-            import elysium_master
-            elysium_master.DB.update_worker_heartbeat(worker_id)
-    except Exception:
-        pass
-
-    return jsonify({
-        "status": "ok",
-        "worker_token": token,
-        "timestamp": time.time(),
-    })
+# NOTE: Heartbeat is handled by routes/worker.py which uses db.update_worker_credit()
+# to properly update last_seen, hardware_specs, and region. Do NOT register a
+# duplicate route here — it would shadow the working route.
 
 
 # ─── Proof Submission ───────────────────────────────────────
@@ -526,6 +498,16 @@ def api_submit_metrics():
         client_jobs[job_id]['current_lr'] = lr
         if step:
             client_jobs[job_id]['step'] = step
+
+    # Push SSE metrics event for real-time chart updates
+    try:
+        notify = current_app.config.get('NOTIFY_JOB_UPDATE')
+        if notify and job_id:
+            notify(job_id, 'metrics', {
+                'step': step, 'loss': loss, 'lr': lr,
+            })
+    except Exception:
+        pass
 
     # Store in Redis too (non-critical)
     services = _get_services()
@@ -629,6 +611,10 @@ def api_client_job_progress():
             client_jobs[job_id]['step'] = step
         if tokens_per_sec is not None:
             client_jobs[job_id]['tokens_per_sec'] = tokens_per_sec
+        # Track assigned worker for job-specific worker display
+        worker_id = data.get('worker_id')
+        if worker_id:
+            client_jobs[job_id]['assigned_worker_id'] = worker_id
 
     # Push SSE notification
     try:
@@ -638,6 +624,11 @@ def api_client_job_progress():
                 'status': status, 'progress': progress, 'step': step,
                 'current_loss': loss, 'current_lr': lr,
             })
+            # Also push metrics event for real-time chart updates
+            if loss is not None and step is not None:
+                notify(job_id, 'metrics', {
+                    'step': step, 'loss': loss, 'lr': lr,
+                })
     except Exception:
         pass
 

@@ -407,13 +407,15 @@ def calculate_network_stats():
             gpu_name = specs.get('gpu_name') or specs.get('gpu_model', 'Unknown')
             count = specs.get('gpu_count', 1)
 
-            # Longest-match fuzzy lookup (most specific wins)
+            # Exact match first, then longest substring match (key in gpu name only)
             tflops = 10.0  # Default fallback
             gpu_lower = gpu_name.lower()
-            best_len = 0
-            for k, v in GPU_TFLOPS_LOOKUP.items():
-                if k.lower() in gpu_lower or gpu_lower in k.lower():
-                    if len(k) > best_len:
+            if gpu_name in GPU_TFLOPS_LOOKUP:
+                tflops = GPU_TFLOPS_LOOKUP[gpu_name]
+            else:
+                best_len = 0
+                for k, v in GPU_TFLOPS_LOOKUP.items():
+                    if k.lower() in gpu_lower and len(k) > best_len:
                         tflops = v
                         best_len = len(k)
 
@@ -1243,6 +1245,20 @@ def api_get_task(worker_id):
             job_id = active_jobs[0][1]
         else:
             job_id = get_any_active_job_id()
+
+    # Fallback: if no in-memory job found, check CLIENT_JOBS for orphaned ACTIVE jobs
+    # (e.g., after master restart where scheduler queue was lost)
+    if not job_id:
+        for jid, j in CLIENT_JOBS.items():
+            if j.get('status') in ('ACTIVE', 'RUNNING') and jid not in SCHEDULER.active_queues:
+                log_master(f"♻️ Re-hydrating orphaned job {jid} into scheduler", type="WARN")
+                try:
+                    execute_client_job(jid)
+                    job_id = jid
+                    break
+                except Exception as e:
+                    log_master(f"⚠️ Failed to re-hydrate job {jid}: {e}", type="ERROR")
+
     mission = get_mission(job_id)
     if not job_id or mission.get("status") not in ("ACTIVE", "RUNNING"):
         return jsonify({"task": "EMPTY", "reason": "No active job"})
@@ -1521,16 +1537,25 @@ def api_task_complete():
                     except Exception:
                         pass
 
-                # Calculate per-step credit based on GPU hourly rate
-                hourly_rate = get_gpu_rate(gpu_name)
-                platform_fee = 0.10  # 10% platform take rate
-                host_hourly_rate = hourly_rate * (1 - platform_fee)  # Host gets 90%
-                # Estimate steps/hour based on actual task completion rate
-                STEPS_PER_HOUR = 600  # conservative baseline (realistic for mixed workloads)
-                CREDIT_PER_STEP = host_hourly_rate / STEPS_PER_HOUR
-                credit_amount = CREDIT_PER_STEP * steps_in_task
+                # Pay-per-work: use job's pre-computed rate_per_step
+                job_data = CLIENT_JOBS.get(job_id, {})
+                rate_per_step = job_data.get('rate_per_step', 0)
+                if rate_per_step > 0:
+                    credit_amount = rate_per_step * steps_in_task
+                else:
+                    # Fallback for legacy/internal jobs
+                    hourly_rate = get_gpu_rate(gpu_name)
+                    credit_amount = (hourly_rate * (1 - PLATFORM_MARGIN)) / 600 * steps_in_task
 
-                DB.update_user_balance_by_wallet(worker['owner_wallet_id'], credit_amount)
+                # Track per-job worker contributions
+                if job_id in CLIENT_JOBS:
+                    CLIENT_JOBS[job_id].setdefault('worker_contributions', {})
+                    CLIENT_JOBS[job_id]['worker_contributions'][worker_id] = \
+                        CLIENT_JOBS[job_id]['worker_contributions'].get(worker_id, 0) + steps_in_task
+                    CLIENT_JOBS[job_id]['total_steps_completed'] = \
+                        CLIENT_JOBS[job_id].get('total_steps_completed', 0) + steps_in_task
+
+                DB.update_worker_credit(worker_id, steps_in_task, credit_amount)
                 log_master(f"✅ Task {task_id} by {worker_id} [GPU:{gpu_name}] ({stats['completed']}/{stats['total']}) +{credit_amount:.6f} ELYS", type="SUCCESS")
 
         # Update CLIENT_JOBS progress from real task queue stats
@@ -1542,9 +1567,17 @@ def api_task_complete():
         if job_id.startswith('CLIENT_') or job_id.startswith('API_'):
             DB.update_job_status(job_id, 'ACTIVE', progress=real_progress)
 
-        # Push progress via SSE
+        # Push progress via SSE (include cost accrual fields)
         try:
-            _notify_job_update(job_id, 'progress', {'status': 'ACTIVE', 'progress': real_progress})
+            sse_payload = {'status': 'ACTIVE', 'progress': real_progress}
+            if job_id in CLIENT_JOBS:
+                jd = CLIENT_JOBS[job_id]
+                rps = jd.get('rate_per_step', 0)
+                tsc = jd.get('total_steps_completed', 0)
+                if rps:
+                    sse_payload['cost_accrued'] = round(rps * tsc, 6)
+                    sse_payload['total_steps_completed'] = tsc
+            _notify_job_update(job_id, 'progress', sse_payload)
         except Exception:
             pass
 
@@ -1580,6 +1613,41 @@ def api_task_complete():
                 output_path = str(STORAGE_DIR / "jobs" / job_id / "output")
                 DB.update_job_output(job_id, output_path, actual_gpu_hours)
                 DB.add_job_log(job_id, f"Training completed! All {stats['total']} tasks done. Actual GPU hours: {actual_gpu_hours:.2f}")
+
+            # --- Billing reconciliation on completion ---
+            try:
+                job_data = CLIENT_JOBS.get(job_id, {})
+                # Log pay-per-work settlement
+                jd = CLIENT_JOBS.get(job_id, {})
+                rps = float(jd.get('rate_per_step', 0))
+                tsc = float(jd.get('total_steps_completed', 0))
+                pool = float(jd.get('pool_payout', 0))
+                paid_workers = round(rps * tsc, 4)
+                log_master(f"💰 Job {job_id[:16]} billing: pool=${pool:.4f}, paid_workers=${paid_workers:.4f}, "
+                           f"margin=${float(jd.get('credits_deducted', 0)) - paid_workers:.4f}")
+
+                wallet_id = job_data.get('wallet_id')
+                credits_already = float(job_data.get('credits_deducted', 0) or 0)
+                if wallet_id and credits_already <= 0 and actual_gpu_hours > 0:
+                    # No upfront deduction — charge based on actual usage
+                    user = DB.get_user_by_wallet(wallet_id) if hasattr(DB, 'get_user_by_wallet') else None
+                    if not user:
+                        try:
+                            with DB.get_cursor() as _cur:
+                                _cur.execute(DB._fix_query("SELECT * FROM users WHERE wallet_id=%s"), (wallet_id,))
+                                user = _cur.fetchone()
+                        except Exception:
+                            user = None
+                    rate = get_user_rate(user) if user else BILLING_RATES.get('free', 0.60)
+                    actual_cost = round(actual_gpu_hours * rate, 4)
+                    if actual_cost > 0:
+                        if deduct_credits(wallet_id, actual_cost, job_id, f"Training completed ({actual_gpu_hours:.2f}h)"):
+                            CLIENT_JOBS[job_id]['credits_deducted'] = actual_cost
+                            log_master(f"💳 Completion billing: ${actual_cost:.4f} for {actual_gpu_hours:.2f}h on job {job_id[:16]}")
+                        else:
+                            log_master(f"⚠️ Completion billing failed for job {job_id[:16]} (${actual_cost:.4f})", type="WARN")
+            except Exception as e:
+                log_master(f"⚠️ Billing reconciliation error: {e}", type="ERROR")
 
             # Push COMPLETED via SSE
             try:
@@ -1623,8 +1691,8 @@ def api_job_complete():
 
                 hourly_rate = get_gpu_rate(gpu_name)
                 # Job completion bonus = ~10 minutes worth of GPU time (host share)
-                CREDIT_AMOUNT = (hourly_rate * (1 - 0.10)) / 6  # 1/6 hour = 10min
-                DB.update_user_balance(wallet_id, CREDIT_AMOUNT)
+                CREDIT_AMOUNT = (hourly_rate * (1 - PLATFORM_MARGIN)) / 6  # 1/6 hour = 10min
+                DB.update_worker_credit(worker_id, 0, CREDIT_AMOUNT)
                 log_master(f"💸 Credited {CREDIT_AMOUNT:.6f} ELYS to {wallet_id} for job {job_id} [GPU:{gpu_name}]", type="SUCCESS")
 
     # Update mission status (multi-job + legacy)
@@ -1715,6 +1783,255 @@ def api_job_complete():
 
     return jsonify({"status": "ok"})
 
+
+def _generate_model_readme(job_id: str, output_dir):
+    """Generate a complete HuggingFace model-card README.md for a trained LoRA adapter.
+
+    Uses metadata from CLIENT_JOBS, DB, and adapter_config.json to fill in all fields.
+    Overwrites the PEFT-generated generic README that contains '[More Information Needed]'.
+    """
+    output_dir = Path(output_dir)
+    try:
+        job = CLIENT_JOBS.get(job_id, {})
+        if not job:
+            db_job = DB.get_client_job(job_id) if hasattr(DB, 'get_client_job') else None
+            if db_job:
+                job = dict(db_job)
+        if not job:
+            log_master(f"⚠️ Cannot generate README for {job_id}: job not found", type="WARNING")
+            return
+
+        # --- Gather metadata ---
+        base_model = job.get('model', 'unknown')
+        base_model_short = base_model.split('/')[-1] if '/' in base_model else base_model
+        dataset_name = job.get('dataset') or job.get('hf_dataset_id') or 'custom'
+        dataset_id = job.get('hf_dataset_id') or dataset_name
+        training_method = job.get('training_method', 'lora').upper()
+        lora_r = job.get('lora_r', 16)
+        lora_alpha = job.get('lora_alpha', 32)
+        epochs = job.get('epochs', 1)
+        batch_size = job.get('batch_size', 4)
+        learning_rate = job.get('learning_rate', 2e-4)
+        scheduler = job.get('scheduler', 'cosine')
+        precision = job.get('precision', 'bf16')
+        optimizer = job.get('optimizer', 'adamw_torch')
+        max_steps = job.get('max_steps', '')
+        final_loss = job.get('current_loss', None)
+        quantization = job.get('quantization', '')
+
+        # Dataset URL
+        if '/' in dataset_id and not dataset_id.startswith('http'):
+            dataset_url = f"https://huggingface.co/datasets/{dataset_id}"
+        elif dataset_id.startswith('http'):
+            dataset_url = dataset_id
+        else:
+            dataset_url = ''
+
+        # Training duration
+        started_at = job.get('started_at')
+        duration_str = 'N/A'
+        if started_at:
+            elapsed = time.time() - started_at
+            hours = int(elapsed // 3600)
+            minutes = int((elapsed % 3600) // 60)
+            if hours > 0:
+                duration_str = f"{hours}h {minutes}m"
+            else:
+                duration_str = f"{minutes}m"
+
+        # Steps
+        steps_str = str(max_steps) if max_steps else 'N/A'
+
+        # Try to read adapter_config.json for PEFT version and target_modules
+        peft_version = ''
+        target_modules = ''
+        adapter_config_path = output_dir / 'adapter_config.json'
+        if adapter_config_path.exists():
+            try:
+                with open(adapter_config_path, 'r', encoding='utf-8') as f:
+                    adapter_cfg = json.load(f)
+                peft_version = adapter_cfg.get('peft_version', '') or ''
+                modules = adapter_cfg.get('target_modules', [])
+                if isinstance(modules, list):
+                    target_modules = ', '.join(modules)
+                elif isinstance(modules, str):
+                    target_modules = modules
+                # Also extract lora_r / alpha from config if not in job
+                if not job.get('lora_r') and adapter_cfg.get('r'):
+                    lora_r = adapter_cfg['r']
+                if not job.get('lora_alpha') and adapter_cfg.get('lora_alpha'):
+                    lora_alpha = adapter_cfg['lora_alpha']
+            except Exception:
+                pass
+
+        if not target_modules:
+            target_modules = 'q_proj, v_proj'
+        if not peft_version:
+            peft_version = 'unknown'
+
+        # Try to get worker hardware info
+        gpu_name = 'N/A'
+        vram_gb = ''
+        region = 'Distributed'
+        try:
+            mission = ACTIVE_MISSIONS.get(job_id, {})
+            worker_id = mission.get('worker_id', '')
+            if not worker_id:
+                spec = mission.get('spec', {})
+                if isinstance(spec, dict):
+                    worker_id = spec.get('worker_id', '')
+            if worker_id:
+                worker = DB.get_worker(worker_id)
+                if worker and worker.get('hardware_specs'):
+                    hw = json.loads(worker['hardware_specs']) if isinstance(worker['hardware_specs'], str) else worker['hardware_specs']
+                    gpu_name = hw.get('gpu_name', 'N/A')
+                    vram_mb = hw.get('vram_total', hw.get('vram', 0))
+                    if vram_mb:
+                        vram_gb = f"{int(vram_mb) // 1024}" if int(vram_mb) > 1024 else str(vram_mb)
+                    region = worker.get('region', 'Distributed') or 'Distributed'
+        except Exception:
+            pass
+
+        vram_str = f" ({vram_gb} GB VRAM)" if vram_gb else ""
+
+        # Format final loss
+        if final_loss is not None:
+            try:
+                loss_str = f"{float(final_loss):.4f}"
+            except (ValueError, TypeError):
+                loss_str = str(final_loss)
+        else:
+            loss_str = 'N/A'
+
+        # Dataset display
+        if dataset_url:
+            dataset_link = f"[{dataset_name}]({dataset_url})"
+        else:
+            dataset_link = f"`{dataset_name}`"
+
+        # --- Build README ---
+        readme = f"""---
+base_model: {base_model}
+library_name: peft
+pipeline_tag: text-generation
+tags:
+- elysium
+- fine-tuned
+- lora
+- {training_method.lower()}
+license: apache-2.0
+datasets:
+- {dataset_id}
+---
+
+# {base_model_short} — Fine-tuned with Elysium
+
+{base_model_short} fine-tuned via {training_method} on {dataset_name} using the Elysium distributed training platform.
+
+## Model Details
+
+### Model Description
+
+This is a LoRA adapter fine-tuned from [{base_model}](https://huggingface.co/{base_model}).
+It was trained on the {dataset_link} dataset for {epochs} epoch(s)
+using the Elysium decentralized compute network.
+
+- **Developed by:** Elysium AI Platform
+- **Model type:** Causal Language Model (LoRA adapter)
+- **Language(s):** [inherited from base model]
+- **License:** Apache 2.0
+- **Finetuned from:** [{base_model}](https://huggingface.co/{base_model})
+
+### Model Sources
+
+- **Platform:** [Elysium](https://elysium.ai)
+- **Job ID:** `{job_id}`
+
+## Training Details
+
+### Training Data
+
+Dataset: {dataset_link}
+
+### Training Procedure
+
+#### Training Hyperparameters
+
+| Parameter | Value |
+|---|---|
+| Training method | {training_method} |
+| Base model | `{base_model}` |
+| LoRA rank (r) | {lora_r} |
+| LoRA alpha | {lora_alpha} |
+| LoRA target modules | {target_modules} |
+| Epochs | {epochs} |
+| Batch size | {batch_size} |
+| Learning rate | {learning_rate} |
+| LR scheduler | {scheduler} |
+| Precision | {precision} |
+| Optimizer | {optimizer} |
+
+- **Training regime:** {precision}
+
+#### Results
+
+| Metric | Value |
+|---|---|
+| Final loss | {loss_str} |
+| Training duration | {duration_str} |
+| Total steps | {steps_str} |
+
+## How to Get Started
+
+```python
+from peft import PeftModel
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+base_model = AutoModelForCausalLM.from_pretrained("{base_model}")
+model = PeftModel.from_pretrained(base_model, "./")
+tokenizer = AutoTokenizer.from_pretrained("{base_model}")
+
+prompt = "Hello, how are you?"
+inputs = tokenizer(prompt, return_tensors="pt")
+outputs = model.generate(**inputs, max_new_tokens=100)
+print(tokenizer.decode(outputs[0], skip_special_tokens=True))
+```
+
+## Environmental Impact
+
+- **Hardware:** {gpu_name}{vram_str}
+- **Training duration:** {duration_str}
+- **Cloud Provider:** Elysium Distributed Network
+- **Compute Region:** {region}
+
+## Technical Specifications
+
+### Compute Infrastructure
+
+#### Hardware
+
+{gpu_name}{vram_str}
+
+#### Software
+
+- PEFT {peft_version}
+- Transformers
+- PyTorch
+
+## Framework Versions
+
+- PEFT {peft_version}
+"""
+
+        readme_path = output_dir / "README.md"
+        with open(readme_path, 'w', encoding='utf-8') as f:
+            f.write(readme)
+        log_master(f"📄 Generated model README for {job_id}", type="SUCCESS")
+
+    except Exception as e:
+        log_master(f"⚠️ Failed to generate README for {job_id}: {e}", type="WARNING")
+
+
 @app.route('/api/job/checkpoint', methods=['POST'])
 @_rate_limit_decorator(limit=100, window_seconds=60)
 def api_post_checkpoint():
@@ -1776,6 +2093,20 @@ def api_post_checkpoint():
             # Also update CLIENT_JOBS output_path
             if job_id in CLIENT_JOBS:
                 CLIENT_JOBS[job_id]['output_path'] = str(output_dir)
+
+            # Generate Elysium README.md (overwrites PEFT generic template)
+            try:
+                _generate_model_readme(job_id, output_dir)
+            except Exception as e:
+                log_master(f"⚠️ README generation failed for {job_id}: {e}", type="WARNING")
+
+            # Invalidate cached ZIP so next download includes the new README
+            zip_path = STORAGE_DIR / "jobs" / job_id / f"model_{job_id[:16]}.zip"
+            if zip_path.exists():
+                try:
+                    zip_path.unlink()
+                except Exception:
+                    pass
 
         log_master(f"💾 Checkpoint from {worker_id} step={step} lora={lora_only}", type="DEBUG")
         return jsonify({"status": "ok"})
@@ -1895,13 +2226,22 @@ def api_post_metrics():
     
     if job_id not in TRAINING_METRICS:
         TRAINING_METRICS[job_id] = []
-    
+
+    throughput = d.get('throughput', 0)
     TRAINING_METRICS[job_id].append({
         'step': step,
         'loss': loss,
         'lr': lr,
+        'throughput': throughput,
         'ts': time.time()
     })
+
+    # Track which worker is training this job (for GPU display)
+    worker_id = d.get('worker_id')
+    if worker_id and job_id in CLIENT_JOBS:
+        CLIENT_JOBS[job_id]['active_worker_id'] = worker_id
+        if throughput:
+            CLIENT_JOBS[job_id]['tokens_per_sec'] = round(throughput, 1)
     
     # Keep only last 500 entries per job
     if len(TRAINING_METRICS[job_id]) > 500:
@@ -1913,15 +2253,14 @@ def api_post_metrics():
 
     # Record in Prometheus
     try:
-        worker_id = d.get('worker_id', 'unknown')
-        throughput = d.get('throughput', 0)
-        elysium_metrics.record_training_metrics(job_id, worker_id, step, loss, throughput)
+        prom_worker = worker_id or d.get('worker_id', 'unknown')
+        elysium_metrics.record_training_metrics(job_id, prom_worker, step, loss, throughput)
     except Exception:
         pass
 
     # Push metrics via SSE for real-time chart updates
     try:
-        _notify_job_update(job_id, 'metrics', {'step': step, 'loss': loss, 'lr': lr})
+        _notify_job_update(job_id, 'metrics', {'step': step, 'loss': loss, 'lr': lr, 'tokens_per_sec': throughput})
     except Exception:
         pass
 
@@ -2284,13 +2623,14 @@ def get_gpu_rate(gpu_name):
     # Unknown GPU default
     return 0.05
 
-# --- GPU LOOKUP FOR CAPACITY (FP16/Tensor Core TFlops) ---
+# --- GPU LOOKUP FOR CAPACITY (FP16 Tensor Core TFlops, dense without sparsity) ---
+# Source: WareDB / NVIDIA official specs
 GPU_TFLOPS = {
     # Data Center
-    "NVIDIA H200": 3958,
-    "NVIDIA H100": 3958,
-    "NVIDIA H100 SXM": 3958,
-    "NVIDIA H100 PCIe": 1513,
+    "NVIDIA H200": 989,
+    "NVIDIA H100": 989,
+    "NVIDIA H100 SXM": 989,
+    "NVIDIA H100 PCIe": 756,
     "NVIDIA A100": 312,
     "NVIDIA A100 80GB": 312,
     "NVIDIA A100 40GB": 312,
@@ -2298,8 +2638,8 @@ GPU_TFLOPS = {
     "NVIDIA A30": 165,
     "NVIDIA A10G": 125,
     "NVIDIA A10": 125,
-    "NVIDIA L40S": 366,
-    "NVIDIA L40": 362,
+    "NVIDIA L40S": 183,
+    "NVIDIA L40": 181,
     "NVIDIA L4": 121,
     "Tesla T4": 65,
     "Tesla V100": 125,
@@ -2309,35 +2649,35 @@ GPU_TFLOPS = {
     "Tesla K80": 8,
 
     # RTX 50 Series - Blackwell
-    "NVIDIA GeForce RTX 5090": 500,
-    "NVIDIA GeForce RTX 5080": 380,
-    "NVIDIA GeForce RTX 5070 Ti": 340,
-    "NVIDIA GeForce RTX 5070": 290,
-    "NVIDIA GeForce RTX 5060 Ti": 200,
-    "NVIDIA GeForce RTX 5060": 150,
+    "NVIDIA GeForce RTX 5090": 210,
+    "NVIDIA GeForce RTX 5080": 113,
+    "NVIDIA GeForce RTX 5070 Ti": 88,
+    "NVIDIA GeForce RTX 5070": 62,
+    "NVIDIA GeForce RTX 5060 Ti": 45,
+    "NVIDIA GeForce RTX 5060": 35,
 
     # RTX 40 Series - Ada Lovelace
-    "NVIDIA GeForce RTX 4090": 330,
-    "NVIDIA GeForce RTX 4080 SUPER": 248,
-    "NVIDIA GeForce RTX 4080": 248,
-    "NVIDIA GeForce RTX 4070 Ti SUPER": 200,
-    "NVIDIA GeForce RTX 4070 Ti": 200,
-    "NVIDIA GeForce RTX 4070 SUPER": 178,
-    "NVIDIA GeForce RTX 4070": 178,
-    "NVIDIA GeForce RTX 4060 Ti": 110,
-    "NVIDIA GeForce RTX 4060": 85,
-    "NVIDIA GeForce RTX 4050": 60,
+    "NVIDIA GeForce RTX 4090": 165,
+    "NVIDIA GeForce RTX 4080 SUPER": 104,
+    "NVIDIA GeForce RTX 4080": 97,
+    "NVIDIA GeForce RTX 4070 Ti SUPER": 88,
+    "NVIDIA GeForce RTX 4070 Ti": 80,
+    "NVIDIA GeForce RTX 4070 SUPER": 71,
+    "NVIDIA GeForce RTX 4070": 58,
+    "NVIDIA GeForce RTX 4060 Ti": 44,
+    "NVIDIA GeForce RTX 4060": 30,
+    "NVIDIA GeForce RTX 4050": 23,
 
     # RTX 30 Series - Ampere
-    "NVIDIA GeForce RTX 3090 Ti": 160,
-    "NVIDIA GeForce RTX 3090": 142,
-    "NVIDIA GeForce RTX 3080 Ti": 136,
-    "NVIDIA GeForce RTX 3080": 119,
-    "NVIDIA GeForce RTX 3070 Ti": 95,
-    "NVIDIA GeForce RTX 3070": 81,
-    "NVIDIA GeForce RTX 3060 Ti": 65,
-    "NVIDIA GeForce RTX 3060": 51,
-    "NVIDIA GeForce RTX 3050": 32,
+    "NVIDIA GeForce RTX 3090 Ti": 80,
+    "NVIDIA GeForce RTX 3090": 71,
+    "NVIDIA GeForce RTX 3080 Ti": 68,
+    "NVIDIA GeForce RTX 3080": 60,
+    "NVIDIA GeForce RTX 3070 Ti": 44,
+    "NVIDIA GeForce RTX 3070": 41,
+    "NVIDIA GeForce RTX 3060 Ti": 32,
+    "NVIDIA GeForce RTX 3060": 25,
+    "NVIDIA GeForce RTX 3050": 16,
 
     # RTX 20 Series - Turing
     "NVIDIA GeForce RTX 2080 Ti": 54,
@@ -2437,10 +2777,12 @@ def api_job_current():
 
 @app.route('/api/wallet/balance/<wallet_id>')
 def api_wallet(wallet_id):
-    bal = DB.get_user_balance(wallet_id)
-    if bal is None:
-        bal = DB.get_worker_balance_sum(wallet_id)
-    return jsonify({"wallet_id": wallet_id, "balance": bal})
+    worker_bal = DB.get_worker_balance_sum(wallet_id) or 0.0
+    return jsonify({
+        "wallet_id": wallet_id,
+        "balance": worker_bal,
+        "worker_earnings": worker_bal,
+    })
 
 @app.route('/api/dashboard/stats')
 def api_dashboard_stats():
@@ -3814,6 +4156,41 @@ def restore_client_jobs():
                         **{k: v for k, v in training_params.items() if v is not None}
                     }
                 }
+            # Extract billing fields from training_params (they're not DB columns)
+            training_params = job_dict.get('training_params') or {}
+            if isinstance(training_params, str):
+                try:
+                    training_params = json.loads(training_params)
+                except Exception:
+                    training_params = {}
+            for key in ('estimated_cost', 'estimated_gpu_hours', 'max_steps'):
+                if key not in job_dict or not job_dict[key]:
+                    job_dict[key] = training_params.get(key, 0)
+
+            # Re-estimate cost if still missing after extraction
+            if not job_dict.get('estimated_cost'):
+                try:
+                    _wid = job_dict.get('wallet_id')
+                    _user = None
+                    if _wid:
+                        try:
+                            with DB.get_cursor() as _cur:
+                                _cur.execute(DB._fix_query("SELECT * FROM users WHERE wallet_id=%s"), (_wid,))
+                                _user = _cur.fetchone()
+                        except Exception:
+                            pass
+                    _est = estimate_training_cost(
+                        job_dict.get('model', ''),
+                        None,
+                        job_dict.get('epochs', 1),
+                        _user
+                    )
+                    job_dict['estimated_cost'] = _est['cost']
+                    job_dict['estimated_gpu_hours'] = _est['gpu_hours']
+                    log_master(f"♻️ Re-estimated cost for {job_id}: ${_est['cost']:.2f}")
+                except Exception:
+                    pass
+
             # Reset ACTIVE/RUNNING jobs back to QUEUED so scheduler picks them up
             if job_dict.get('status') in ('ACTIVE', 'RUNNING', 'PENDING'):
                 job_dict['status'] = 'QUEUED'
@@ -3833,6 +4210,9 @@ BILLING_RATES = {
     'pro': 0.45,
     'enterprise': 0.35
 }
+
+PLATFORM_MARGIN = 0.30
+WORKER_POOL_FRACTION = 1 - PLATFORM_MARGIN  # 0.70
 
 # Estimated GPU hours per 1000 samples by model size
 MODEL_COST_MULTIPLIERS = {
@@ -3970,7 +4350,7 @@ def check_user_credits(user, estimated_cost, estimated_hours=0):
         # Fallback defaults
         if plan_name == 'enterprise': hours_included = 250
         elif plan_name == 'pro': hours_included = 50
-        else: hours_included = 5  # Free plan
+        else: hours_included = 0  # Free plan — credits only
 
         log_master(f"[BILLING] Credit check via user.plan: plan={plan_name} included={hours_included} used={hours_used}")
     
@@ -4516,9 +4896,14 @@ def api_client_jobs():
             'estimated_gpu_hours': estimate['gpu_hours'],
             'actual_gpu_hours': 0,
             'credits_deducted': estimated_cost,
-            'credits_refunded': 0
+            'credits_refunded': 0,
+            # Pay-per-work billing
+            'pool_payout': round(estimated_cost * WORKER_POOL_FRACTION, 6),
+            'rate_per_step': round((estimated_cost * WORKER_POOL_FRACTION) / max(max_steps, 1), 8),
+            'total_steps_completed': 0,
+            'worker_contributions': {},
         }
-        
+
         CLIENT_JOBS[job_id] = job
 
         # Record job submission metric
@@ -4554,7 +4939,9 @@ def api_client_jobs():
                 'privacy_level': privacy_level,
                 'dp_epsilon': dp_epsilon,
                 'dp_delta': dp_delta,
-                'dp_max_grad_norm': dp_max_grad_norm
+                'dp_max_grad_norm': dp_max_grad_norm,
+                'estimated_cost': estimated_cost,
+                'estimated_gpu_hours': estimate['gpu_hours'],
             }
             DB.create_client_job(
                 job_id, wallet_id, model, dataset_name, "custom",
@@ -4834,6 +5221,23 @@ def api_client_job_download(job_id):
         if not real_files:
             return jsonify({'error': 'Output directory is empty', 'job_id': job_id}), 404
 
+        # Regenerate README if it's the generic PEFT template (for old jobs)
+        readme_path = output_dir / "README.md"
+        try:
+            if readme_path.exists():
+                readme_text = readme_path.read_text(encoding='utf-8', errors='ignore')
+                if '[More Information Needed]' in readme_text:
+                    _generate_model_readme(job_id, output_dir)
+                    # Invalidate cached ZIP so it includes the new README
+                    zip_cached = STORAGE_DIR / "jobs" / job_id / f"model_{job_id[:16]}.zip"
+                    if zip_cached.exists():
+                        zip_cached.unlink()
+            elif any(f.name == 'adapter_config.json' for f in real_files):
+                # Has adapter files but no README at all
+                _generate_model_readme(job_id, output_dir)
+        except Exception:
+            pass
+
         # If there's only one file, send it directly
         if len(real_files) == 1:
             return flask.send_file(str(real_files[0]), as_attachment=True,
@@ -4858,6 +5262,8 @@ def api_client_job_download(job_id):
             try:
                 with tarfile.open(str(latest), mode='r') as tar:
                     tar.extractall(path=str(output_dir))
+                # Generate README after extraction
+                _generate_model_readme(job_id, output_dir)
                 # Recurse to serve the extracted files
                 return flask.redirect(flask.request.url)
             except Exception:
@@ -5257,7 +5663,7 @@ BILLING_PLAN_CATALOG = {
     'free': {
         'name': 'Free Plan',
         'amount': 0,
-        'gpu_hours_included': 5,
+        'gpu_hours_included': 0,
         'price_per_extra_hour': 0.50,
     },
     'pro': {
@@ -6328,7 +6734,7 @@ def api_v1_job_stream(job_id):
         try:
             job = CLIENT_JOBS.get(job_id)
             if job:
-                yield f"data: {json.dumps({'type': 'init', 'job_id': job_id, 'status': job.get('status'), 'progress': job.get('progress', 0), 'step': job.get('step', 0), 'current_loss': job.get('current_loss'), 'current_lr': job.get('current_lr')})}\n\n"
+                yield f"data: {json.dumps({'type': 'init', 'job_id': job_id, 'status': job.get('status'), 'progress': job.get('progress', 0), 'step': job.get('step', 0), 'current_loss': job.get('current_loss'), 'current_lr': job.get('current_lr'), 'tokens_per_sec': job.get('tokens_per_sec')})}\n\n"
             while True:
                 try:
                     data = q.get(timeout=15)
@@ -6645,7 +7051,12 @@ def api_v1_jobs():
             'estimated_gpu_hours': estimate['gpu_hours'],
             'actual_gpu_hours': 0,
             'credits_deducted': pay_amount,
-            'credits_refunded': 0
+            'credits_refunded': 0,
+            # Pay-per-work billing
+            'pool_payout': round(estimated_cost * WORKER_POOL_FRACTION, 6),
+            'rate_per_step': round((estimated_cost * WORKER_POOL_FRACTION) / max(max_steps, 1), 8),
+            'total_steps_completed': 0,
+            'worker_contributions': {},
         }
 
         CLIENT_JOBS[job_id] = job
@@ -6679,7 +7090,9 @@ def api_v1_jobs():
                 'gradient_clipping': gradient_clipping,
                 'seed': seed,
                 'dpo_beta': dpo_beta,
-                'max_prompt_length': max_prompt_length
+                'max_prompt_length': max_prompt_length,
+                'estimated_cost': estimated_cost,
+                'estimated_gpu_hours': estimate['gpu_hours'],
             }
             DB.create_client_job(
                 job_id, wallet_id, model, dataset_name, "custom",
@@ -6772,7 +7185,7 @@ def api_v1_job_detail(job_id):
 
     # --- DELETE: remove job ---
     if request.method == 'DELETE':
-        if job.get('status') in ('ACTIVE', 'QUEUED', 'PENDING'):
+        if job.get('status') == 'ACTIVE':
             return jsonify({'error': 'Cannot delete an active job. Cancel it first.'}), 400
         CLIENT_JOBS.pop(job_id, None)
         TRAINING_METRICS.pop(job_id, None)
@@ -6792,30 +7205,82 @@ def api_v1_job_detail(job_id):
     job_response['metrics'] = metrics[-50:]
 
     # --- Enrich with worker/GPU info ---
-    workers = DB.get_active_workers(timeout=HEARTBEAT_TIMEOUT_S) if hasattr(DB, 'get_active_workers') else []
     assigned = []
-    for w in workers:
-        hw = w.get('hardware') or w.get('hardware_specs') or {}
-        if isinstance(hw, str):
-            try:
-                hw = json.loads(hw)
-            except Exception:
-                hw = {}
-        gpu_name = hw.get('gpu_name') or hw.get('gpu_model') or 'Unknown GPU'
-        vram = hw.get('gpu_vram_gb') or hw.get('vram_gb') or (hw.get('vram_mb', 0) / 1024)
-        assigned.append({
-            'worker_id': w.get('worker_id', '')[:12],
-            'gpu': gpu_name,
-            'vram_gb': round(vram, 1) if vram else 0,
-            'region': w.get('region', 'local'),
-            'status': 'training',
-        })
+    active_wid = job.get('active_worker_id')
+    job_status = job.get('status', '')
+    if active_wid and job_status in ('ACTIVE', 'RUNNING', 'QUEUED'):
+        # Look up this specific worker's hardware
+        all_workers = DB.get_active_workers(timeout=HEARTBEAT_TIMEOUT_S) if hasattr(DB, 'get_active_workers') else []
+        for w in all_workers:
+            if w.get('worker_id', '').startswith(active_wid[:12]) or active_wid.startswith(w.get('worker_id', '')[:12]):
+                hw = w.get('hardware') or w.get('hardware_specs') or {}
+                if isinstance(hw, str):
+                    try:
+                        hw = json.loads(hw)
+                    except Exception:
+                        hw = {}
+                gpu_name = hw.get('gpu_name') or hw.get('gpu_model') or 'Unknown GPU'
+                vram = hw.get('gpu_vram_gb') or hw.get('vram_gb') or (hw.get('vram_mb', 0) / 1024)
+                assigned.append({
+                    'worker_id': w.get('worker_id', '')[:12],
+                    'gpu': gpu_name,
+                    'vram_gb': round(vram, 1) if vram else 0,
+                    'region': w.get('region', 'local'),
+                    'status': 'training',
+                    'gpu_utilization': job.get('gpu_utilization'),
+                })
+                break
+        # Fallback: use GPU info sent directly by the runner (stored in CLIENT_JOBS)
+        if not assigned:
+            assigned.append({
+                'worker_id': active_wid[:12],
+                'gpu': job.get('gpu_name') or 'GPU',
+                'vram_gb': job.get('gpu_vram_gb') or 0,
+                'region': 'local',
+                'status': 'training',
+                'gpu_utilization': job.get('gpu_utilization'),
+            })
     job_response['workers'] = assigned
 
     # --- Cost tracking per interval ---
     max_steps = job.get('max_steps') or 100
     est_cost = job.get('estimated_cost') or 0
     epochs = job.get('epochs') or 1
+
+    # Recalculate cost if missing (e.g. job loaded from DB without this field)
+    if not est_cost:
+        est_gpu_hours = job.get('estimated_gpu_hours') or 0
+        if est_gpu_hours:
+            plan = job.get('plan') or 'free'
+            rate = BILLING_PLAN_CATALOG.get(plan, {}).get('price_per_extra_hour', 0.50)
+            est_cost = round(est_gpu_hours * rate, 2)
+        else:
+            # Re-run the proper estimate function for accurate cost
+            try:
+                _user = None
+                _wid = job.get('wallet_id')
+                if _wid:
+                    try:
+                        with DB.get_cursor() as _cur:
+                            _cur.execute(DB._fix_query("SELECT * FROM users WHERE wallet_id=%s"), (_wid,))
+                            _user = _cur.fetchone()
+                    except Exception:
+                        pass
+                _model = job.get('model', '')
+                _dataset_path = None
+                _ds = job.get('dataset')
+                if _ds and _wid:
+                    _dataset_path = CLIENT_DATASETS_DIR / _wid / _ds
+                _est = estimate_training_cost(_model, _dataset_path, epochs, _user)
+                est_cost = _est['cost']
+                est_gpu_hours = _est['gpu_hours']
+            except Exception:
+                # Last resort fallback
+                est_gpu_hours = (max_steps * epochs * 1.5) / 3600
+                plan = job.get('plan') or 'free'
+                rate = BILLING_RATES.get(plan, 0.60)
+                est_cost = max(0.01, round(est_gpu_hours * rate, 4))
+    job_response['estimated_cost'] = est_cost
     cost_per_step = est_cost / max(max_steps * epochs, 1)
     # Determine checkpoint interval: every 100 steps, or per epoch if fewer steps
     if max_steps <= 100:
@@ -6830,6 +7295,16 @@ def api_v1_job_detail(job_id):
     job_response['cost_per_step'] = round(cost_per_step, 6)
     job_response['cost_checkpoints'] = cost_checkpoints
     job_response['cost_interval'] = interval
+
+    # Pay-per-work billing fields
+    job_response['pool_payout'] = job.get('pool_payout', 0)
+    job_response['worker_rate_per_step'] = job.get('rate_per_step', 0)
+    tsc = job.get('total_steps_completed', 0)
+    rps = job.get('rate_per_step', 0)
+    job_response['total_steps_completed'] = tsc
+    job_response['cost_accrued'] = round(rps * tsc, 6) if rps else 0
+    job_response['platform_margin'] = PLATFORM_MARGIN
+    job_response['worker_contributions'] = job.get('worker_contributions', {})
 
     return jsonify({'job': job_response})
 
@@ -6871,6 +7346,22 @@ def api_v1_download(job_id):
         real_files = [f for f in all_files if f.is_file()]
         if not real_files:
             return None
+
+        # Regenerate README if it's the generic PEFT template (for old jobs)
+        readme_path = d / "README.md"
+        try:
+            if readme_path.exists():
+                readme_text = readme_path.read_text(encoding='utf-8', errors='ignore')
+                if '[More Information Needed]' in readme_text:
+                    _generate_model_readme(job_id, d)
+                    # Invalidate cached ZIP so it includes the new README
+                    zip_cached = STORAGE_DIR / "jobs" / job_id / f"model_{job_id[:16]}.zip"
+                    if zip_cached.exists():
+                        zip_cached.unlink()
+            elif any(f.name == 'adapter_config.json' for f in real_files):
+                _generate_model_readme(job_id, d)
+        except Exception:
+            pass
 
         if len(real_files) == 1:
             return flask.send_file(str(real_files[0]), as_attachment=True,
@@ -8227,9 +8718,15 @@ def background_scheduler_loop():
             if available_slots > 0:
                 # Find QUEUED jobs sorted by creation time
                 queued = [j for j in CLIENT_JOBS.values() if j['status'] == 'QUEUED']
-                if queued:
-                    queued.sort(key=lambda x: x.get('created', 0))
-                    for next_job in queued[:available_slots]:
+                # Also detect ACTIVE jobs that lost their scheduler queue (e.g., after restart)
+                orphaned = [j for j in CLIENT_JOBS.values()
+                            if j['status'] in ('ACTIVE', 'RUNNING')
+                            and j['job_id'] not in SCHEDULER.active_queues
+                            and j['job_id'] not in ACTIVE_MISSIONS]
+                to_schedule = queued + orphaned
+                if to_schedule:
+                    to_schedule.sort(key=lambda x: x.get('created', 0))
+                    for next_job in to_schedule[:available_slots]:
                         log_master(f"🕰️ Scheduler picking up job: {next_job['job_id']}")
                         execute_client_job(next_job['job_id'])
 
@@ -8271,24 +8768,68 @@ def api_client_job_progress():
             CLIENT_JOBS[job_id]['progress'] = progress
         if loss is not None:
             CLIENT_JOBS[job_id]['current_loss'] = loss
+        # Track active worker, GPU hardware, and throughput (sent by work-stealing loop)
+        worker_id = data.get('worker_id')
+        if worker_id:
+            CLIENT_JOBS[job_id]['active_worker_id'] = worker_id
+        gpu_name = data.get('gpu_name')
+        if gpu_name:
+            CLIENT_JOBS[job_id]['gpu_name'] = gpu_name
+            CLIENT_JOBS[job_id]['gpu_vram_gb'] = data.get('gpu_vram_gb', 0)
+        throughput = data.get('throughput')
+        if throughput:
+            CLIENT_JOBS[job_id]['tokens_per_sec'] = round(throughput, 1)
+
+    # Store GPU utilization if reported (before SSE push so it's available)
+    gpu_util = data.get('gpu_utilization')
+    if gpu_util is not None and job_id in CLIENT_JOBS:
+        CLIENT_JOBS[job_id]['gpu_utilization'] = gpu_util
 
     # Push SSE event to subscribers
     try:
-        _notify_job_update(job_id, 'progress', {
+        _sse_data = {
             'status': status,
             'progress': progress,
             'step': data.get('step'),
             'current_loss': loss,
             'current_lr': data.get('learning_rate'),
-        })
+        }
+        if throughput:
+            _sse_data['tokens_per_sec'] = round(throughput, 1)
+        if gpu_util is not None:
+            _sse_data['gpu_utilization'] = gpu_util
+        _notify_job_update(job_id, 'progress', _sse_data)
     except Exception:
         pass
 
-    # NOTE: GPU hours are already tracked upfront when the job is created (line 3556).
-    # Do NOT add them again here — that causes double-charging.
-
-    # If completed, check for output files (checkpoint may still be uploading)
+    # If completed, reconcile billing and check for output files
     if status == 'COMPLETED':
+        # Billing reconciliation: charge actual GPU hours if no upfront deduction
+        try:
+            job_data = CLIENT_JOBS.get(job_id, {})
+            wallet_id_job = job_data.get('wallet_id')
+            credits_already = float(job_data.get('credits_deducted', 0) or 0)
+            total_gpu_hours = float(data.get('total_gpu_hours', 0) or 0)
+            if not total_gpu_hours and job_data.get('started_at'):
+                total_gpu_hours = (time.time() - job_data['started_at']) / 3600
+            if wallet_id_job and credits_already <= 0 and total_gpu_hours > 0:
+                user_billing = None
+                try:
+                    with DB.get_cursor() as _cur:
+                        _cur.execute(DB._fix_query("SELECT * FROM users WHERE wallet_id=%s"), (wallet_id_job,))
+                        user_billing = _cur.fetchone()
+                except Exception:
+                    pass
+                rate = get_user_rate(user_billing) if user_billing else BILLING_RATES.get('free', 0.60)
+                actual_cost = round(total_gpu_hours * rate, 4)
+                if actual_cost > 0:
+                    if deduct_credits(wallet_id_job, actual_cost, job_id, f"Training completed ({total_gpu_hours:.2f}h)"):
+                        if job_id in CLIENT_JOBS:
+                            CLIENT_JOBS[job_id]['credits_deducted'] = actual_cost
+                        log_master(f"💳 Client-progress completion billing: ${actual_cost:.4f} for {total_gpu_hours:.2f}h")
+        except Exception as e:
+            log_master(f"⚠️ Client-progress billing error: {e}", type="ERROR")
+
         output_dir = STORAGE_DIR / "jobs" / job_id / "output"
         checkpoints_dir = STORAGE_DIR / "jobs" / job_id / "checkpoints"
         has_output = (output_dir.is_dir() and any(output_dir.rglob('*')))
@@ -8296,13 +8837,11 @@ def api_client_job_progress():
 
         if has_output or has_checkpoint:
             output_path = str(output_dir)
-            DB.update_job_output(job_id, output_path, data.get('total_gpu_hours', 0))
+            DB.update_job_output(job_id, output_path, total_gpu_hours)
             DB.add_job_log(job_id, "Training completed successfully!")
             if job_id in CLIENT_JOBS:
                 CLIENT_JOBS[job_id]['output_path'] = output_path
         else:
-            # Checkpoint upload may still be in-flight — accept COMPLETED,
-            # the download endpoint will verify files exist at download time
             log_master(f"⚠️ Job {job_id} COMPLETED but output not yet found (checkpoint may still be uploading).", type="WARNING")
             DB.add_job_log(job_id, "Training completed. Waiting for checkpoint upload.")
 

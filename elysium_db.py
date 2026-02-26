@@ -831,13 +831,27 @@ class ElysiumDB:
                         res = cur.fetchone()
                         if res and res['owner_wallet_id']:
                             owner_wallet = res['owner_wallet_id']
-                            cur.execute(self._fix_query("UPDATE users SET balance=balance+%s WHERE wallet_id=%s"), (amount, owner_wallet))
-                            # Record transaction for audit trail
+                            # Record transaction for audit trail (earnings stay in workers.balance only)
                             cur.execute(self._fix_query(
                                 "INSERT INTO transactions (wallet_id, amount, timestamp, description) VALUES (%s, %s, %s, %s)"
                             ), (owner_wallet, amount, time.time(), f"Worker earnings (worker: {wid[:12]})"))
         except Exception as e:
             print(f"[DB] Update Worker Error: {e}")
+
+    def update_worker_heartbeat(self, worker_id, hardware_specs=None, region=None):
+        """Update worker last_seen timestamp (and optionally hardware/region)."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                if hardware_specs:
+                    cur.execute(self._fix_query(
+                        "UPDATE workers SET last_seen=%s, hardware_specs=%s, region=COALESCE(%s, region) WHERE worker_id=%s"
+                    ), (time.time(), hardware_specs, region, worker_id))
+                else:
+                    cur.execute(self._fix_query(
+                        "UPDATE workers SET last_seen=%s WHERE worker_id=%s"
+                    ), (time.time(), worker_id))
+        except Exception as e:
+            print(f"[DB] update_worker_heartbeat error: {e}")
 
     def get_active_workers(self, timeout: int = 300) -> List[Dict[str, Any]]:
         with self.get_cursor() as cur:
@@ -1152,6 +1166,10 @@ class ElysiumDB:
                     pass
             return job
     
+    def delete_client_job(self, job_id: str) -> None:
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query("DELETE FROM client_jobs WHERE job_id=%s"), (job_id,))
+
     def get_user_jobs(self, wallet_id: str, limit: int = 50) -> List[Dict[str, Any]]:
         with self.get_cursor() as cur:
             cur.execute(self._fix_query("SELECT * FROM client_jobs WHERE wallet_id=%s ORDER BY created_at DESC LIMIT %s"), (wallet_id, limit))

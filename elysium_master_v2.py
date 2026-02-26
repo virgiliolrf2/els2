@@ -334,13 +334,15 @@ def register_service_routes(app, services):
                 gpu_name = specs.get('gpu_name') or specs.get('gpu_model', 'Unknown')
                 count = specs.get('gpu_count', 1)
 
-                # Longest-match fuzzy lookup (most specific wins)
+                # Exact match first, then longest substring match (key in gpu name only)
                 tflops = 10.0  # Default fallback
                 gpu_lower = gpu_name.lower()
-                best_len = 0
-                for k, v in GPU_TFLOPS.items():
-                    if k.lower() in gpu_lower or gpu_lower in k.lower():
-                        if len(k) > best_len:
+                if gpu_name in GPU_TFLOPS:
+                    tflops = GPU_TFLOPS[gpu_name]
+                else:
+                    best_len = 0
+                    for k, v in GPU_TFLOPS.items():
+                        if k.lower() in gpu_lower and len(k) > best_len:
                             tflops = v
                             best_len = len(k)
                 total_tflops += tflops * count
