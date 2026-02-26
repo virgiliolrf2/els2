@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Download, XCircle, Trash2, Terminal, ChevronDown } from 'lucide-react'
+import { ArrowLeft, Download, XCircle, Trash2, Terminal, ChevronDown, Cpu, DollarSign } from 'lucide-react'
 import PageShell from '@/components/layout/PageShell'
 import Card from '@/components/ui/Card'
 import Badge from '@/components/ui/Badge'
@@ -141,6 +141,102 @@ export default function JobDetail() {
       {/* Loss chart */}
       <div className="mb-6">
         <LossChart metrics={metrics} loading={metricsLoading} />
+      </div>
+
+      {/* Cost Tracking + Workers side by side */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+        {/* Cost Tracking */}
+        <Card>
+          <div className="flex items-center gap-2 mb-4">
+            <DollarSign className="w-5 h-5 text-emerald-500" />
+            <h3 className="text-sm font-semibold text-gray-900">Training Cost</h3>
+            {job.cost_interval && (
+              <Badge variant="default">every {job.cost_interval} steps</Badge>
+            )}
+          </div>
+          {job.cost_checkpoints?.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-gray-500 border-b border-gray-100">
+                    <th className="pb-2 font-medium">Step</th>
+                    <th className="pb-2 font-medium">Accumulated Cost</th>
+                    <th className="pb-2 font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="font-mono">
+                  {job.cost_checkpoints.map((cp) => {
+                    const reached = job.step >= cp.step
+                    return (
+                      <tr key={cp.step} className={`border-b border-gray-50 ${reached ? '' : 'text-gray-400'}`}>
+                        <td className="py-1.5">{cp.step}</td>
+                        <td className="py-1.5">${cp.cost.toFixed(4)}</td>
+                        <td className="py-1.5">
+                          {reached ? (
+                            <span className="text-emerald-600 text-xs font-medium">Reached</span>
+                          ) : (
+                            <span className="text-gray-400 text-xs">Pending</span>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-sm text-gray-500">Cost tracking will appear during training.</p>
+          )}
+          {job.cost_per_step != null && (
+            <p className="mt-3 text-xs text-gray-500">
+              Cost per step: <span className="font-mono font-medium text-gray-700">${job.cost_per_step.toFixed(6)}</span>
+              {' · '}Total estimate: <span className="font-mono font-medium text-gray-700">${job.estimated_cost?.toFixed(2)}</span>
+            </p>
+          )}
+        </Card>
+
+        {/* Workers / GPUs */}
+        <Card>
+          <div className="flex items-center gap-2 mb-4">
+            <Cpu className="w-5 h-5 text-purple-500" />
+            <h3 className="text-sm font-semibold text-gray-900">GPUs Training</h3>
+            {job.workers && (
+              <Badge variant="purple">{job.workers.length} active</Badge>
+            )}
+          </div>
+          {job.workers?.length ? (
+            <div className="space-y-2">
+              {job.workers.map((w, i) => (
+                <div
+                  key={w.worker_id || i}
+                  className="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-purple-100 flex items-center justify-center">
+                      <Cpu className="w-4 h-4 text-purple-600" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-gray-900">{w.gpu}</p>
+                      <p className="text-xs text-gray-500">
+                        {w.vram_gb > 0 ? `${w.vram_gb} GB VRAM` : ''}{w.region ? ` · ${w.region}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="text-xs text-emerald-600 font-medium">{w.status}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-center py-6 text-gray-500">
+              <Cpu className="w-8 h-8 mx-auto mb-2 text-gray-300" />
+              <p className="text-sm">Waiting for GPU assignment...</p>
+              <p className="text-xs mt-1">Workers will appear once training begins.</p>
+            </div>
+          )}
+        </Card>
       </div>
 
       {/* Log Viewer */}

@@ -108,12 +108,18 @@ def load_model(
             logger.warning("bitsandbytes not found. Loading in full precision (more VRAM required). Install: pip install bitsandbytes")
             load_in_4bit = False
     
+    import os as _os, tempfile as _tmpmod
+    _offload_dir = _os.path.join(_tmpmod.gettempdir(), "elysium_offload")
+    _os.makedirs(_offload_dir, exist_ok=True)
+
     _load_kwargs = dict(
         quantization_config=bnb_config,
         device_map=device_map,
         trust_remote_code=trust_remote_code,
         torch_dtype=dtype or torch.float16,
         low_cpu_mem_usage=True,
+        offload_folder=_offload_dir,
+        offload_state_dict=True,
     )
 
     # On Windows, safetensors.safe_open() uses mmap which can exhaust
@@ -236,7 +242,10 @@ def load_model(
         _cpu_kwargs = {k: v for k, v in _load_kwargs.items()
                       if k not in ("device_map", "quantization_config")}
         model = AutoModelForCausalLM.from_pretrained(
-            model_name, device_map="cpu", **_cpu_kwargs)
+            model_name, device_map="cpu",
+            offload_folder=_offload_dir,
+            offload_state_dict=True,
+            **_cpu_kwargs)
         if torch.cuda.is_available():
             model = model.to("cuda")
     finally:
@@ -247,11 +256,13 @@ def load_model(
             except Exception:
                 pass
     
+    model._elysium_offload_dir = _offload_dir
+
     tokenizer = AutoTokenizer.from_pretrained(
         model_name,
         trust_remote_code=trust_remote_code,
     )
-    
+
     # Set padding token if missing
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token

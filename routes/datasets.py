@@ -20,24 +20,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
 
     ALLOWED_EXTENSIONS = {'.json', '.jsonl', '.csv', '.parquet'}
 
-    def _resolve_user():
-        api_key = request.headers.get('X-API-Key') or request.headers.get(
-            'Authorization', '').replace('Bearer ', '')
-        if api_key and api_key.startswith('elk_'):
-            key_hash = hashlib.sha256(api_key.encode()).hexdigest()
-            key_data = db.get_api_key_by_hash(key_hash)
-            if key_data:
-                wallet_id = key_data.get('wallet_id')
-                if wallet_id:
-                    user = db.get_user_by_wallet(wallet_id) if hasattr(db, 'get_user_by_wallet') else None
-                    if user:
-                        return user
-                    email = key_data.get('user_email')
-                    if email:
-                        return db.get_user_by_email(email)
-        if 'user_id' in flask.session:
-            return db.get_user_by_email(flask.session['user_id'])
-        return None
+    from services.auth_helpers import resolve_user
 
     def _user_dir(wallet_id):
         """Return the dataset directory for a given wallet, creating it if needed."""
@@ -93,7 +76,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Paginated preview ──
     @app.route('/api/v1/datasets/<filename>/preview-paginated')
     def api_dataset_preview_paginated(filename):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -142,7 +125,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Rename dataset ──
     @app.route('/api/v1/datasets/<filename>/rename', methods=['POST'])
     def api_dataset_rename(filename):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -175,7 +158,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Download dataset ──
     @app.route('/api/v1/datasets/<filename>/download')
     def api_dataset_download(filename):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -189,7 +172,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Convert format ──
     @app.route('/api/v1/datasets/<filename>/convert', methods=['POST'])
     def api_dataset_convert(filename):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -219,7 +202,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Modify columns ──
     @app.route('/api/v1/datasets/<filename>/columns', methods=['PUT'])
     def api_dataset_columns(filename):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -255,7 +238,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Filter rows ──
     @app.route('/api/v1/datasets/<filename>/filter', methods=['POST'])
     def api_dataset_filter(filename):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -314,7 +297,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Duplicate dataset ──
     @app.route('/api/v1/datasets/<filename>/duplicate', methods=['POST'])
     def api_dataset_duplicate(filename):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -340,7 +323,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Update tags ──
     @app.route('/api/v1/datasets/<filename>/tags', methods=['PUT'])
     def api_dataset_update_tags(filename):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -367,7 +350,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Get tags ──
     @app.route('/api/v1/datasets/<filename>/tags')
     def api_dataset_get_tags(filename):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -388,7 +371,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Import from HuggingFace ──
     @app.route('/api/v1/datasets/import-hf', methods=['POST'])
     def api_dataset_import_hf():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -449,7 +432,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Import from URL ──
     @app.route('/api/v1/datasets/import-url', methods=['POST'])
     def api_dataset_import_url():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -570,7 +553,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     # ── Bulk delete ──
     @app.route('/api/v1/datasets/bulk-delete', methods=['POST'])
     def api_dataset_bulk_delete():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -658,7 +641,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     @app.route('/api/v1/datasets/search-hf', methods=['GET'])
     def api_dataset_search_hf():
         """Search HuggingFace Hub for datasets with automatic fallback queries."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 
@@ -697,7 +680,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     @app.route('/api/client/datasets/preview/<filename>')
     def api_client_dataset_preview(filename):
         """Preview first rows of a dataset (v1-compat simple preview)."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Not authenticated'}), 401
         wallet_id = user.get('wallet_id', '')
@@ -761,7 +744,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     @app.route('/api/v1/datasets/<filename>/stats', methods=['GET'])
     def api_v1_dataset_stats(filename):
         """Get detailed statistics for a dataset (column types, counts, detected format)."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user.get('wallet_id', '')
@@ -853,7 +836,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     @app.route('/api/v1/datasets/<filename>/split', methods=['POST'])
     def api_v1_dataset_split(filename):
         """Split dataset into train/val/test sets."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user.get('wallet_id', '')
@@ -919,7 +902,7 @@ def init_dataset_routes(app, db, log_fn, datasets_dir):
     @app.route('/api/v1/datasets/<filename>', methods=['DELETE'])
     def api_v1_dataset_delete(filename):
         """Delete a dataset file."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user.get('wallet_id', '')

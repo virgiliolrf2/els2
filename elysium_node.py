@@ -17,6 +17,14 @@ from pathlib import Path
 import elysium_crypto
 import warnings
 
+# Fix Windows console encoding early (before any emoji prints at module level)
+if sys.platform == "win32":
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stderr.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+
 # Sandbox and security imports
 try:
     from elysium_sandbox import SandboxedProcess, SandboxConfig, PayloadVerifier
@@ -49,11 +57,16 @@ GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
 # --- ARGUMENTS ---
 parser = argparse.ArgumentParser()
 parser.add_argument("--master_url", type=str, default="http://127.0.0.1:5000")
-parser.add_argument("--max_ram", type=int, default=4096, help="Max RAM in MB")
+parser.add_argument("--max_ram", type=int, default=0, help="Max RAM in MB (0=auto: 75%% of system)")
 parser.add_argument("--timeout", type=int, default=3600, help="Max execution time in seconds")
 parser.add_argument("--max_gpu_percent", type=int, default=95, help="Max GPU utilization percent before pausing")
 parser.add_argument("--idle_threshold", type=int, default=15, help="External GPU usage percent to trigger pause")
 args = parser.parse_args()
+
+# --- AUTO-DETECT RAM ---
+if args.max_ram == 0:
+    args.max_ram = int(psutil.virtual_memory().total * 0.75 / (1024 * 1024))
+    print(f"[NODE] Auto-detected RAM limit: {args.max_ram} MB")
 
 # --- PATHS ---
 # Handle PyInstaller frozen path
@@ -73,6 +86,32 @@ CONFIG_FILE = EXEC_DIR / "elysium_config.json"
 
 for d in [WORKSPACE, JOBS_DIR]:
     if not d.exists(): d.mkdir(parents=True, exist_ok=True)
+
+# --- EXIT CLEANUP (atexit) ---
+import atexit
+
+def _node_exit_cleanup():
+    try:
+        print("[NODE] Exit cleanup...", flush=True)
+    except Exception:
+        pass
+    try:
+        from elysium_cleanup import cleanup_training_artifacts, cleanup_gpu
+        cleanup_training_artifacts(jobs_dir=str(JOBS_DIR))
+        cleanup_gpu()
+    except Exception:
+        pass
+
+atexit.register(_node_exit_cleanup)
+
+# --- STARTUP CLEANUP (remove orphaned artifacts from previous session) ---
+try:
+    from elysium_cleanup import cleanup_training_artifacts
+    _startup_cleaned = cleanup_training_artifacts(jobs_dir=str(JOBS_DIR))
+    if _startup_cleaned:
+        print(f"[NODE] Startup cleanup: removed {len(_startup_cleaned)} leftover artifacts")
+except ImportError:
+    pass
 
 try:
     with warnings.catch_warnings():
@@ -211,7 +250,7 @@ class RuntimeManager:
             if RUNTIME_DIR.exists():
                 setup_marker = RUNTIME_DIR / ".setup_complete"
                 if not setup_marker.exists():
-                    print("[RUNTIME] 🧹 Cleaning up incomplete runtime...", flush=True)
+                    print("[RUNTIME] Cleaning up incomplete runtime...", flush=True)
                     try: shutil.rmtree(RUNTIME_DIR)
                     except OSError: pass
             return sys.executable  # Last resort fallback
@@ -381,9 +420,17 @@ class RuntimeManager:
             print(f"[RUNTIME] ⚠️ Dependency check warning: {e}")
 
     def run_job(self, job_id, code_url, env_vars={}, entry_point="train.py", data_url=None):
+        # Pre-flight cleanup: offload dir + GPU cache + stale jobs
+        try:
+            from elysium_cleanup import cleanup_training_artifacts, cleanup_gpu
+            cleanup_training_artifacts(jobs_dir=str(JOBS_DIR))
+            cleanup_gpu()
+            print("[JOB] Pre-flight cleanup complete", flush=True)
+        except Exception:
+            pass
+
         job_dir = JOBS_DIR / job_id
-        if job_dir.exists(): shutil.rmtree(job_dir)
-        job_dir.mkdir()
+        job_dir.mkdir(exist_ok=True)
         
         # Download Data Shard
         if data_url:
@@ -521,7 +568,7 @@ class RuntimeManager:
             if hasattr(self, '_sandbox') and self._sandbox is not None:
                 try:
                     self._sandbox.cleanup(secure_wipe=True)
-                    print("[JOB] 🧹 Sandbox cleaned up securely", flush=True)
+                    print("[JOB] Sandbox cleaned up securely", flush=True)
                 except Exception as e:
                     logger.warning(f"Sandbox cleanup failed: {e}")
                 self._sandbox = None
@@ -536,6 +583,13 @@ class RuntimeManager:
                 except Exception as e:
                     logger.warning(f"Process termination failed: {e}")
             self.active_process = None
+            # Post-stop cleanup: offload dir + GPU cache
+            try:
+                from elysium_cleanup import cleanup_training_artifacts, cleanup_gpu
+                cleanup_training_artifacts()
+                cleanup_gpu()
+            except Exception:
+                pass
 
 # --- WATCHDOG ---
 class ResourceWatchdog(threading.Thread):
@@ -625,10 +679,6 @@ class ResourceWatchdog(threading.Thread):
 
 # --- MAIN ---
 def main():
-    # Fix for Windows console encoding (UnicodeEncodeError with emojis)
-    if sys.platform == "win32":
-        sys.stdout.reconfigure(encoding='utf-8')
-
     print("--- ELYSIUM NODE (INVISIBLE RUNTIME) ---", flush=True)
     
     # 1. Identity
@@ -782,6 +832,9 @@ def main():
                             "PYTHONUNBUFFERED": "1",
                             "PYTHONIOENCODING": "utf-8",
                         }
+
+                        # Pass master URL so runner connects to the correct port
+                        run_env["ELYSIUM_MASTER_URL"] = args.master_url
 
                         # Pass worker auth token so runner can authenticate with master
                         if worker_token:

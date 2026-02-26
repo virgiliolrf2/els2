@@ -1,5 +1,8 @@
 import sys, os, subprocess, time, threading, json, math, uuid, base64, zlib, tarfile, io, secrets
 START_TIME = time.time()  # Track server start time
+HEARTBEAT_TIMEOUT_S = 120  # Workers dead after 2 min without heartbeat
+PIPELINE_HEARTBEAT_WARNING_S = 60  # Pipeline workers: warn after 1 min
+PIPELINE_HEARTBEAT_DEAD_S = 120    # Pipeline workers: dead after 2 min
 
 # Load .env file for SMTP and other secrets
 try:
@@ -393,8 +396,8 @@ DB = elysium_db.ElysiumDB()
 def calculate_network_stats():
     """Calculates real-time network capacity."""
     # Get active workers (last 5 mins)
-    workers = DB.get_active_workers(timeout=300)
-    
+    workers = DB.get_active_workers(timeout=HEARTBEAT_TIMEOUT_S)
+
     total_tflops = 0.0
     nodes_online = len(workers)
     
@@ -1125,7 +1128,7 @@ def _mtls_verify():
     if not _mtls_middleware:
         return
     if request.path.startswith(('/api/job/', '/api/coordinator/')):
-        if not request.path.startswith('/api/node/register'):
+        if not request.path.startswith(('/api/node/register', '/api/job/metrics')):
             # Try HMAC worker token first (simpler, always works)
             worker_id = request.headers.get('X-Worker-ID')
             worker_token = request.headers.get('X-Worker-Token')
@@ -1439,7 +1442,7 @@ def api_encryption_key():
         return jsonify({"error": "No active job"}), 404
     # Check worker was recently seen (active heartbeat within 5 min)
     last_seen = worker.get('last_seen', 0)
-    if time.time() - last_seen > 300:
+    if time.time() - last_seen > HEARTBEAT_TIMEOUT_S:
         return jsonify({"error": "Worker heartbeat expired. Re-register first."}), 403
     key = SCHEDULER.checkpoint_mgr.encryption_key
     if not key:
@@ -2597,7 +2600,9 @@ def api_heartbeat():
 
 @app.route('/api/job/config/<worker_id>')
 def api_secure_config(worker_id):
-    active_jid = get_any_active_job_id()
+    # Prefer CURRENT_MISSION's job_id (matches /api/job/current response)
+    # to avoid serving stale config from ACTIVE_MISSIONS.
+    active_jid = CURRENT_MISSION.get('job_id') if CURRENT_MISSION.get('status') in ('ACTIVE', 'RUNNING') else get_any_active_job_id()
 
     # Check if worker already has assignment
     with SCHEDULER.lock:
@@ -2846,7 +2851,7 @@ def api_login():
             # Client session
             flask.session['user_id'] = user['email']
             flask.session['wallet_id'] = user['wallet_id']
-            return jsonify({"status": "ok", "wallet_id": user['wallet_id'], "redirect": "/client/dashboard"})
+            return jsonify({"status": "ok", "wallet_id": user['wallet_id'], "redirect": "/"})
     return jsonify({"status": "error", "message": "Invalid email or password"}), 401
 
 @app.route('/api/auth/signup', methods=['POST'])
@@ -3166,7 +3171,7 @@ def index():
         return flask.redirect('/dashboard')
     # If client is logged in, redirect to client dashboard
     if 'user_id' in flask.session:
-        return flask.redirect('/client/dashboard')
+        return flask.redirect('/')
     if 'user_id' not in flask.session and 'admin_id' not in flask.session:
         return render_template_string("""
 <!DOCTYPE html>
@@ -3819,83 +3824,6 @@ def restore_client_jobs():
     except Exception as e:
         log_master(f"⚠️ Failed to restore client jobs: {e}")
 
-@app.route('/client')
-@app.route('/client/dashboard')
-def client_dashboard():
-    if 'user_id' not in flask.session: 
-        return flask.redirect('/client/login')
-    
-    user = DB.get_user_by_email(flask.session['user_id'])
-    wallet_id = user['wallet_id'] if user else flask.session.get('wallet_id', '')
-    
-    # Get user's jobs
-    user_jobs = [j for j in CLIENT_JOBS.values() if j.get('wallet_id') == wallet_id]
-    
-    # Get user's datasets
-    user_dataset_dir = CLIENT_DATASETS_DIR / wallet_id
-    datasets = []
-    if user_dataset_dir.exists():
-        for f in user_dataset_dir.iterdir():
-            if f.is_file():
-                datasets.append({
-                    'name': f.name,
-                    'size': f.stat().st_size,
-                    'created': f.stat().st_mtime
-                })
-    
-    usage = _get_user_usage_stats(user)
-
-    return render_template_string(CLIENT_DASHBOARD_TEMPLATE,
-        user=user, jobs=user_jobs, datasets=datasets, logo=LOGO_SVG, usage=usage)
-
-@app.route('/client/login', methods=['GET', 'POST'])
-def client_login():
-    if request.method == 'POST':
-        email = request.form.get('email')
-        password = request.form.get('password')
-        user = DB.get_user_by_email(email)
-        if user and check_password_hash(user.get('password_hash', ''), password):
-            flask.session['user_id'] = email
-            flask.session['wallet_id'] = user['wallet_id']
-            return flask.redirect('/client/dashboard')
-        return render_template_string(CLIENT_LOGIN_TEMPLATE, error="Invalid credentials", logo=LOGO_SVG)
-    return render_template_string(CLIENT_LOGIN_TEMPLATE, logo=LOGO_SVG)
-
-@app.route('/client/upload')
-def client_upload():
-    if 'user_id' not in flask.session: 
-        return flask.redirect('/client/login')
-    user = DB.get_user_by_email(flask.session['user_id'])
-    return render_template_string(CLIENT_UPLOAD_TEMPLATE, user=user, logo=LOGO_SVG)
-
-@app.route('/client/train')
-def client_train():
-    if 'user_id' not in flask.session: 
-        return flask.redirect('/client/login')
-    user = DB.get_user_by_email(flask.session['user_id'])
-    wallet_id = user['wallet_id'] if user else ''
-    
-    # Get datasets
-    user_dataset_dir = CLIENT_DATASETS_DIR / wallet_id
-    datasets = []
-    if user_dataset_dir.exists():
-        for f in user_dataset_dir.iterdir():
-            if f.is_file():
-                datasets.append(f.name)
-    
-    return render_template_string(CLIENT_TRAIN_TEMPLATE, user=user, datasets=datasets, logo=LOGO_SVG)
-
-@app.route('/client/jobs/<job_id>')
-def client_job_detail(job_id):
-    if 'user_id' not in flask.session: 
-        return flask.redirect('/client/login')
-    user = DB.get_user_by_email(flask.session['user_id'])
-    job = CLIENT_JOBS.get(job_id, {})
-    
-    # Get metrics for this job
-    metrics = TRAINING_METRICS.get(job_id, [])
-    
-    return render_template_string(CLIENT_JOB_TEMPLATE, user=user, job=job, metrics=metrics, logo=LOGO_SVG)
 
 # --- BILLING SYSTEM ---
 
@@ -4425,7 +4353,7 @@ def api_client_jobs():
             return jsonify({
                 'error': 'Model too large for your plan',
                 'message': f'Your {plan_name} plan supports models up to {max_display}. {model} is ~{model_display}. Upgrade your plan to train larger models.',
-                'upgrade_url': '/client/billing'
+                'upgrade_url': '/billing'
             }), 403
 
         # Dataset - support both uploaded and HuggingFace datasets
@@ -4513,7 +4441,7 @@ def api_client_jobs():
                 'estimated_cost': estimated_cost,
                 'shortfall': credit_check['shortfall'],
                 'gpu_hours': estimated_hours,
-                'upgrade_url': '/client/billing'
+                'upgrade_url': '/billing'
             }), 402
         
         # 2.5. Check spending limit (on CASH spend only?)
@@ -4527,7 +4455,7 @@ def api_client_jobs():
                 'error': 'Exceeds spending limit',
                 'message': f"This job requires ${pay_amount:.2f} cash, exceeding your limit.",
                 'spending_limit': spending_limit,
-                'settings_url': '/client/billing'
+                'settings_url': '/billing'
             }), 400
         
         # 3. Deduct credits upfront (will refund if job fails)
@@ -4729,7 +4657,7 @@ def api_client_jobs():
     user_jobs = [j for j in CLIENT_JOBS.values() if j.get('wallet_id') == wallet_id]
     return jsonify({'jobs': user_jobs})
 
-@app.route('/api/client/jobs/estimate', methods=['POST'])
+@app.route('/api/jobs/estimate', methods=['POST'])
 def api_estimate_job_cost():
     """Calculate estimated cost before starting a job."""
     if 'user_id' not in flask.session:
@@ -4768,7 +4696,7 @@ def api_estimate_job_cost():
         'pay_amount': credit_check['pay_amount']
     })
 
-@app.route('/api/client/jobs/<job_id>/cancel', methods=['POST'])
+@app.route('/api/jobs/<job_id>/cancel', methods=['POST'])
 def api_cancel_job(job_id):
     """Cancel a running job and refund remaining credits."""
     user = _resolve_user_from_request()
@@ -4833,7 +4761,7 @@ def api_cancel_job(job_id):
         'credits_used': credits_used
     })
 
-@app.route('/api/client/jobs/<job_id>')
+@app.route('/api/jobs/<job_id>')
 def api_client_job_detail(job_id):
     user = _resolve_user_from_request()
     if not user:
@@ -4858,7 +4786,7 @@ def api_client_job_detail(job_id):
     
     return jsonify({'job': job})
 
-@app.route('/api/client/jobs/<job_id>/logs')
+@app.route('/api/jobs/<job_id>/logs')
 def api_client_job_logs(job_id):
     job = CLIENT_JOBS.get(job_id)
     if not job:
@@ -4866,7 +4794,7 @@ def api_client_job_logs(job_id):
     
     return jsonify({'logs': job.get('logs', [])})
 
-@app.route('/api/client/jobs/<job_id>/download')
+@app.route('/api/jobs/<job_id>/download')
 def api_client_job_download(job_id):
     """Download trained model from completed job."""
     if 'user_id' not in flask.session:
@@ -4946,2141 +4874,6 @@ def api_client_job_download(job_id):
 
 # --- CLIENT HTML TEMPLATES ---
 
-CLIENT_LOGIN_TEMPLATE = """
-<!DOCTYPE html>
-<html lang="en" class="h-full">
-<head>
-    <meta charset="UTF-8">
-    <title>Elysium | Sign In</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <style>
-        body { font-family: 'Inter', sans-serif; }
-        .bg-grid { background-image: radial-gradient(circle, #e2e8f0 1px, transparent 1px); background-size: 24px 24px; }
-    </style>
-</head>
-<body class="h-full flex bg-slate-50">
-    <!-- Left branding panel -->
-    <div class="hidden lg:flex lg:w-1/2 bg-gradient-to-br from-emerald-600 to-teal-700 relative overflow-hidden">
-        <div class="bg-grid absolute inset-0 opacity-10"></div>
-        <div class="relative z-10 flex flex-col justify-center px-16">
-            <div class="w-12 h-12 mb-6">{{ logo|safe }}</div>
-            <h1 class="text-4xl font-extrabold text-white mb-3">Elysium AI</h1>
-            <p class="text-emerald-100 text-lg mb-8 max-w-md">Train, fine-tune, and deploy AI models at scale. From LLMs to vision models — all in one platform.</p>
-            <div class="space-y-4">
-                <div class="flex items-center gap-3 text-emerald-100">
-                    <div class="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center text-white">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                    </div>
-                    <span class="text-sm">LoRA, DPO, Full Fine-Tune, RLHF</span>
-                </div>
-                <div class="flex items-center gap-3 text-emerald-100">
-                    <div class="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center text-white">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                    </div>
-                    <span class="text-sm">Download trained weights instantly</span>
-                </div>
-                <div class="flex items-center gap-3 text-emerald-100">
-                    <div class="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center text-white">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-                    </div>
-                    <span class="text-sm">Real-time training metrics & logs</span>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Right login panel -->
-    <div class="flex-1 flex items-center justify-center p-8">
-        <div class="w-full max-w-sm">
-            <div class="flex flex-col items-center mb-8 lg:hidden">
-                <div class="w-12 h-12 mb-2">{{ logo|safe }}</div>
-                <h2 class="text-2xl font-extrabold text-slate-900">Elysium AI</h2>
-            </div>
-
-            <div class="lg:block hidden mb-8">
-                <h2 class="text-2xl font-extrabold text-slate-900" id="formTitle">Welcome back</h2>
-                <p class="text-sm text-slate-500 mt-1" id="formSubtitle">Sign in to your account to continue.</p>
-            </div>
-
-            <div id="message" class="hidden mb-4 p-3 rounded-lg text-sm"></div>
-
-            <form id="authForm" onsubmit="event.preventDefault(); submitForm(this)" class="space-y-4">
-                <div>
-                    <label class="block text-xs font-semibold text-slate-600 uppercase mb-1.5">Email</label>
-                    <input name="email" type="email" class="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-sm" placeholder="you@company.com" required autofocus>
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold text-slate-600 uppercase mb-1.5">Password</label>
-                    <input name="password" type="password" class="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-sm" placeholder="••••••••" required>
-                </div>
-                <button type="submit" id="submitBtn" class="w-full py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-lg shadow-sm transition text-sm">Sign In</button>
-            </form>
-
-            <p class="mt-6 text-center text-sm text-slate-500">
-                <span id="toggleText">Don't have an account?</span>
-                <a href="#" onclick="toggleMode(); return false;" class="text-emerald-600 hover:underline font-semibold" id="toggleLink">Create one</a>
-            </p>
-        </div>
-    </div>
-
-    <script>
-        let isSignup = false;
-
-        function toggleMode() {
-            isSignup = !isSignup;
-            const btn = document.getElementById('submitBtn');
-            const toggleText = document.getElementById('toggleText');
-            const toggleLink = document.getElementById('toggleLink');
-            const formTitle = document.getElementById('formTitle');
-            const formSubtitle = document.getElementById('formSubtitle');
-
-            if (isSignup) {
-                btn.innerText = "Create Account";
-                toggleText.innerText = "Already have an account?";
-                toggleLink.innerText = "Sign In";
-                if (formTitle) formTitle.innerText = "Create your account";
-                if (formSubtitle) formSubtitle.innerText = "Start training AI models in minutes.";
-            } else {
-                btn.innerText = "Sign In";
-                toggleText.innerText = "Don't have an account?";
-                toggleLink.innerText = "Create one";
-                if (formTitle) formTitle.innerText = "Welcome back";
-                if (formSubtitle) formSubtitle.innerText = "Sign in to your account to continue.";
-            }
-            hideMessage();
-        }
-
-        function showMessage(msg, isError) {
-            const el = document.getElementById('message');
-            el.className = isError
-                ? 'mb-4 p-3 bg-red-50 border border-red-100 rounded-lg text-red-600 text-sm'
-                : 'mb-4 p-3 bg-emerald-50 border border-emerald-100 rounded-lg text-emerald-600 text-sm';
-            el.innerText = msg;
-            el.classList.remove('hidden');
-        }
-
-        function hideMessage() {
-            document.getElementById('message').classList.add('hidden');
-        }
-
-        function submitForm(form) {
-            const btn = document.getElementById('submitBtn');
-            const origText = btn.innerText;
-            btn.disabled = true;
-            btn.innerText = 'Please wait...';
-
-            const endpoint = isSignup ? '/api/auth/signup' : '/api/auth/login';
-            fetch(endpoint, {method: 'POST', body: new FormData(form)})
-            .then(r => r.json())
-            .then(d => {
-                btn.disabled = false;
-                btn.innerText = origText;
-                if (d.status === 'ok') {
-                    if (isSignup) {
-                        showMessage(d.message || 'Account created! Please check your email to verify.', false);
-                        setTimeout(() => { isSignup = false; toggleMode(); }, 3000);
-                    } else {
-                        location.href = d.redirect || '/client/dashboard';
-                    }
-                } else {
-                    showMessage(d.message || "Authentication failed", true);
-                }
-            })
-            .catch(err => { btn.disabled = false; btn.innerText = origText; showMessage("Connection error. Please try again.", true); });
-        }
-    </script>
-</body>
-</html>
-"""
-
-CLIENT_DASHBOARD_TEMPLATE = """
-<!DOCTYPE html>
-<html lang="en" class="bg-slate-50">
-<head>
-    <meta charset="UTF-8">
-    <title>Elysium | Dashboard</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="//unpkg.com/alpinejs" defer></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <style>
-        body { font-family: 'Inter', sans-serif; }
-        .fade-update { animation: fadeIn 0.3s ease; }
-        @keyframes fadeIn { from { opacity: 0.6; } to { opacity: 1; } }
-        .toast { animation: slideIn 0.3s ease-out; }
-        @keyframes slideIn { from { transform: translateY(-10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-    </style>
-</head>
-<body class="flex h-screen overflow-hidden">
-    <!-- Toast -->
-    <div id="toast" class="hidden fixed top-4 right-4 z-50 toast px-4 py-3 rounded-lg shadow-lg text-sm font-medium"></div>
-
-    <!-- Sidebar -->
-    <aside class="w-64 bg-white border-r border-slate-200 flex flex-col">
-        <div class="p-6 border-b border-slate-100">
-            <a href="/client/dashboard" class="flex items-center gap-3">
-                <div class="w-8 h-8">{{ logo|safe }}</div>
-                <span class="font-bold text-slate-900 tracking-tight">Elysium AI</span>
-            </a>
-        </div>
-        <nav class="flex-1 p-4 space-y-1">
-            <a href="/client/dashboard" class="flex items-center gap-3 px-4 py-3 bg-emerald-50 text-emerald-700 rounded-lg font-medium">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
-                Dashboard
-            </a>
-            <a href="/client/upload" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-                Upload Dataset
-            </a>
-            <a href="/client/train" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                New Training
-            </a>
-            <a href="/client/billing" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
-                Billing
-            </a>
-            <a href="/client/api-keys" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
-                API Keys
-            </a>
-        </nav>
-        <div class="p-4 border-t border-slate-100 space-y-2">
-            <div class="flex items-center gap-3 px-2">
-                <div class="w-8 h-8 bg-emerald-100 rounded-full flex items-center justify-center text-emerald-700 font-bold text-sm">{{ user.email[0]|upper if user else '?' }}</div>
-                <div class="flex-1 min-w-0">
-                    <p class="text-sm font-medium text-slate-900 truncate">{{ user.email if user else 'Guest' }}</p>
-                    <p class="text-xs text-slate-400">{{ (user.plan or 'free')|capitalize }} Plan</p>
-                </div>
-            </div>
-            <a href="/api/auth/logout" class="flex items-center gap-3 px-4 py-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg text-sm transition">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-                Logout
-            </a>
-        </div>
-    </aside>
-
-    <!-- Main -->
-    <main class="flex-1 overflow-y-auto p-8">
-        <div class="max-w-6xl mx-auto">
-            <!-- Header -->
-            <div class="flex justify-between items-center mb-8">
-                <div>
-                    <h1 class="text-2xl font-extrabold text-slate-900">Welcome back{{ ', ' + user.email.split('@')[0] if user else '' }}</h1>
-                    <p class="text-slate-500 mt-0.5">Manage your AI training jobs and models.</p>
-                </div>
-                <a href="/client/train" class="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-lg shadow-sm transition flex items-center gap-2">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-                    New Training
-                </a>
-            </div>
-
-            <!-- Quick Actions (shown when no jobs) -->
-            {% if jobs|length == 0 %}
-            <div class="bg-gradient-to-br from-emerald-500 to-teal-600 rounded-2xl p-8 mb-8 text-white">
-                <h2 class="text-xl font-bold mb-2">Get Started with Elysium AI</h2>
-                <p class="text-emerald-100 mb-6">Train your first model in 3 simple steps.</p>
-                <div class="grid grid-cols-3 gap-4">
-                    <a href="/client/upload" class="bg-white/15 hover:bg-white/25 backdrop-blur rounded-xl p-4 transition">
-                        <div class="text-2xl mb-2">1.</div>
-                        <p class="font-semibold">Upload Data</p>
-                        <p class="text-sm text-emerald-100 mt-1">JSON, CSV, or Parquet</p>
-                    </a>
-                    <a href="/client/train" class="bg-white/15 hover:bg-white/25 backdrop-blur rounded-xl p-4 transition">
-                        <div class="text-2xl mb-2">2.</div>
-                        <p class="font-semibold">Configure Training</p>
-                        <p class="text-sm text-emerald-100 mt-1">Choose model & params</p>
-                    </a>
-                    <div class="bg-white/10 rounded-xl p-4">
-                        <div class="text-2xl mb-2">3.</div>
-                        <p class="font-semibold">Download Model</p>
-                        <p class="text-sm text-emerald-100 mt-1">Get your fine-tuned weights</p>
-                    </div>
-                </div>
-            </div>
-            {% endif %}
-
-            <!-- Stats -->
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
-                <div class="bg-white rounded-xl border border-slate-200 p-5 hover:shadow-md transition">
-                    <div class="flex items-center justify-between mb-2">
-                        <p class="text-slate-500 text-sm font-medium">Total Jobs</p>
-                        <div class="w-8 h-8 bg-slate-100 rounded-lg flex items-center justify-center">
-                            <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
-                        </div>
-                    </div>
-                    <p class="text-3xl font-bold text-slate-900" id="statTotal">{{ jobs|length }}</p>
-                </div>
-                <div class="bg-white rounded-xl border border-slate-200 p-5 hover:shadow-md transition">
-                    <div class="flex items-center justify-between mb-2">
-                        <p class="text-slate-500 text-sm font-medium">Active</p>
-                        <div class="w-8 h-8 bg-blue-50 rounded-lg flex items-center justify-center">
-                            <span class="w-2.5 h-2.5 bg-blue-500 rounded-full animate-pulse"></span>
-                        </div>
-                    </div>
-                    <p class="text-3xl font-bold text-emerald-500" id="statActive">{{ jobs|selectattr('status', 'in', ['ACTIVE','RUNNING'])|list|length }}</p>
-                </div>
-                <div class="bg-white rounded-xl border border-slate-200 p-5 hover:shadow-md transition">
-                    <div class="flex items-center justify-between mb-2">
-                        <p class="text-slate-500 text-sm font-medium">Datasets</p>
-                        <div class="w-8 h-8 bg-purple-50 rounded-lg flex items-center justify-center">
-                            <svg class="w-4 h-4 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7c0-2-1-3-3-3H7C5 4 4 5 4 7z"/></svg>
-                        </div>
-                    </div>
-                    <p class="text-3xl font-bold text-slate-900" id="statDatasets">{{ datasets|length }}</p>
-                </div>
-                <div class="bg-white rounded-xl border border-slate-200 p-5 hover:shadow-md transition">
-                    <div class="flex items-center justify-between mb-2">
-                        <p class="text-slate-500 text-sm font-medium">GPU Hours Left</p>
-                        <div class="w-8 h-8 bg-emerald-50 rounded-lg flex items-center justify-center">
-                            <svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                        </div>
-                    </div>
-                    {% set hours_inc = 250 if user.plan == 'enterprise' else (50 if user.plan == 'pro' else 5) %}
-                    {% set rem = (hours_inc - usage.gpu_hours_used) %}
-                    <div class="flex items-baseline gap-1">
-                        <p class="text-3xl font-bold text-slate-900">{{ "%.1f"|format(rem if rem > 0 else 0) }}h</p>
-                        <span class="text-xs text-slate-400">/ {{ hours_inc }}h</span>
-                    </div>
-                    {% if user.balance and user.balance > 0 %}
-                    <p class="text-xs text-emerald-600 font-bold mt-1">+ ${{ "%.2f"|format(user.balance) }} cash</p>
-                    {% endif %}
-                </div>
-            </div>
-
-            <!-- Active Jobs Section -->
-            <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden mb-6" id="activeJobsSection">
-                <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-                    <div class="flex items-center gap-2">
-                        <span class="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></span>
-                        <h3 class="font-bold text-slate-800">Active Jobs</h3>
-                    </div>
-                    <span class="text-xs text-slate-500" id="activeCount">{% set active_jobs = jobs|selectattr('status', 'in', ['PENDING', 'QUEUED', 'ACTIVE', 'RUNNING'])|list %}{{ active_jobs|length }} running</span>
-                </div>
-                <div id="activeJobsBody">
-                <table class="w-full text-left">
-                    <thead class="bg-slate-50 text-slate-500 text-xs uppercase font-semibold">
-                        <tr>
-                            <th class="px-6 py-3">Model</th>
-                            <th class="px-6 py-3">Dataset</th>
-                            <th class="px-6 py-3">Status</th>
-                            <th class="px-6 py-3">Progress</th>
-                            <th class="px-6 py-3"></th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-100">
-                        {% for job in jobs if job.status in ['PENDING', 'QUEUED', 'ACTIVE', 'RUNNING'] %}
-                        <tr class="hover:bg-slate-50 transition group">
-                            <td class="px-6 py-4">
-                                <p class="text-sm font-medium text-slate-800">{{ job.model.split('/')[-1] }}</p>
-                                <p class="text-xs text-slate-400 font-mono">{{ job.job_id[:12] }}...</p>
-                            </td>
-                            <td class="px-6 py-4 text-sm text-slate-500">{{ job.dataset or job.hf_dataset_id or 'Default' }}</td>
-                            <td class="px-6 py-4">
-                                <div class="flex items-center gap-1.5">
-                                    {% if job.get('privacy_level', 'standard') != 'standard' %}
-                                    <span class="text-xs px-1.5 py-0.5 rounded {% if job.get('privacy_level') == 'maximum' %}bg-amber-100 text-amber-600{% else %}bg-emerald-100 text-emerald-600{% endif %}">🔒</span>
-                                    {% endif %}
-                                    <span class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full
-                                        {% if job.status in ['ACTIVE', 'RUNNING'] %}bg-blue-100 text-blue-700
-                                        {% else %}bg-amber-100 text-amber-700{% endif %}">
-                                        {% if job.status in ['ACTIVE', 'RUNNING'] %}<span class="w-1.5 h-1.5 bg-blue-500 rounded-full animate-pulse"></span>{% endif %}
-                                        {{ job.status }}
-                                    </span>
-                                </div>
-                            </td>
-                            <td class="px-6 py-4">
-                                <div class="flex items-center gap-3">
-                                    <div class="flex-1 bg-slate-100 rounded-full h-2">
-                                        <div class="bg-emerald-500 h-2 rounded-full transition-all duration-1000" style="width: {{ job.progress|default(0) }}%"></div>
-                                    </div>
-                                    <span class="text-xs font-medium text-slate-600 w-8">{{ job.progress|default(0) }}%</span>
-                                </div>
-                            </td>
-                            <td class="px-6 py-4">
-                                <a href="/client/jobs/{{ job.job_id }}" class="text-emerald-600 hover:text-emerald-700 font-medium text-sm opacity-0 group-hover:opacity-100 transition">View →</a>
-                            </td>
-                        </tr>
-                        {% else %}
-                        <tr>
-                            <td colspan="5" class="px-6 py-8 text-center">
-                                <div class="text-slate-300 mb-2">
-                                    <svg class="w-10 h-10 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                                </div>
-                                <p class="text-slate-400 text-sm">No active jobs.</p>
-                                <a href="/client/train" class="text-emerald-600 hover:underline text-sm font-medium">Start a new training →</a>
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-                </div>
-            </div>
-
-            <!-- Job History Section -->
-            <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-                <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-                    <h3 class="font-bold text-slate-800">Job History</h3>
-                    <span class="text-xs text-slate-500">{% set completed_jobs = jobs|selectattr('status', 'in', ['COMPLETED', 'FAILED', 'CANCELLED'])|list %}{{ completed_jobs|length }} jobs</span>
-                </div>
-                <table class="w-full text-left">
-                    <thead class="bg-slate-50 text-slate-500 text-xs uppercase font-semibold">
-                        <tr>
-                            <th class="px-6 py-3">Model</th>
-                            <th class="px-6 py-3">Dataset</th>
-                            <th class="px-6 py-3">Status</th>
-                            <th class="px-6 py-3">Cost</th>
-                            <th class="px-6 py-3"></th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-100">
-                        {% for job in jobs if job.status in ['COMPLETED', 'FAILED', 'CANCELLED'] %}
-                        <tr class="hover:bg-slate-50 transition group">
-                            <td class="px-6 py-4">
-                                <p class="text-sm font-medium text-slate-800">{{ job.model.split('/')[-1] }}</p>
-                                <p class="text-xs text-slate-400 font-mono">{{ job.job_id[:12] }}...</p>
-                            </td>
-                            <td class="px-6 py-4 text-sm text-slate-500">{{ job.dataset or job.hf_dataset_id or 'Default' }}</td>
-                            <td class="px-6 py-4">
-                                <span class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full
-                                    {% if job.status == 'COMPLETED' %}bg-green-100 text-green-700
-                                    {% elif job.status == 'FAILED' %}bg-red-100 text-red-700
-                                    {% else %}bg-slate-100 text-slate-600{% endif %}">
-                                    {% if job.status == 'COMPLETED' %}
-                                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
-                                    {% endif %}
-                                    {{ job.status }}
-                                </span>
-                            </td>
-                            <td class="px-6 py-4 text-sm font-medium text-slate-700">${{ "%.2f"|format(job.estimated_cost|default(0)) }}</td>
-                            <td class="px-6 py-4">
-                                <div class="flex items-center gap-2">
-                                    <a href="/client/jobs/{{ job.job_id }}" class="text-slate-500 hover:text-slate-700 text-sm font-medium transition">View</a>
-                                    {% if job.status == 'COMPLETED' %}
-                                    <a href="/api/client/jobs/{{ job.job_id }}/download" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold rounded-lg transition shadow-sm">
-                                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                                        Download
-                                    </a>
-                                    {% endif %}
-                                </div>
-                            </td>
-                        </tr>
-                        {% else %}
-                        <tr>
-                            <td colspan="5" class="px-6 py-8 text-center text-slate-400 text-sm">
-                                No completed jobs yet.
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </main>
-
-    <script>
-        // AJAX-based refresh - no more jarring page reloads
-        let refreshTimer = null;
-        async function refreshJobs() {
-            try {
-                const r = await fetch('/api/client/jobs');
-                const data = await r.json();
-                if (data.jobs) {
-                    const active = data.jobs.filter(j => ['PENDING','QUEUED','ACTIVE','RUNNING'].includes(j.status));
-                    document.getElementById('statActive').textContent = active.length;
-                    document.getElementById('activeCount').textContent = active.length + ' running';
-
-                    // Update progress bars for active jobs inline
-                    active.forEach(j => {
-                        const row = document.querySelector(`a[href="/client/jobs/${j.job_id}"]`);
-                        if (row) {
-                            const bar = row.closest('tr')?.querySelector('.bg-emerald-500');
-                            const pct = row.closest('tr')?.querySelector('.text-xs.font-medium');
-                            if (bar) bar.style.width = (j.progress || 0) + '%';
-                            if (pct) pct.textContent = (j.progress || 0) + '%';
-                        }
-                    });
-
-                    // Check if any job just completed (reload to update history table)
-                    const completed = data.jobs.filter(j => j.status === 'COMPLETED').length;
-                    const currentCompleted = document.querySelectorAll('.bg-green-100').length;
-                    if (completed !== currentCompleted) {
-                        location.reload();
-                    }
-                }
-            } catch(e) {}
-        }
-
-        // Refresh every 5s but only if there are active jobs
-        {% set has_active = jobs|selectattr('status', 'in', ['PENDING', 'QUEUED', 'ACTIVE', 'RUNNING'])|list|length > 0 %}
-        {% if has_active %}
-        refreshTimer = setInterval(() => {
-            if (!document.hidden) refreshJobs();
-        }, 5000);
-        {% endif %}
-    </script>
-</body>
-</html>
-"""
-
-CLIENT_UPLOAD_TEMPLATE = """
-<!DOCTYPE html>
-<html lang="en" class="bg-slate-50">
-<head>
-    <meta charset="UTF-8">
-    <title>Elysium | Upload Dataset</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <style>
-        body { font-family: 'Inter', sans-serif; }
-        .toast { animation: slideIn 0.3s ease-out; }
-        @keyframes slideIn { from { transform: translateY(-10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-    </style>
-</head>
-<body class="flex h-screen overflow-hidden">
-    <!-- Toast -->
-    <div id="toast" class="hidden fixed top-4 right-4 z-50 toast px-4 py-3 rounded-lg shadow-lg text-sm font-medium"></div>
-
-    <!-- Sidebar -->
-    <aside class="w-64 bg-white border-r border-slate-200 flex flex-col">
-        <div class="p-6 border-b border-slate-100">
-            <a href="/client/dashboard" class="flex items-center gap-3">
-                <div class="w-8 h-8">{{ logo|safe }}</div>
-                <span class="font-bold text-slate-900">Elysium AI</span>
-            </a>
-        </div>
-        <nav class="flex-1 p-4 space-y-1">
-            <a href="/client/dashboard" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
-                Dashboard
-            </a>
-            <a href="/client/upload" class="flex items-center gap-3 px-4 py-3 bg-emerald-50 text-emerald-700 rounded-lg font-medium">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-                Upload Dataset
-            </a>
-            <a href="/client/train" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                New Training
-            </a>
-            <a href="/client/billing" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
-                Billing
-            </a>
-            <a href="/client/api-keys" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
-                API Keys
-            </a>
-        </nav>
-        <div class="p-4 border-t border-slate-100">
-            <a href="/api/auth/logout" class="flex items-center gap-3 px-4 py-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg text-sm transition">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-                Logout
-            </a>
-        </div>
-    </aside>
-
-    <!-- Main -->
-    <main class="flex-1 overflow-y-auto p-8">
-        <div class="max-w-3xl mx-auto">
-            <h1 class="text-2xl font-extrabold text-slate-900 mb-1">Upload Dataset</h1>
-            <p class="text-slate-500 mb-8">Upload your training data in JSON, JSONL, CSV, or Parquet format.</p>
-
-            <!-- Dropzone -->
-            <div id="dropzone"
-                 class="border-2 border-dashed border-slate-300 rounded-2xl p-12 text-center hover:border-emerald-500 hover:bg-emerald-50/30 transition-all cursor-pointer bg-white"
-                 ondragover="event.preventDefault(); this.classList.add('border-emerald-500', 'bg-emerald-50')"
-                 ondragleave="this.classList.remove('border-emerald-500', 'bg-emerald-50')"
-                 ondrop="handleDrop(event)"
-                 onclick="document.getElementById('fileInput').click()">
-                <svg class="w-16 h-16 mx-auto text-slate-300 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
-                </svg>
-                <p class="text-slate-700 font-semibold mb-1">Drag & drop your file here</p>
-                <p class="text-sm text-slate-500">or click to browse</p>
-                <div class="flex items-center justify-center gap-2 mt-4">
-                    <span class="px-2 py-0.5 bg-slate-100 text-slate-500 text-xs rounded font-mono">JSON</span>
-                    <span class="px-2 py-0.5 bg-slate-100 text-slate-500 text-xs rounded font-mono">JSONL</span>
-                    <span class="px-2 py-0.5 bg-slate-100 text-slate-500 text-xs rounded font-mono">CSV</span>
-                    <span class="px-2 py-0.5 bg-slate-100 text-slate-500 text-xs rounded font-mono">Parquet</span>
-                    <span class="text-xs text-slate-400">max 100MB</span>
-                </div>
-                <input type="file" id="fileInput" class="hidden" accept=".json,.jsonl,.csv,.parquet,.zip" onchange="handleFile(this.files[0])">
-            </div>
-
-            <!-- Progress -->
-            <div id="progress" class="hidden mt-6 bg-white rounded-xl border border-slate-200 p-6">
-                <div class="flex items-center gap-4 mb-4">
-                    <div class="w-10 h-10 bg-emerald-100 rounded-lg flex items-center justify-center">
-                        <svg class="w-5 h-5 text-emerald-600 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                    </div>
-                    <div class="flex-1">
-                        <p id="fileName" class="font-medium text-slate-900">filename.json</p>
-                        <p id="fileSize" class="text-sm text-slate-500">0 KB</p>
-                    </div>
-                </div>
-                <div class="w-full bg-slate-100 rounded-full h-2.5 mb-2">
-                    <div id="progressBar" class="bg-emerald-500 h-2.5 rounded-full transition-all" style="width: 0%"></div>
-                </div>
-                <p id="progressText" class="text-sm text-slate-500 text-center">Uploading...</p>
-            </div>
-
-            <!-- Success -->
-            <div id="success" class="hidden mt-6 bg-emerald-50 border border-emerald-200 rounded-xl p-8 text-center">
-                <svg class="w-14 h-14 mx-auto text-emerald-500 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                <p class="text-emerald-800 font-bold text-lg">Upload Complete!</p>
-                <p class="text-emerald-600 text-sm mb-5">Your dataset is ready for training.</p>
-                <div class="flex items-center justify-center gap-3">
-                    <a href="/client/train" class="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-lg transition shadow-sm">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                        Start Training
-                    </a>
-                    <button onclick="resetUpload()" class="px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium rounded-lg transition text-sm">
-                        Upload Another
-                    </button>
-                </div>
-            </div>
-
-            <!-- Error -->
-            <div id="uploadError" class="hidden mt-6 bg-red-50 border border-red-200 rounded-xl p-6 text-center">
-                <p class="text-red-800 font-bold">Upload Failed</p>
-                <p id="errorMsg" class="text-red-600 text-sm mt-1 mb-4"></p>
-                <button onclick="resetUpload()" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg transition text-sm">Try Again</button>
-            </div>
-
-            <!-- Existing Datasets -->
-            {% if datasets and datasets|length > 0 %}
-            <div class="mt-8">
-                <h2 class="text-sm font-bold text-slate-700 uppercase mb-3">Your Datasets</h2>
-                <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
-                    <div class="divide-y divide-slate-100">
-                        {% for ds in datasets %}
-                        <div class="flex items-center gap-3 px-5 py-3 hover:bg-slate-50 transition">
-                            <div class="w-8 h-8 bg-purple-50 rounded-lg flex items-center justify-center">
-                                <svg class="w-4 h-4 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                            </div>
-                            <div class="flex-1">
-                                <p class="text-sm font-medium text-slate-800">{{ ds }}</p>
-                            </div>
-                            <a href="/client/train" class="text-xs text-emerald-600 hover:underline font-medium">Use for training →</a>
-                        </div>
-                        {% endfor %}
-                    </div>
-                </div>
-            </div>
-            {% endif %}
-        </div>
-    </main>
-
-    <script>
-        function handleDrop(e) {
-            e.preventDefault();
-            e.target.classList.remove('border-emerald-500', 'bg-emerald-50');
-            const file = e.dataTransfer.files[0];
-            if (file) handleFile(file);
-        }
-
-        function handleFile(file) {
-            // Validate file size
-            if (file.size > 100 * 1024 * 1024) {
-                document.getElementById('uploadError').classList.remove('hidden');
-                document.getElementById('errorMsg').textContent = 'File too large. Maximum size is 100MB.';
-                return;
-            }
-
-            document.getElementById('dropzone').classList.add('hidden');
-            document.getElementById('uploadError').classList.add('hidden');
-            document.getElementById('progress').classList.remove('hidden');
-            document.getElementById('fileName').textContent = file.name;
-            document.getElementById('fileSize').textContent = formatSize(file.size);
-
-            const formData = new FormData();
-            formData.append('file', file);
-
-            const xhr = new XMLHttpRequest();
-            xhr.open('POST', '/api/client/datasets/upload');
-
-            xhr.upload.onprogress = (e) => {
-                if (e.lengthComputable) {
-                    const pct = (e.loaded / e.total) * 100;
-                    document.getElementById('progressBar').style.width = pct + '%';
-                    document.getElementById('progressText').textContent = Math.round(pct) + '% uploaded';
-                }
-            };
-
-            xhr.onload = () => {
-                document.getElementById('progress').classList.add('hidden');
-                if (xhr.status === 200) {
-                    document.getElementById('success').classList.remove('hidden');
-                } else {
-                    document.getElementById('uploadError').classList.remove('hidden');
-                    let msg = 'Unknown error';
-                    try { msg = JSON.parse(xhr.responseText).error || xhr.responseText; } catch(e) { msg = xhr.responseText; }
-                    document.getElementById('errorMsg').textContent = msg;
-                }
-            };
-
-            xhr.onerror = () => {
-                document.getElementById('progress').classList.add('hidden');
-                document.getElementById('uploadError').classList.remove('hidden');
-                document.getElementById('errorMsg').textContent = 'Connection error. Please try again.';
-            };
-
-            xhr.send(formData);
-        }
-
-        function resetUpload() {
-            document.getElementById('dropzone').classList.remove('hidden');
-            document.getElementById('progress').classList.add('hidden');
-            document.getElementById('success').classList.add('hidden');
-            document.getElementById('uploadError').classList.add('hidden');
-            document.getElementById('fileInput').value = '';
-        }
-
-        function formatSize(bytes) {
-            if (bytes < 1024) return bytes + ' B';
-            if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
-            return (bytes / 1048576).toFixed(1) + ' MB';
-        }
-    </script>
-</body>
-</html>
-"""
-
-CLIENT_TRAIN_TEMPLATE = """
-<!DOCTYPE html>
-<html lang="en" class="bg-slate-50">
-
-<head>
-    <meta charset="UTF-8">
-    <title>Elysium | New Training</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <style>
-        body {
-            font-family: 'Inter', sans-serif;
-        }
-
-        .step-panel {
-            display: none;
-            animation: fadeIn 0.3s ease;
-        }
-
-        .step-panel.active {
-            display: block;
-        }
-
-        @keyframes fadeIn {
-            from {
-                opacity: 0;
-                transform: translateY(8px);
-            }
-
-            to {
-                opacity: 1;
-                transform: translateY(0);
-            }
-        }
-
-        .model-card {
-            transition: all 0.2s;
-        }
-
-        .model-card:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-        }
-
-        .model-card.selected {
-            border-color: #10B981 !important;
-            background: #ECFDF5 !important;
-        }
-
-        .preset-btn.active {
-            border-color: #10B981 !important;
-            background: #ECFDF5 !important;
-            color: #047857 !important;
-        }
-
-        .verify-badge {
-            animation: popIn 0.3s ease;
-        }
-
-        @keyframes popIn {
-            from {
-                transform: scale(0.8);
-                opacity: 0;
-            }
-
-            to {
-                transform: scale(1);
-                opacity: 1;
-            }
-        }
-    </style>
-</head>
-
-<body class="flex h-screen overflow-hidden">
-    <!-- Sidebar -->
-    <aside class="w-64 bg-white border-r border-slate-200 flex flex-col">
-        <div class="p-6 border-b border-slate-100">
-            <a href="/client/dashboard" class="flex items-center gap-3">
-                <div class="w-8 h-8">{{ logo|safe }}</div>
-                <span class="font-bold text-slate-900">Elysium AI</span>
-            </a>
-        </div>
-        <nav class="flex-1 p-4 space-y-1">
-            <a href="/client/dashboard"
-                class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                        d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-                </svg>
-                Dashboard
-            </a>
-            <a href="/client/upload"
-                class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                        d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-                </svg>
-                Upload Dataset
-            </a>
-            <a href="/client/train"
-                class="flex items-center gap-3 px-4 py-3 bg-emerald-50 text-emerald-700 rounded-lg font-medium">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                        d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
-                New Training
-            </a>
-            <a href="/client/billing"
-                class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                        d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
-                </svg>
-                Billing
-            </a>
-            <a href="/client/api-keys" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
-                API Keys
-            </a>
-        </nav>
-        <div class="p-4 border-t border-slate-100">
-            <a href="/api/auth/logout" class="flex items-center gap-3 px-4 py-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg text-sm transition">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-                Logout
-            </a>
-        </div>
-    </aside>
-
-    <!-- Main -->
-    <main class="flex-1 overflow-y-auto p-8">
-        <div class="max-w-3xl mx-auto">
-            <h1 class="text-2xl font-extrabold text-slate-900 mb-1">New Training Job</h1>
-            <p class="text-slate-500 mb-6">Configure and launch your AI model training in 3 simple steps.</p>
-
-            <!-- Step Indicator -->
-            <div class="flex items-center gap-2 mb-8">
-                <div id="stepInd1"
-                    class="flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold bg-emerald-500 text-white transition-all">
-                    <span class="w-6 h-6 flex items-center justify-center rounded-full bg-white/20 text-xs">1</span>
-                    Select Model
-                </div>
-                <div class="w-8 h-0.5 bg-slate-200" id="bar1"></div>
-                <div id="stepInd2"
-                    class="flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold bg-slate-200 text-slate-500 transition-all">
-                    <span class="w-6 h-6 flex items-center justify-center rounded-full bg-slate-300/50 text-xs">2</span>
-                    Data & Config
-                </div>
-                <div class="w-8 h-0.5 bg-slate-200" id="bar2"></div>
-                <div id="stepInd3"
-                    class="flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold bg-slate-200 text-slate-500 transition-all">
-                    <span class="w-6 h-6 flex items-center justify-center rounded-full bg-slate-300/50 text-xs">3</span>
-                    Review & Launch
-                </div>
-            </div>
-
-            <!-- ==================== STEP 1: SELECT MODEL ==================== -->
-            <div id="step1" class="step-panel active">
-                <div class="bg-white rounded-xl border border-slate-200 p-6 space-y-6">
-                    <!-- Model Type -->
-                    <div>
-                        <label class="block text-sm font-semibold text-slate-700 mb-3">What type of AI do you want to
-                            train?</label>
-                        <div class="grid grid-cols-3 sm:grid-cols-6 gap-3">
-                            <button type="button" onclick="selectModelType('llm')" id="typeBtn-llm"
-                                class="model-card selected px-4 py-4 border-2 border-emerald-500 bg-emerald-50 rounded-xl text-center">
-                                <div class="text-2xl mb-1">🤖</div>
-                                <div class="text-sm font-semibold text-slate-700">LLM</div>
-                                <div class="text-xs text-slate-400">Text & Chat</div>
-                            </button>
-                            <button type="button" onclick="selectModelType('code')" id="typeBtn-code"
-                                class="model-card px-4 py-4 border-2 border-slate-200 rounded-xl text-center">
-                                <div class="text-2xl mb-1">💻</div>
-                                <div class="text-sm font-semibold text-slate-700">Code</div>
-                                <div class="text-xs text-slate-400">Programming</div>
-                            </button>
-                            <button type="button" onclick="selectModelType('vision')" id="typeBtn-vision"
-                                class="model-card px-4 py-4 border-2 border-slate-200 rounded-xl text-center">
-                                <div class="text-2xl mb-1">👁️</div>
-                                <div class="text-sm font-semibold text-slate-700">Vision</div>
-                                <div class="text-xs text-slate-400">Images</div>
-                            </button>
-                            <button type="button" onclick="selectModelType('audio')" id="typeBtn-audio"
-                                class="model-card px-4 py-4 border-2 border-slate-200 rounded-xl text-center">
-                                <div class="text-2xl mb-1">🎵</div>
-                                <div class="text-sm font-semibold text-slate-700">Audio</div>
-                                <div class="text-xs text-slate-400">Speech & Sound</div>
-                            </button>
-                            <button type="button" onclick="selectModelType('multimodal')" id="typeBtn-multimodal"
-                                class="model-card px-4 py-4 border-2 border-slate-200 rounded-xl text-center">
-                                <div class="text-2xl mb-1">🔗</div>
-                                <div class="text-sm font-semibold text-slate-700">Multimodal</div>
-                                <div class="text-xs text-slate-400">Mixed Input</div>
-                            </button>
-                            <button type="button" onclick="selectModelType('classification')"
-                                id="typeBtn-classification"
-                                class="model-card px-4 py-4 border-2 border-slate-200 rounded-xl text-center">
-                                <div class="text-2xl mb-1">🏷️</div>
-                                <div class="text-sm font-semibold text-slate-700">Classify</div>
-                                <div class="text-xs text-slate-400">Labels & Tags</div>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Base Model Selection -->
-                    <div>
-                        <label class="block text-sm font-semibold text-slate-700 mb-2">Choose a Base Model</label>
-                        <select id="modelSelect"
-                            class="w-full px-3 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm">
-                            <optgroup label="🤖 LLM - Quick Start" id="llm-models">
-                                <option value="TinyLlama/TinyLlama-1.1B-Chat-v1.0">TinyLlama 1.1B (Fast, ~$0.10)</option>
-                                <option value="microsoft/phi-2">Phi-2 2.7B (Efficient)</option>
-                                <option value="microsoft/Phi-3-mini-4k-instruct">Phi-3 Mini 3.8B</option>
-                                <option value="mistralai/Mistral-7B-Instruct-v0.2">Mistral 7B (High Quality)</option>
-                                <option value="meta-llama/Meta-Llama-3-8B-Instruct">Llama 3 8B (Production)</option>
-                                <option value="meta-llama/Meta-Llama-3.1-8B-Instruct">Llama 3.1 8B</option>
-                                <option value="meta-llama/Meta-Llama-3.1-70B-Instruct">Llama 3.1 70B</option>
-                                <option value="Qwen/Qwen2-7B-Instruct">Qwen2 7B (Multilingual)</option>
-                                <option value="google/gemma-2-9b-it">Gemma 2 9B</option>
-                                <option value="google/gemma-2-27b-it">Gemma 2 27B</option>
-                                <option value="deepseek-ai/DeepSeek-V2-Lite">DeepSeek-V2 Lite</option>
-                                <option value="mistralai/Mixtral-8x7B-Instruct-v0.1">Mixtral 8x7B</option>
-                                <option value="stabilityai/stablelm-2-1_6b-chat">StableLM 2 1.6B</option>
-                            </optgroup>
-                            <optgroup label="💻 Code Models" id="code-models" style="display:none">
-                                <option value="codellama/CodeLlama-7b-Instruct-hf">CodeLlama 7B</option>
-                                <option value="codellama/CodeLlama-13b-Instruct-hf">CodeLlama 13B</option>
-                                <option value="codellama/CodeLlama-34b-Instruct-hf">CodeLlama 34B</option>
-                                <option value="deepseek-ai/deepseek-coder-6.7b-instruct">DeepSeek-Coder 6.7B</option>
-                                <option value="bigcode/starcoder2-7b">StarCoder2 7B</option>
-                                <option value="bigcode/starcoder2-15b">StarCoder2 15B</option>
-                                <option value="google/codegemma-7b-it">CodeGemma 7B</option>
-                            </optgroup>
-                            <optgroup label="👁️ Vision Models" id="vision-models" style="display:none">
-                                <option value="llava-hf/llava-v1.6-mistral-7b-hf">LLaVA 1.6 Mistral 7B</option>
-                                <option value="Qwen/Qwen-VL-Chat">Qwen-VL Chat</option>
-                                <option value="Qwen/Qwen2-VL-7B-Instruct">Qwen2-VL 7B</option>
-                                <option value="microsoft/Florence-2-large">Florence-2 Large</option>
-                                <option value="openai/clip-vit-large-patch14">CLIP ViT-L/14</option>
-                                <option value="google/vit-base-patch16-224">ViT Base</option>
-                                <option value="OpenGVLab/InternVL-Chat-V1-5">InternVL 1.5</option>
-                            </optgroup>
-                            <optgroup label="🎵 Audio Models" id="audio-models" style="display:none">
-                                <option value="openai/whisper-large-v3">Whisper Large v3 (ASR)</option>
-                                <option value="openai/whisper-medium">Whisper Medium (Faster)</option>
-                                <option value="microsoft/speecht5_tts">SpeechT5 (TTS)</option>
-                                <option value="suno/bark">Bark (TTS)</option>
-                                <option value="facebook/musicgen-small">MusicGen Small</option>
-                                <option value="facebook/wav2vec2-large-960h">Wav2Vec2 Large</option>
-                            </optgroup>
-                            <optgroup label="🔗 Multimodal Models" id="multimodal-models" style="display:none">
-                                <option value="llava-hf/llava-v1.6-34b-hf">LLaVA-NeXT 34B</option>
-                                <option value="HuggingFaceM4/idefics2-8b">Idefics2 8B</option>
-                                <option value="adept/fuyu-8b">Fuyu-8B</option>
-                            </optgroup>
-                            <optgroup label="🏷️ Classification Models" id="class-models" style="display:none">
-                                <option value="bert-base-uncased">BERT Base (110M)</option>
-                                <option value="roberta-base">RoBERTa Base (125M)</option>
-                                <option value="distilbert-base-uncased">DistilBERT (66M, Fast)</option>
-                                <option value="microsoft/deberta-v3-base">DeBERTa-v3 Base (86M)</option>
-                                <option value="albert-base-v2">ALBERT Base v2 (11M)</option>
-                                <option value="xlnet-base-cased">XLNet Base (110M)</option>
-                            </optgroup>
-                            <option value="custom">📝 Custom Model (HuggingFace ID)</option>
-                        </select>
-                        <div id="customModelInput" class="hidden mt-2">
-                            <input id="customModelId" placeholder="e.g., unsloth/llama-3-8b-bnb-4bit"
-                                class="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono text-sm">
-                            <p class="text-xs text-slate-400 mt-1">Enter any HuggingFace model ID. Private models
-                                require HF_TOKEN.</p>
-                        </div>
-                    </div>
-
-                    <!-- Verify Model -->
-                    <div class="flex items-center gap-3">
-                        <button type="button" onclick="verifyModel()" id="verifyBtn"
-                            class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-lg text-sm transition flex items-center gap-2">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                            Verify Model
-                        </button>
-                        <div id="verifyResult" class="text-sm"></div>
-                    </div>
-                    <div id="modelInfoCard" class="hidden bg-emerald-50 border border-emerald-200 rounded-lg p-4">
-                        <div class="flex items-start gap-3">
-                            <div class="text-2xl">✅</div>
-                            <div class="flex-1 text-sm">
-                                <p class="font-semibold text-emerald-800" id="modelInfoName"></p>
-                                <div class="grid grid-cols-3 gap-2 mt-2 text-emerald-700">
-                                    <div><span class="text-xs text-emerald-500">Type</span><br><span id="modelInfoType"
-                                            class="font-medium">-</span></div>
-                                    <div><span class="text-xs text-emerald-500">Parameters</span><br><span
-                                            id="modelInfoParams" class="font-medium">-</span></div>
-                                    <div><span class="text-xs text-emerald-500">VRAM Est.</span><br><span
-                                            id="modelInfoVram" class="font-medium">-</span></div>
-                                </div>
-                                <div class="flex gap-3 mt-2 text-xs text-emerald-600">
-                                    <span id="modelInfoDownloads"></span>
-                                    <span id="modelInfoLikes"></span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <div class="flex justify-end mt-4">
-                    <button onclick="goToStep(2)"
-                        class="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-lg shadow-sm transition flex items-center gap-2">
-                        Next: Data & Config <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-                        </svg>
-                    </button>
-                </div>
-            </div>
-
-            <!-- ==================== STEP 2: DATA & CONFIG ==================== -->
-            <div id="step2" class="step-panel">
-                <div class="bg-white rounded-xl border border-slate-200 p-6 space-y-6">
-                    <!-- Dataset -->
-                    <div>
-                        <label class="block text-sm font-semibold text-slate-700 mb-2">Training Dataset</label>
-                        <select id="datasetSelect" onchange="onDatasetChange()"
-                            class="w-full px-3 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm">
-                            <option value="">-- Select your dataset --</option>
-                            {% for ds in datasets %}
-                            <option value="{{ ds }}">{{ ds }}</option>
-                            {% endfor %}
-                            <option value="hf_dataset">📦 HuggingFace Dataset</option>
-                        </select>
-                        <div id="hfDatasetInput" class="hidden mt-2 space-y-2">
-                            <input id="hfDatasetId" placeholder="e.g., wikitext, tatsu-lab/alpaca"
-                                class="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono text-sm">
-                            <input id="hfDatasetConfig" placeholder="Config (optional): e.g., wikitext-2-raw-v1"
-                                class="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono text-sm">
-                        </div>
-                        <p class="text-xs text-slate-400 mt-1"><a href="/client/upload"
-                                class="text-emerald-600 hover:underline">Upload a new dataset</a></p>
-                    </div>
-
-                    <!-- Dataset Preview -->
-                    <div id="datasetPreview" class="hidden">
-                        <div class="border border-slate-200 rounded-lg overflow-hidden">
-                            <div class="bg-slate-50 px-4 py-2 flex items-center justify-between border-b">
-                                <span class="text-xs font-semibold text-slate-600">📋 Dataset Preview</span>
-                                <span id="previewMeta" class="text-xs text-slate-400"></span>
-                            </div>
-                            <div class="overflow-x-auto max-h-48" id="previewTable"></div>
-                        </div>
-                    </div>
-
-                    <!-- Training Method -->
-                    <div>
-                        <label class="block text-sm font-semibold text-slate-700 mb-3">Training Method</label>
-                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                            <button type="button" onclick="selectTrainingMethod('lora')" id="methodBtn-lora"
-                                class="method-btn selected px-4 py-3 border-2 border-emerald-500 bg-emerald-50 rounded-xl text-left transition">
-                                <div class="text-sm font-semibold text-slate-700">LoRA / QLoRA</div>
-                                <div class="text-xs text-slate-400 mt-0.5">Parameter-efficient, fast</div>
-                            </button>
-                            <button type="button" onclick="selectTrainingMethod('full')" id="methodBtn-full"
-                                class="method-btn px-4 py-3 border-2 border-slate-200 rounded-xl text-left hover:border-slate-300 transition">
-                                <div class="text-sm font-semibold text-slate-700">Full Fine-Tune</div>
-                                <div class="text-xs text-slate-400 mt-0.5">All params, more VRAM</div>
-                            </button>
-                            <button type="button" onclick="selectTrainingMethod('dpo')" id="methodBtn-dpo"
-                                class="method-btn px-4 py-3 border-2 border-slate-200 rounded-xl text-left hover:border-slate-300 transition">
-                                <div class="text-sm font-semibold text-slate-700">DPO</div>
-                                <div class="text-xs text-slate-400 mt-0.5">Preference alignment</div>
-                            </button>
-                            <button type="button" onclick="selectTrainingMethod('rlhf')" id="methodBtn-rlhf"
-                                class="method-btn px-4 py-3 border-2 border-slate-200 rounded-xl text-left hover:border-slate-300 transition">
-                                <div class="text-sm font-semibold text-slate-700">RLHF (PPO)</div>
-                                <div class="text-xs text-slate-400 mt-0.5">Reward model alignment</div>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Training Presets -->
-                    <div>
-                        <label class="block text-sm font-semibold text-slate-700 mb-3">Training Mode</label>
-                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                            <button type="button" onclick="selectPreset('quick')"
-                                class="preset-btn px-4 py-3 border-2 border-slate-200 rounded-xl text-left hover:border-slate-300 transition"
-                                id="preset-quick">
-                                <div class="text-lg mb-1">⚡</div>
-                                <div class="text-sm font-semibold text-slate-700">Quick Test</div>
-                                <div class="text-xs text-slate-400 mt-0.5">10 steps · ~2 min</div>
-                            </button>
-                            <button type="button" onclick="selectPreset('standard')"
-                                class="preset-btn px-4 py-3 border-2 border-slate-200 rounded-xl text-left hover:border-slate-300 transition"
-                                id="preset-standard">
-                                <div class="text-lg mb-1">📋</div>
-                                <div class="text-sm font-semibold text-slate-700">Standard</div>
-                                <div class="text-xs text-slate-400 mt-0.5">500 steps · Balanced</div>
-                            </button>
-                            <button type="button" onclick="selectPreset('production')"
-                                class="preset-btn active px-4 py-3 border-2 border-emerald-500 bg-emerald-50 rounded-xl text-left transition"
-                                id="preset-production">
-                                <div class="text-lg mb-1">🎯</div>
-                                <div class="text-sm font-semibold text-slate-700">Production</div>
-                                <div class="text-xs text-slate-400 mt-0.5">3000 steps · Recommended</div>
-                            </button>
-                            <button type="button" onclick="selectPreset('research')"
-                                class="preset-btn px-4 py-3 border-2 border-slate-200 rounded-xl text-left hover:border-slate-300 transition"
-                                id="preset-research">
-                                <div class="text-lg mb-1">🔬</div>
-                                <div class="text-sm font-semibold text-slate-700">Research</div>
-                                <div class="text-xs text-slate-400 mt-0.5">10k steps · Thorough</div>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Advanced Parameters (collapsible) -->
-                    <details id="advancedPanel" class="border border-slate-200 rounded-lg">
-                        <summary
-                            class="px-4 py-3 cursor-pointer text-sm font-medium text-slate-600 hover:bg-slate-50 flex items-center gap-2">
-                            ⚙️ Advanced Training Parameters
-                        </summary>
-                        <div class="p-4 border-t border-slate-200 space-y-4">
-                            <!-- Row 1: Core params -->
-                            <div class="grid grid-cols-4 gap-4">
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Epochs</label>
-                                    <input id="paramEpochs" type="number" value="1" min="1" max="100"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Batch Size</label>
-                                    <input id="paramBatchSize" type="number" value="4" min="1" max="256"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Learning Rate</label>
-                                    <input id="paramLR" type="text" value="2e-4"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono text-sm">
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Max Steps</label>
-                                    <input id="paramMaxSteps" type="number" value="1000" min="10" max="500000"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                </div>
-                            </div>
-                            <!-- Row 2: Optimizer, Precision, Weight Decay, Scheduler -->
-                            <div class="grid grid-cols-4 gap-4">
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Optimizer</label>
-                                    <select id="paramOptimizer"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                        <option value="adamw_8bit" selected>AdamW 8-bit ⚡</option>
-                                        <option value="adamw_torch">AdamW (Standard)</option>
-                                        <option value="paged_adamw_8bit">Paged AdamW 8-bit</option>
-                                        <option value="sgd">SGD</option>
-                                        <option value="adafactor">Adafactor</option>
-                                        <option value="lion_8bit">Lion 8-bit</option>
-                                        <option value="prodigy">Prodigy</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Precision</label>
-                                    <select id="paramPrecision"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                        <option value="auto" selected>Auto ⚡</option>
-                                        <option value="fp16">FP16</option>
-                                        <option value="bf16">BF16</option>
-                                        <option value="fp32">FP32</option>
-                                        <option value="fp8">FP8</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Weight Decay</label>
-                                    <input id="paramWeightDecay" type="text" value="0.01"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono text-sm">
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Scheduler</label>
-                                    <select id="paramScheduler"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                        <option value="cosine" selected>Cosine</option>
-                                        <option value="linear">Linear</option>
-                                        <option value="cosine_with_restarts">Cosine w/ Restarts</option>
-                                        <option value="polynomial">Polynomial</option>
-                                        <option value="constant">Constant</option>
-                                        <option value="constant_with_warmup">Constant w/ Warmup</option>
-                                    </select>
-                                </div>
-                            </div>
-                            <!-- Row 3: LoRA / Quantization (hidden for full fine-tune) -->
-                            <div id="loraSection">
-                                <hr class="border-slate-100">
-                                <p class="text-xs font-semibold text-slate-500 uppercase mt-4 mb-3">LoRA / Quantization</p>
-                                <div class="grid grid-cols-5 gap-4">
-                                    <div>
-                                        <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Quantization</label>
-                                        <select id="paramQuant"
-                                            class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                            <option value="4bit" selected>4-bit (QLoRA) ⚡</option>
-                                            <option value="8bit">8-bit</option>
-                                            <option value="none">None (Full)</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label class="block text-xs font-medium text-slate-500 uppercase mb-1">LoRA Rank</label>
-                                        <input id="paramLoraR" type="number" value="16" min="4" max="1024"
-                                            class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                    </div>
-                                    <div>
-                                        <label class="block text-xs font-medium text-slate-500 uppercase mb-1">LoRA Alpha</label>
-                                        <input id="paramLoraAlpha" type="number" value="32" min="8" max="2048"
-                                            class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                    </div>
-                                    <div>
-                                        <label class="block text-xs font-medium text-slate-500 uppercase mb-1">LoRA Dropout</label>
-                                        <input id="paramLoraDropout" type="text" value="0.05"
-                                            class="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono text-sm">
-                                    </div>
-                                    <div>
-                                        <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Grad. Accum.</label>
-                                        <input id="paramGradAccum" type="number" value="4" min="1" max="256"
-                                            class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                    </div>
-                                </div>
-                            </div>
-                            <!-- Row 4: Extra params -->
-                            <hr class="border-slate-100">
-                            <p class="text-xs font-semibold text-slate-500 uppercase">Additional Parameters</p>
-                            <div class="grid grid-cols-4 gap-4">
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Max Seq Length</label>
-                                    <input id="paramMaxSeqLen" type="number" value="2048" min="128" max="131072"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Warmup Steps</label>
-                                    <input id="paramWarmupSteps" type="number" value="0" min="0" max="10000"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Grad. Clipping</label>
-                                    <input id="paramGradClip" type="text" value="1.0"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono text-sm">
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Seed</label>
-                                    <input id="paramSeed" type="number" value="42" min="0" max="999999"
-                                        class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                </div>
-                            </div>
-                            <!-- DPO Section (shown only when DPO selected) -->
-                            <div id="dpoSection" class="hidden">
-                                <hr class="border-slate-100">
-                                <p class="text-xs font-semibold text-slate-500 uppercase mt-4 mb-3">DPO Parameters</p>
-                                <div class="grid grid-cols-2 gap-4">
-                                    <div>
-                                        <label class="block text-xs font-medium text-slate-500 uppercase mb-1">DPO Beta</label>
-                                        <input id="paramDpoBeta" type="text" value="0.1"
-                                            class="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono text-sm">
-                                    </div>
-                                    <div>
-                                        <label class="block text-xs font-medium text-slate-500 uppercase mb-1">Max Prompt Length</label>
-                                        <input id="paramMaxPromptLen" type="number" value="512" min="64" max="8192"
-                                            class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </details>
-                </div>
-                <div class="flex justify-between mt-4">
-                    <button onclick="goToStep(1)"
-                        class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-lg transition flex items-center gap-2">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-                        </svg> Back
-                    </button>
-                    <button onclick="goToStep(3)"
-                        class="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-lg shadow-sm transition flex items-center gap-2">
-                        Next: Review <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-                        </svg>
-                    </button>
-                </div>
-            </div>
-
-            <!-- ==================== STEP 3: REVIEW & LAUNCH ==================== -->
-            <div id="step3" class="step-panel">
-                <div class="bg-white rounded-xl border border-slate-200 p-6 space-y-5">
-                    <h3 class="text-lg font-bold text-slate-800">Review Your Training Job</h3>
-
-                    <!-- Summary Grid -->
-                    <div class="grid grid-cols-2 gap-4">
-                        <div class="bg-slate-50 rounded-lg p-4">
-                            <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Model</p>
-                            <p id="reviewModel" class="text-sm font-semibold text-slate-800">-</p>
-                            <p id="reviewModelType" class="text-xs text-slate-500 mt-0.5">-</p>
-                        </div>
-                        <div class="bg-slate-50 rounded-lg p-4">
-                            <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Dataset</p>
-                            <p id="reviewDataset" class="text-sm font-semibold text-slate-800">-</p>
-                        </div>
-                        <div class="bg-slate-50 rounded-lg p-4">
-                            <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Training Config</p>
-                            <p id="reviewConfig" class="text-xs text-slate-600 font-mono leading-5">-</p>
-                        </div>
-                        <div class="bg-slate-50 rounded-lg p-4">
-                            <p class="text-xs font-semibold text-slate-400 uppercase mb-2">Method & LoRA</p>
-                            <p id="reviewLora" class="text-xs text-slate-600 font-mono leading-5">-</p>
-                        </div>
-                    </div>
-
-                    <!-- Cost Panel -->
-                    <div id="costPanel" class="rounded-lg p-4 bg-slate-50 border border-slate-200">
-                        <div class="flex items-center justify-between">
-                            <div>
-                                <p class="text-sm text-slate-600">Estimated Cost</p>
-                                <p id="estCost" class="text-2xl font-bold text-slate-900">Calculating...</p>
-                            </div>
-                            <div class="text-center">
-                                <p class="text-sm text-slate-600">GPU Hours</p>
-                                <p id="estHours" class="text-lg font-medium text-slate-700">--</p>
-                            </div>
-                            <div class="text-right">
-                                <p class="text-sm text-slate-600">Your Balance</p>
-                                <p id="userBalance" class="text-lg font-bold text-emerald-600">${{
-                                    "%.2f"|format(user.balance if user and user.balance else 0) }}</p>
-                            </div>
-                        </div>
-                        <div id="creditWarning"
-                            class="hidden mt-3 bg-red-50 border border-red-200 rounded-lg p-3 text-red-700 text-sm">
-                            <span class="font-bold">⚠️ Insufficient credits!</span> You need <span
-                                id="shortfall">$0.00</span> more.
-                            <a href="/client/billing" class="underline font-medium">Add credits →</a>
-                        </div>
-                        <div id="creditOk"
-                            class="hidden mt-3 bg-emerald-50 border border-emerald-200 rounded-lg p-3 text-emerald-700 text-sm">
-                            ✓ You have enough credits for this training job.
-                        </div>
-                    </div>
-
-                    <!-- Privacy Level -->
-                    <div class="bg-slate-50 border border-slate-200 rounded-lg p-4 mt-4">
-                        <label class="block text-sm font-semibold text-slate-700 mb-2">Data Privacy Level</label>
-                        <select id="privacyLevel" onchange="updatePrivacyInfo()"
-                            class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
-                            <option value="standard">Standard — HTTPS + authentication</option>
-                            <option value="high">High — E2E encryption + differential privacy</option>
-                            <option value="maximum">Maximum — Full isolation + secure aggregation</option>
-                        </select>
-                        <div id="privacyInfo" class="mt-2 text-xs text-slate-500">
-                            <span id="privacyBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">Standard</span>
-                            <span id="privacyDesc" class="ml-1">Data encrypted in transit via HTTPS.</span>
-                        </div>
-                        <div id="dpParams" class="hidden mt-3 space-y-2 border-t border-slate-200 pt-3">
-                            <div class="flex gap-3">
-                                <div class="flex-1">
-                                    <label class="text-xs text-slate-500">Epsilon (privacy budget)</label>
-                                    <input type="number" id="dpEpsilon" value="8.0" step="0.5" min="0.1" max="100"
-                                        class="w-full px-2 py-1 border border-slate-300 rounded text-xs">
-                                </div>
-                                <div class="flex-1">
-                                    <label class="text-xs text-slate-500">Delta</label>
-                                    <input type="text" id="dpDelta" value="1e-5"
-                                        class="w-full px-2 py-1 border border-slate-300 rounded text-xs">
-                                </div>
-                                <div class="flex-1">
-                                    <label class="text-xs text-slate-500">Max grad norm</label>
-                                    <input type="number" id="dpMaxGradNorm" value="1.0" step="0.1" min="0.1"
-                                        class="w-full px-2 py-1 border border-slate-300 rounded text-xs">
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Submit -->
-                    <button type="button" onclick="submitTraining()" id="submitBtn"
-                        class="w-full py-3 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-lg shadow-sm transition flex items-center justify-center gap-2 text-base mt-4">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M13 10V3L4 14h7v7l9-11h-7z" />
-                        </svg>
-                        Launch Training
-                    </button>
-                </div>
-                <div class="flex justify-start mt-4">
-                    <button onclick="goToStep(2)"
-                        class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-lg transition flex items-center gap-2">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-                        </svg> Back
-                    </button>
-                </div>
-            </div>
-        </div>
-    </main>
-
-    <script>
-        const userBalance = {{ user.balance if user and user.balance else 0 }};
-        const userPlan = '{{ user.plan if user else "free" }}';
-        const planMaxParams = { free: 1, starter: 3, pro: 8, enterprise: 70 }; // in billions
-        const maxParams = planMaxParams[userPlan] || 1;
-        let currentStep = 1;
-        let currentModelType = 'llm';
-        let currentPreset = 'production';
-        let currentTrainingMethod = 'lora';
-        let lastEstimate = null;
-
-        // Disable models too large for user's plan
-        document.addEventListener('DOMContentLoaded', () => {
-            const sel = document.getElementById('modelSelect');
-            for (const opt of sel.options) {
-                if (opt.value === 'custom' || !opt.value) continue;
-                const text = opt.textContent.toLowerCase();
-                let params = 0;
-                const m = text.match(/([\\d.]+)\\s*b/i);
-                if (m) params = parseFloat(m[1]);
-                else if (text.includes('8x7b') || text.includes('mixtral')) params = 46;
-                if (params > maxParams) {
-                    opt.disabled = true;
-                    opt.textContent += ' (requires ' + (params <= 3 ? 'Starter' : params <= 8 ? 'Pro' : 'Enterprise') + ' plan)';
-                }
-            }
-        });
-
-        // ---- STEP NAVIGATION ----
-        function goToStep(n) {
-            document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
-            document.getElementById('step' + n).classList.add('active');
-            currentStep = n;
-            // Update indicators
-            for (let i = 1; i <= 3; i++) {
-                const ind = document.getElementById('stepInd' + i);
-                if (i <= n) { ind.className = 'flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold bg-emerald-500 text-white transition-all'; }
-                else { ind.className = 'flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold bg-slate-200 text-slate-500 transition-all'; }
-            }
-            if (n === 3) { populateReview(); updateCostEstimate(); }
-        }
-
-        // ---- MODEL TYPE ----
-        function selectModelType(type) {
-            currentModelType = type;
-            document.querySelectorAll('[id^=typeBtn-]').forEach(b => { b.classList.remove('selected'); b.classList.add('border-slate-200'); b.classList.remove('border-emerald-500', 'bg-emerald-50'); });
-            const btn = document.getElementById('typeBtn-' + type);
-            btn.classList.add('selected', 'border-emerald-500', 'bg-emerald-50');
-            btn.classList.remove('border-slate-200');
-            // Show/hide optgroups
-            const typeMap = { llm: 'llm-models', code: 'code-models', vision: 'vision-models', audio: 'audio-models', multimodal: 'multimodal-models', classification: 'class-models' };
-            const sel = document.getElementById('modelSelect');
-            let first = null;
-            for (const opt of sel.options) {
-                const p = opt.parentElement;
-                if (p.tagName === 'OPTGROUP') {
-                    const show = p.id === typeMap[type];
-                    p.style.display = show ? '' : 'none';
-                    if (show && !first && opt.value !== 'custom') first = opt;
-                }
-            }
-            if (first) sel.value = first.value;
-            document.getElementById('customModelInput').classList.add('hidden');
-            document.getElementById('modelInfoCard').classList.add('hidden');
-        }
-
-        // ---- TRAINING METHOD ----
-        function selectTrainingMethod(method) {
-            currentTrainingMethod = method;
-            document.querySelectorAll('.method-btn').forEach(b => { b.classList.remove('selected', 'border-emerald-500', 'bg-emerald-50'); b.classList.add('border-slate-200'); });
-            const btn = document.getElementById('methodBtn-' + method);
-            btn.classList.add('selected', 'border-emerald-500', 'bg-emerald-50'); btn.classList.remove('border-slate-200');
-            // Show/hide LoRA section
-            const loraSection = document.getElementById('loraSection');
-            if (method === 'full') { loraSection.style.display = 'none'; } else { loraSection.style.display = ''; }
-            // Show/hide DPO section
-            const dpoSection = document.getElementById('dpoSection');
-            if (method === 'dpo') { dpoSection.classList.remove('hidden'); } else { dpoSection.classList.add('hidden'); }
-        }
-
-        // Custom model toggle
-        document.getElementById('modelSelect').addEventListener('change', e => {
-            document.getElementById('customModelInput').classList.toggle('hidden', e.target.value !== 'custom');
-            document.getElementById('modelInfoCard').classList.add('hidden');
-        });
-
-        // ---- VERIFY MODEL ----
-        async function verifyModel() {
-            const sel = document.getElementById('modelSelect');
-            const modelId = sel.value === 'custom' ? document.getElementById('customModelId').value : sel.value;
-            if (!modelId) return;
-            const btn = document.getElementById('verifyBtn');
-            const res = document.getElementById('verifyResult');
-            btn.disabled = true; btn.innerHTML = '<svg class="animate-spin h-4 w-4" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Checking...';
-            try {
-                const r = await fetch('/api/client/models/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model_id: modelId }) });
-                const d = await r.json();
-                if (d.valid) {
-                    res.innerHTML = '<span class="verify-badge text-emerald-600 font-medium">✅ Verified</span>';
-                    const card = document.getElementById('modelInfoCard');
-                    card.classList.remove('hidden');
-                    document.getElementById('modelInfoName').textContent = modelId;
-                    document.getElementById('modelInfoType').textContent = d.pipeline_tag || '-';
-                    document.getElementById('modelInfoParams').textContent = d.parameters ? (d.parameters > 1e9 ? (d.parameters / 1e9).toFixed(1) + 'B' : (d.parameters / 1e6).toFixed(0) + 'M') : 'Unknown';
-                    document.getElementById('modelInfoVram').textContent = d.vram_estimate_gb ? d.vram_estimate_gb + 'GB' : '-';
-                    document.getElementById('modelInfoDownloads').textContent = d.downloads ? '⬇️ ' + d.downloads.toLocaleString() : '';
-                    document.getElementById('modelInfoLikes').textContent = d.likes ? '❤️ ' + d.likes : '';
-                } else {
-                    res.innerHTML = '<span class="text-red-600 font-medium">❌ ' + (d.error || 'Not found') + '</span>';
-                    document.getElementById('modelInfoCard').classList.add('hidden');
-                }
-            } catch (e) { res.innerHTML = '<span class="text-red-600">Error connecting</span>'; }
-            btn.disabled = false; btn.innerHTML = '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> Verify Model';
-        }
-
-        // ---- DATASET PREVIEW ----
-        function onDatasetChange() {
-            const v = document.getElementById('datasetSelect').value;
-            document.getElementById('hfDatasetInput').classList.toggle('hidden', v !== 'hf_dataset');
-            const preview = document.getElementById('datasetPreview');
-            if (v && v !== 'hf_dataset' && v !== '') {
-                fetch('/api/client/datasets/preview/' + encodeURIComponent(v))
-                    .then(r => r.json()).then(d => {
-                        if (d.valid && d.rows && d.rows.length > 0) {
-                            preview.classList.remove('hidden');
-                            document.getElementById('previewMeta').textContent = d.total_rows + ' rows · ' + d.columns.length + ' cols · ' + d.format;
-                            let html = '<table class="w-full text-xs"><thead class="bg-slate-100"><tr>';
-                            d.columns.forEach(c => html += '<th class="px-3 py-1.5 text-left font-semibold text-slate-600">' + c + '</th>');
-                            html += '</tr></thead><tbody>';
-                            d.rows.forEach(r => { html += '<tr class="border-t border-slate-100">'; d.columns.forEach(c => html += '<td class="px-3 py-1.5 text-slate-700 max-w-[200px] truncate">' + (r[c] || '') + '</td>'); html += '</tr>'; });
-                            html += '</tbody></table>';
-                            document.getElementById('previewTable').innerHTML = html;
-                        } else { preview.classList.add('hidden'); }
-                    }).catch(() => preview.classList.add('hidden'));
-            } else { preview.classList.add('hidden'); }
-        }
-
-        // ---- PRESETS ----
-        const PRESETS = {
-            quick: { epochs: 1, batch_size: 1, learning_rate: '5e-4', max_steps: 10, optimizer: 'adamw_8bit', precision: 'auto', weight_decay: '0.01', quantization: '4bit', lora_r: 8, lora_alpha: 16, gradient_accumulation: 1, scheduler: 'cosine', warmup_steps: 0, max_seq_length: 2048, gradient_clipping: '1.0', seed: 42, lora_dropout: '0.05' },
-            standard: { epochs: 1, batch_size: 4, learning_rate: '2e-4', max_steps: 500, optimizer: 'adamw_8bit', precision: 'auto', weight_decay: '0.01', quantization: '4bit', lora_r: 16, lora_alpha: 32, gradient_accumulation: 4, scheduler: 'cosine', warmup_steps: 0, max_seq_length: 2048, gradient_clipping: '1.0', seed: 42, lora_dropout: '0.05' },
-            production: { epochs: 3, batch_size: 4, learning_rate: '2e-4', max_steps: 3000, optimizer: 'adamw_8bit', precision: 'auto', weight_decay: '0.01', quantization: '4bit', lora_r: 32, lora_alpha: 64, gradient_accumulation: 4, scheduler: 'cosine', warmup_steps: 100, max_seq_length: 4096, gradient_clipping: '1.0', seed: 42, lora_dropout: '0.05' },
-            research: { epochs: 5, batch_size: 2, learning_rate: '1e-5', max_steps: 10000, optimizer: 'adamw_torch', precision: 'bf16', weight_decay: '0.01', quantization: '4bit', lora_r: 64, lora_alpha: 128, gradient_accumulation: 8, scheduler: 'cosine_with_restarts', warmup_steps: 200, max_seq_length: 4096, gradient_clipping: '1.0', seed: 42, lora_dropout: '0.1' }
-        };
-        function selectPreset(name) {
-            currentPreset = name;
-            document.querySelectorAll('.preset-btn').forEach(b => { b.classList.remove('active', 'border-emerald-500', 'bg-emerald-50'); b.classList.add('border-slate-200'); });
-            const btn = document.getElementById('preset-' + name);
-            btn.classList.add('active', 'border-emerald-500', 'bg-emerald-50'); btn.classList.remove('border-slate-200');
-            const p = PRESETS[name];
-            if (p) {
-                document.getElementById('paramEpochs').value = p.epochs;
-                document.getElementById('paramBatchSize').value = p.batch_size;
-                document.getElementById('paramLR').value = p.learning_rate;
-                document.getElementById('paramMaxSteps').value = p.max_steps;
-                document.getElementById('paramOptimizer').value = p.optimizer;
-                document.getElementById('paramPrecision').value = p.precision;
-                document.getElementById('paramWeightDecay').value = p.weight_decay;
-                document.getElementById('paramQuant').value = p.quantization;
-                document.getElementById('paramLoraR').value = p.lora_r;
-                document.getElementById('paramLoraAlpha').value = p.lora_alpha;
-                document.getElementById('paramGradAccum').value = p.gradient_accumulation;
-                document.getElementById('paramScheduler').value = p.scheduler;
-                document.getElementById('paramWarmupSteps').value = p.warmup_steps;
-                document.getElementById('paramMaxSeqLen').value = p.max_seq_length;
-                document.getElementById('paramGradClip').value = p.gradient_clipping;
-                document.getElementById('paramSeed').value = p.seed;
-                document.getElementById('paramLoraDropout').value = p.lora_dropout;
-            }
-        }
-
-        // ---- REVIEW POPULATION ----
-        function getModelId() {
-            const sel = document.getElementById('modelSelect');
-            return sel.value === 'custom' ? (document.getElementById('customModelId').value || 'custom') : sel.value;
-        }
-        function populateReview() {
-            const methodLabels = { lora: 'LoRA/QLoRA', full: 'Full Fine-Tune', dpo: 'DPO', rlhf: 'RLHF (PPO)' };
-            document.getElementById('reviewModel').textContent = getModelId().split('/').pop();
-            document.getElementById('reviewModelType').textContent = currentModelType.toUpperCase() + ' · ' + (methodLabels[currentTrainingMethod] || currentTrainingMethod) + ' · ' + currentPreset.charAt(0).toUpperCase() + currentPreset.slice(1);
-            const ds = document.getElementById('datasetSelect').value;
-            document.getElementById('reviewDataset').textContent = ds === 'hf_dataset' ? ('🤗 ' + (document.getElementById('hfDatasetId').value || 'wikitext')) : (ds || 'None selected');
-            document.getElementById('reviewConfig').innerHTML =
-                'Epochs: ' + document.getElementById('paramEpochs').value +
-                ' · Batch: ' + document.getElementById('paramBatchSize').value +
-                '<br>LR: ' + document.getElementById('paramLR').value +
-                ' · Steps: ' + document.getElementById('paramMaxSteps').value +
-                '<br>Optimizer: ' + document.getElementById('paramOptimizer').value +
-                ' · ' + document.getElementById('paramPrecision').value +
-                '<br>Scheduler: ' + document.getElementById('paramScheduler').value +
-                ' · Warmup: ' + document.getElementById('paramWarmupSteps').value;
-            let loraHtml = 'Method: ' + (methodLabels[currentTrainingMethod] || currentTrainingMethod);
-            if (currentTrainingMethod !== 'full') {
-                loraHtml += '<br>Quant: ' + document.getElementById('paramQuant').value +
-                    ' · LoRA r=' + document.getElementById('paramLoraR').value +
-                    '<br>Alpha: ' + document.getElementById('paramLoraAlpha').value +
-                    ' · Dropout: ' + document.getElementById('paramLoraDropout').value +
-                    ' · Grad Accum: ' + document.getElementById('paramGradAccum').value;
-            }
-            if (currentTrainingMethod === 'dpo') {
-                loraHtml += '<br>DPO Beta: ' + document.getElementById('paramDpoBeta').value +
-                    ' · Max Prompt: ' + document.getElementById('paramMaxPromptLen').value;
-            }
-            document.getElementById('reviewLora').innerHTML = loraHtml;
-        }
-
-        // ---- COST ESTIMATE ----
-        async function updateCostEstimate() {
-            const data = {
-                model: getModelId(), model_type: currentModelType,
-                dataset: document.getElementById('datasetSelect').value || '',
-                epochs: parseInt(document.getElementById('paramEpochs').value) || 1,
-                lora_r: parseInt(document.getElementById('paramLoraR').value) || 16
-            };
-            try {
-                const r = await fetch('/api/client/jobs/estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-                const est = await r.json();
-                lastEstimate = est;
-                document.getElementById('estCost').textContent = '$' + est.estimated_cost.toFixed(2);
-                document.getElementById('estHours').textContent = (est.compute_units || est.gpu_hours || 0).toFixed(2);
-                const warn = document.getElementById('creditWarning'), ok = document.getElementById('creditOk'), panel = document.getElementById('costPanel');
-                if (est.sufficient) {
-                    warn.classList.add('hidden'); ok.classList.remove('hidden');
-                    panel.className = 'rounded-lg p-4 bg-emerald-50 border border-emerald-200';
-                    ok.innerHTML = est.plan_hours_remaining >= (est.gpu_hours || 0) ? '✓ Covered by <b>' + est.plan_hours_remaining.toFixed(1) + 'h</b> in your plan.' : '✓ Covered by Plan + Cash.';
-                } else {
-                    warn.classList.remove('hidden'); ok.classList.add('hidden');
-                    document.getElementById('shortfall').textContent = '$' + (est.shortfall || 0).toFixed(2);
-                    panel.className = 'rounded-lg p-4 bg-red-50 border border-red-200';
-                }
-            } catch (e) { document.getElementById('estCost').textContent = 'Error'; }
-        }
-
-        // ---- PRIVACY UI ----
-        function updatePrivacyInfo() {
-            const level = document.getElementById('privacyLevel').value;
-            const badge = document.getElementById('privacyBadge');
-            const desc = document.getElementById('privacyDesc');
-            const dpParams = document.getElementById('dpParams');
-
-            if (level === 'standard') {
-                badge.className = 'inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600';
-                badge.textContent = 'Standard';
-                desc.textContent = 'Data encrypted in transit via HTTPS.';
-                dpParams.classList.add('hidden');
-            } else if (level === 'high') {
-                badge.className = 'inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700';
-                badge.textContent = 'High';
-                desc.textContent = 'E2E encryption + differential privacy. Dataset tokenized on master — workers never see raw text.';
-                dpParams.classList.remove('hidden');
-            } else {
-                badge.className = 'inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700';
-                badge.textContent = 'Maximum';
-                desc.textContent = 'Full isolation: E2E + DP + secure aggregation + encrypted disk + auto-wipe. Enterprise grade.';
-                dpParams.classList.remove('hidden');
-            }
-        }
-
-        // ---- SUBMIT ----
-        async function submitTraining() {
-            if (lastEstimate && !lastEstimate.sufficient) {
-                if (!confirm('Insufficient credits. Continue anyway?')) return;
-            }
-            const btn = document.getElementById('submitBtn');
-            btn.disabled = true;
-            btn.innerHTML = '<svg class="animate-spin h-5 w-5" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Creating Job...';
-            const ds = document.getElementById('datasetSelect').value;
-            const data = {
-                model_type: currentModelType,
-                model: getModelId(),
-                training_method: currentTrainingMethod,
-                dataset: ds !== 'hf_dataset' ? ds : null,
-                hf_dataset_id: ds === 'hf_dataset' ? (document.getElementById('hfDatasetId').value || 'wikitext') : null,
-                hf_dataset_config: ds === 'hf_dataset' ? (document.getElementById('hfDatasetConfig').value || null) : null,
-                epochs: parseInt(document.getElementById('paramEpochs').value) || 1,
-                batch_size: parseInt(document.getElementById('paramBatchSize').value) || 4,
-                learning_rate: parseFloat(document.getElementById('paramLR').value) || 2e-4,
-                max_steps: parseInt(document.getElementById('paramMaxSteps').value) || 1000,
-                optimizer: document.getElementById('paramOptimizer').value,
-                precision: document.getElementById('paramPrecision').value,
-                weight_decay: parseFloat(document.getElementById('paramWeightDecay').value) || 0.01,
-                scheduler: document.getElementById('paramScheduler').value,
-                quantization: document.getElementById('paramQuant').value,
-                lora_r: parseInt(document.getElementById('paramLoraR').value) || 16,
-                lora_alpha: parseInt(document.getElementById('paramLoraAlpha').value) || 32,
-                lora_dropout: parseFloat(document.getElementById('paramLoraDropout').value) || 0.05,
-                gradient_accumulation: parseInt(document.getElementById('paramGradAccum').value) || 4,
-                max_seq_length: parseInt(document.getElementById('paramMaxSeqLen').value) || 2048,
-                warmup_steps: parseInt(document.getElementById('paramWarmupSteps').value) || 0,
-                gradient_clipping: parseFloat(document.getElementById('paramGradClip').value) || 1.0,
-                seed: parseInt(document.getElementById('paramSeed').value) || 42,
-                dpo_beta: currentTrainingMethod === 'dpo' ? parseFloat(document.getElementById('paramDpoBeta').value) || 0.1 : null,
-                max_prompt_length: currentTrainingMethod === 'dpo' ? parseInt(document.getElementById('paramMaxPromptLen').value) || 512 : null,
-                privacy_level: document.getElementById('privacyLevel').value,
-                dp_epsilon: document.getElementById('privacyLevel').value !== 'standard' ? parseFloat(document.getElementById('dpEpsilon').value) || 8.0 : null,
-                dp_delta: document.getElementById('privacyLevel').value !== 'standard' ? parseFloat(document.getElementById('dpDelta').value) || 1e-5 : null,
-                dp_max_grad_norm: document.getElementById('privacyLevel').value !== 'standard' ? parseFloat(document.getElementById('dpMaxGradNorm').value) || 1.0 : null
-            };
-            try {
-                const r = await fetch('/api/client/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-                const res = await r.json();
-                if (res.success) { window.location.href = '/client/jobs/' + res.job.job_id; }
-                else { alert(res.message || res.error || 'Failed'); btn.disabled = false; btn.innerHTML = '⚡ Launch Training'; }
-            } catch (e) { alert('Error: ' + e.message); btn.disabled = false; btn.innerHTML = '⚡ Launch Training'; }
-        }
-    </script>
-</body>
-
-</html>
-"""
-
-CLIENT_JOB_TEMPLATE = """
-<!DOCTYPE html>
-<html lang="en" class="bg-slate-50">
-<head>
-    <meta charset="UTF-8">
-    <title>Elysium | Job Details</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="//unpkg.com/alpinejs" defer></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <style>
-        body { font-family: 'Inter', sans-serif; }
-        .pulse-dot { animation: pulse-dot 2s infinite; }
-        @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
-        .toast { animation: slideIn 0.3s ease-out; }
-        @keyframes slideIn { from { transform: translateY(-10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-    </style>
-</head>
-<body class="flex h-screen overflow-hidden" x-data="jobMonitor()" x-init="init()">
-    <!-- Toast -->
-    <div id="toast" class="hidden fixed top-4 right-4 z-50 toast px-4 py-3 rounded-lg shadow-lg text-sm font-medium"></div>
-
-    <!-- Sidebar -->
-    <aside class="w-64 bg-white border-r border-slate-200 flex flex-col">
-        <div class="p-6 border-b border-slate-100">
-            <a href="/client/dashboard" class="flex items-center gap-3">
-                <div class="w-8 h-8">{{ logo|safe }}</div>
-                <span class="font-bold text-slate-900">Elysium AI</span>
-            </a>
-        </div>
-        <nav class="flex-1 p-4 space-y-1">
-            <a href="/client/dashboard" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
-                Dashboard
-            </a>
-            <a href="/client/upload" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-                Upload Dataset
-            </a>
-            <a href="/client/train" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                New Training
-            </a>
-            <a href="/client/billing" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
-                Billing
-            </a>
-            <a href="/client/api-keys" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
-                API Keys
-            </a>
-        </nav>
-        <div class="p-4 border-t border-slate-100">
-            <a href="/api/auth/logout" class="flex items-center gap-3 px-4 py-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg text-sm transition">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-                Logout
-            </a>
-        </div>
-    </aside>
-
-    <!-- Main -->
-    <main class="flex-1 overflow-y-auto p-8">
-        <div class="max-w-5xl mx-auto">
-            <!-- Header -->
-            <div class="flex items-center gap-4 mb-6">
-                <a href="/client/dashboard" class="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
-                </a>
-                <div class="flex-1">
-                    <h1 class="text-2xl font-bold text-slate-900">{{ job.model.split('/')[-1] }}</h1>
-                    <p class="text-sm text-slate-500 font-mono">{{ job.job_id }}</p>
-                </div>
-                {% if job.get('privacy_level', 'standard') != 'standard' %}
-                <span class="text-xs font-medium px-2.5 py-1 rounded-full {% if job.get('privacy_level') == 'maximum' %}bg-amber-100 text-amber-700{% else %}bg-emerald-100 text-emerald-700{% endif %}">
-                    🔒 {{ job.get('privacy_level', 'standard')|title }}
-                </span>
-                {% endif %}
-                <span x-text="jobStatus" class="text-xs font-bold px-3 py-1.5 rounded-full"
-                    :class="{
-                        'bg-green-100 text-green-700': jobStatus === 'COMPLETED',
-                        'bg-blue-100 text-blue-700': jobStatus === 'ACTIVE' || jobStatus === 'RUNNING',
-                        'bg-red-100 text-red-700': jobStatus === 'FAILED',
-                        'bg-yellow-100 text-yellow-700': jobStatus !== 'COMPLETED' && jobStatus !== 'ACTIVE' && jobStatus !== 'RUNNING' && jobStatus !== 'FAILED'
-                    }">
-                    {{ job.status }}
-                </span>
-            </div>
-
-            <!-- Action Bar -->
-            <div class="flex items-center gap-3 mb-6">
-                <a href="/api/client/jobs/{{ job.job_id }}/download"
-                    x-show="jobStatus === 'COMPLETED'"
-                    {% if job.status != 'COMPLETED' %}style="display:none"{% endif %}
-                    class="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-lg shadow-sm transition">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                    Download Weights
-                </a>
-                <button onclick="cancelJob()" x-show="['PENDING','QUEUED','ACTIVE','RUNNING'].includes(jobStatus)"
-                    class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-red-200 hover:bg-red-50 text-red-600 font-medium rounded-lg text-sm transition">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                    Cancel Job
-                </button>
-                <a href="/client/train" class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium rounded-lg text-sm transition">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-                    New Job
-                </a>
-            </div>
-
-            <!-- Stats -->
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
-                <div class="bg-white rounded-xl border border-slate-200 p-4">
-                    <p class="text-slate-500 text-xs uppercase font-medium mb-1">Progress</p>
-                    <p class="text-2xl font-bold text-emerald-500" x-text="progress + '%'">{{ job.progress }}%</p>
-                    <div class="w-full bg-slate-100 rounded-full h-1.5 mt-2">
-                        <div class="bg-emerald-500 h-1.5 rounded-full transition-all duration-1000" :style="'width:' + progress + '%'"></div>
-                    </div>
-                </div>
-                <div class="bg-white rounded-xl border border-slate-200 p-4">
-                    <p class="text-slate-500 text-xs uppercase font-medium mb-1">Current Loss</p>
-                    <p class="text-2xl font-bold text-slate-900" x-text="loss > 0 ? loss.toFixed(4) : '--'">--</p>
-                    <p class="text-xs mt-2" :class="lossDirection < 0 ? 'text-emerald-500' : (lossDirection > 0 ? 'text-red-500' : 'text-slate-400')" x-text="lossDirection < 0 ? 'Decreasing' : (lossDirection > 0 ? 'Increasing' : 'Waiting...')"></p>
-                </div>
-                <div class="bg-white rounded-xl border border-slate-200 p-4">
-                    <p class="text-slate-500 text-xs uppercase font-medium mb-1">Steps</p>
-                    <p class="text-2xl font-bold text-slate-900" x-text="step ? (step + ' / ' + maxSteps) : '--'">--</p>
-                    <p class="text-xs text-slate-400 mt-2" x-text="step > 0 && maxSteps > 0 ? Math.min(Math.round(step/maxSteps*100), 100) + '% complete' : 'Waiting...'"></p>
-                </div>
-                <div class="bg-white rounded-xl border border-slate-200 p-4">
-                    <p class="text-slate-500 text-xs uppercase font-medium mb-1">Elapsed</p>
-                    <p class="text-2xl font-bold text-slate-900" x-text="elapsed">00:00</p>
-                    <p class="text-xs text-slate-400 mt-2">Est. ${{ "%.2f"|format(job.estimated_cost|default(0)) }}</p>
-                </div>
-                <div class="bg-white rounded-xl border border-slate-200 p-4">
-                    <p class="text-slate-500 text-xs uppercase font-medium mb-1">ETA</p>
-                    <p class="text-2xl font-bold text-indigo-600" x-text="eta">--</p>
-                    <p class="text-xs text-slate-400 mt-2">Time remaining</p>
-                </div>
-            </div>
-
-            <!-- Job Configuration -->
-            <div class="bg-white rounded-xl border border-slate-200 p-5 mb-6">
-                <h3 class="font-bold text-slate-800 text-sm mb-3">Job Configuration</h3>
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-2 text-sm">
-                    <div><span class="text-slate-400">Model</span><br><span class="font-medium text-slate-800">{{ job.model.split('/')[-1] }}</span></div>
-                    <div><span class="text-slate-400">Type</span><br><span class="font-medium text-slate-800">{{ (job.model_type or 'llm')|upper }}</span></div>
-                    <div><span class="text-slate-400">Method</span><br><span class="font-medium text-slate-800">{{ job.training_method|default('lora')|upper }}</span></div>
-                    <div><span class="text-slate-400">Dataset</span><br><span class="font-medium text-slate-800 truncate max-w-[200px] inline-block align-bottom" title="{{ job.dataset or job.hf_dataset_id or 'Default' }}">{{ job.dataset or job.hf_dataset_id or 'Default' }}</span></div>
-                    <div><span class="text-slate-400">Epochs</span><br><span class="font-medium text-slate-800">{{ job.epochs|default(1) }}</span></div>
-                    <div><span class="text-slate-400">Batch Size</span><br><span class="font-medium text-slate-800">{{ job.batch_size|default(4) }}</span></div>
-                    <div><span class="text-slate-400">Learning Rate</span><br><span class="font-medium text-slate-800 font-mono">{{ job.learning_rate|default('2e-4') }}</span></div>
-                    <div><span class="text-slate-400">Optimizer</span><br><span class="font-medium text-slate-800">{{ job.optimizer|default('adamw_8bit') }}</span></div>
-                    {% if job.training_method|default('lora') not in ['full', 'pretrain'] %}
-                    <div><span class="text-slate-400">LoRA Rank</span><br><span class="font-medium text-slate-800">{{ job.lora_r|default(16) }}</span></div>
-                    <div><span class="text-slate-400">Quantization</span><br><span class="font-medium text-slate-800">{{ job.quantization|default('4bit') }}</span></div>
-                    {% endif %}
-                    <div><span class="text-slate-400">Precision</span><br><span class="font-medium text-slate-800">{{ job.precision|default('auto') }}</span></div>
-                    <div><span class="text-slate-400">Scheduler</span><br><span class="font-medium text-slate-800">{{ job.scheduler|default('cosine') }}</span></div>
-                </div>
-            </div>
-
-            <!-- Chart -->
-            <div class="bg-white rounded-xl border border-slate-200 p-6 mb-6">
-                <div class="flex items-center justify-between mb-4">
-                    <h3 class="font-bold text-slate-800">Training Loss</h3>
-                    <div class="flex items-center gap-2 text-xs text-slate-400" x-show="['ACTIVE','RUNNING'].includes(jobStatus)">
-                        <span class="w-2 h-2 bg-emerald-500 rounded-full pulse-dot"></span>
-                        Live
-                    </div>
-                </div>
-                <canvas id="lossChart" height="100"></canvas>
-            </div>
-
-            <!-- Logs -->
-            <div class="bg-slate-900 rounded-xl border border-slate-800 overflow-hidden">
-                <div class="px-4 py-3 border-b border-slate-800 bg-slate-950 flex justify-between items-center">
-                    <h3 class="font-mono text-xs font-bold text-slate-400">TRAINING LOGS</h3>
-                    <div class="flex items-center gap-3">
-                        <span class="text-xs text-slate-600" x-text="logs.length + ' lines'"></span>
-                        <div class="flex gap-1.5">
-                            <div class="w-2.5 h-2.5 rounded-full bg-red-500"></div>
-                            <div class="w-2.5 h-2.5 rounded-full bg-yellow-500"></div>
-                            <div class="w-2.5 h-2.5 rounded-full bg-green-500"></div>
-                        </div>
-                    </div>
-                </div>
-                <div class="flex gap-1 px-4 pt-2 pb-1 border-b border-slate-700/50">
-                    <button @click="logFilter='ALL'" :class="logFilter==='ALL' ? 'bg-slate-700 text-white' : 'text-slate-500 hover:text-slate-300'" class="px-2 py-0.5 rounded text-xs font-medium transition">ALL</button>
-                    <button @click="logFilter='WARN'" :class="logFilter==='WARN' ? 'bg-yellow-600 text-white' : 'text-slate-500 hover:text-yellow-400'" class="px-2 py-0.5 rounded text-xs font-medium transition">WARN</button>
-                    <button @click="logFilter='ERROR'" :class="logFilter==='ERROR' ? 'bg-red-600 text-white' : 'text-slate-500 hover:text-red-400'" class="px-2 py-0.5 rounded text-xs font-medium transition">ERROR</button>
-                </div>
-                <div id="logContainer" class="p-4 h-72 overflow-y-auto font-mono text-xs text-emerald-400 space-y-0.5">
-                    <template x-for="(log, i) in filteredLogs" :key="i">
-                        <div class="hover:bg-slate-800/50 px-1 rounded" :class="{'text-red-400': log.toLowerCase().includes('error'), 'text-yellow-400': log.toLowerCase().includes('warn')}"><span class="text-slate-600 select-none">>></span> <span x-text="log"></span></div>
-                    </template>
-                    <div x-show="filteredLogs.length === 0" class="text-slate-500 py-4 text-center">Waiting for logs...</div>
-                </div>
-            </div>
-
-            <!-- Completed Success Banner -->
-            <div x-show="jobStatus === 'COMPLETED'" x-cloak
-                class="mt-6 bg-gradient-to-r from-emerald-500 to-teal-500 rounded-xl p-6 text-white text-center">
-                <h3 class="text-xl font-bold mb-2">Training Complete!</h3>
-                <p class="text-emerald-100 mb-4">Your model is ready for download and deployment.</p>
-                <a href="/api/client/jobs/{{ job.job_id }}/download"
-                    class="inline-flex items-center gap-2 px-6 py-3 bg-white text-emerald-700 font-bold rounded-lg shadow-sm hover:bg-emerald-50 transition">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                    Download Model Weights
-                </a>
-            </div>
-
-            <!-- Failed Banner -->
-            <div x-show="jobStatus === 'FAILED'" x-cloak
-                class="mt-6 bg-red-50 border border-red-200 rounded-xl p-6 text-center">
-                <h3 class="text-lg font-bold text-red-800 mb-2">Training Failed</h3>
-                <p class="text-red-600 text-sm mb-4">Check the logs above for error details. Credits will be refunded.</p>
-                <a href="/client/train" class="inline-flex items-center gap-2 px-4 py-2 bg-red-600 text-white font-medium rounded-lg hover:bg-red-700 transition text-sm">
-                    Try Again
-                </a>
-            </div>
-        </div>
-    </main>
-
-    <script>
-        function showToast(msg, type) {
-            const t = document.getElementById('toast');
-            t.textContent = msg;
-            t.className = 'fixed top-4 right-4 z-50 toast px-4 py-3 rounded-lg shadow-lg text-sm font-medium ' +
-                (type === 'error' ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white');
-            setTimeout(() => t.className = 'hidden', 3000);
-        }
-
-        async function cancelJob() {
-            if (!confirm('Cancel this training job? Credits will be refunded.')) return;
-            try {
-                const r = await fetch('/api/client/jobs/{{ job.job_id }}/cancel', { method: 'POST' });
-                const d = await r.json();
-                if (d.success || d.status === 'ok') { showToast('Job cancelled', 'ok'); setTimeout(() => location.reload(), 500); }
-                else { showToast(d.error || 'Failed to cancel', 'error'); }
-            } catch(e) { showToast('Connection error', 'error'); }
-        }
-
-        function jobMonitor() {
-            return {
-                progress: {{ job.progress|default(0) }},
-                loss: 0,
-                prevLoss: 0,
-                lossDirection: 0,
-                step: 0,
-                elapsed: '00:00',
-                logs: [],
-                chart: null,
-                jobStatus: '{{ job.status }}',
-                startTime: {{ (job.created|default(0)) * 1000 if job.created else 'Date.now()' }},
-                pollInterval: null,
-
-                maxSteps: {{ job.max_steps|default(1000) }},
-
-                init() {
-                    // Delay chart creation to ensure canvas and Chart.js are fully loaded
-                    const tryCreateChart = () => {
-                        if (typeof Chart !== 'undefined' && document.getElementById('lossChart')) {
-                            this.createChart();
-                        } else {
-                            setTimeout(tryCreateChart, 200);
-                        }
-                    };
-                    setTimeout(tryCreateChart, 300);
-
-                    this.fetchData();
-                    this.pollInterval = setInterval(() => {
-                        if (['COMPLETED', 'FAILED', 'CANCELLED'].includes(this.jobStatus)) {
-                            clearInterval(this.pollInterval);
-                            return;
-                        }
-                        this.fetchData();
-                    }, 2000);
-                    setInterval(() => this.updateElapsed(), 1000);
-                },
-
-                async fetchData() {
-                    try {
-                        const r = await fetch('/api/client/jobs/{{ job.job_id }}');
-                        const data = await r.json();
-                        if (data.job) {
-                            const oldStatus = this.jobStatus;
-                            this.progress = data.job.progress || 0;
-                            this.jobStatus = data.job.status || this.jobStatus;
-                            this.logs = data.job.logs || [];
-
-                            // Auto-scroll logs
-                            this.$nextTick(() => {
-                                const el = document.getElementById('logContainer');
-                                if (el) el.scrollTop = el.scrollHeight;
-                            });
-
-                            if (data.job.metrics && data.job.metrics.length > 0) {
-                                const lastMetric = data.job.metrics[data.job.metrics.length - 1];
-                                this.prevLoss = this.loss;
-                                this.loss = lastMetric.loss || 0;
-                                this.step = lastMetric.step || 0;
-                                this.lossDirection = this.loss < this.prevLoss ? -1 : (this.loss > this.prevLoss ? 1 : 0);
-                                this.updateChart(data.job.metrics);
-                            }
-
-                            // Show toast on status change
-                            if (oldStatus !== this.jobStatus) {
-                                if (this.jobStatus === 'COMPLETED') showToast('Training complete! Download your model.', 'ok');
-                                else if (this.jobStatus === 'FAILED') showToast('Training failed. Check logs.', 'error');
-                            }
-                        }
-                    } catch (e) {}
-                },
-
-                updateElapsed() {
-                    if (['COMPLETED', 'FAILED', 'CANCELLED'].includes(this.jobStatus)) {
-                        this.elapsed = 'Finished';
-                        return;
-                    }
-                    const start = this.startTime || Date.now();
-                    const diff = Math.floor((Date.now() - start) / 1000);
-                    const hrs = Math.floor(diff / 3600);
-                    const mins = Math.floor((diff % 3600) / 60).toString().padStart(2, '0');
-                    const secs = (diff % 60).toString().padStart(2, '0');
-                    this.elapsed = hrs > 0 ? (hrs + ':' + mins + ':' + secs) : (mins + ':' + secs);
-                },
-
-                eta: 'Calculating...',
-                logFilter: 'ALL',
-
-                createChart() {
-                    const canvas = document.getElementById('lossChart');
-                    if (!canvas) return;
-                    // Destroy any existing chart on this canvas to avoid "Canvas already in use" error
-                    const existing = Chart.getChart(canvas);
-                    if (existing) existing.destroy();
-                    const ctx = canvas.getContext('2d');
-                    this.chart = new Chart(ctx, {
-                        type: 'line',
-                        data: {
-                            labels: [],
-                            datasets: [{
-                                label: 'Loss',
-                                data: [],
-                                borderColor: '#10B981',
-                                backgroundColor: 'rgba(16, 185, 129, 0.08)',
-                                fill: true,
-                                tension: 0.4,
-                                pointRadius: 0,
-                                borderWidth: 2,
-                                yAxisID: 'y'
-                            }]
-                        },
-                        options: {
-                            responsive: true,
-                            interaction: { intersect: false, mode: 'index' },
-                            plugins: {
-                                legend: { display: true, position: 'top', labels: { usePointStyle: true, font: { family: 'Inter', size: 11 } } },
-                                tooltip: { backgroundColor: '#1e293b', titleFont: { family: 'Inter' }, bodyFont: { family: 'Inter' } }
-                            },
-                            scales: {
-                                x: { display: true, title: { display: true, text: 'Step', font: { family: 'Inter', size: 11 } }, grid: { display: false } },
-                                y: { type: 'linear', display: true, position: 'left', title: { display: true, text: 'Loss', font: { family: 'Inter', size: 11 } }, grid: { color: '#f1f5f9' } }
-                            }
-                        }
-                    });
-                },
-
-                updateChart(metrics) {
-                    if (!this.chart || !metrics) return;
-                    const last100 = metrics.slice(-100);
-                    this.chart.data.labels = last100.map(m => m.step);
-                    this.chart.data.datasets[0].data = last100.map(m => m.loss);
-                    this.chart.update('none');
-
-                    // Derive progress from steps if server progress is 0 but we have step data
-                    let effectiveProgress = this.progress;
-                    if (effectiveProgress <= 0 && last100.length > 0 && this.maxSteps > 0) {
-                        const currentStep = last100[last100.length - 1].step;
-                        effectiveProgress = Math.min((currentStep / this.maxSteps) * 100, 99);
-                    }
-
-                    // ETA calculation
-                    if (effectiveProgress > 0 && effectiveProgress < 100) {
-                        let etaSecs = null;
-                        // Preferred: step-rate ETA from metrics timestamps
-                        if (last100.length >= 2) {
-                            const first = last100[0], last = last100[last100.length - 1];
-                            const stepsDone = last.step - first.step;
-                            const timeDiff = last.ts - first.ts;
-                            if (stepsDone > 0 && timeDiff > 0) {
-                                const stepsPerSec = stepsDone / timeDiff;
-                                const remainingSteps = this.maxSteps - last.step;
-                                if (remainingSteps > 0) {
-                                    etaSecs = Math.round(remainingSteps / stepsPerSec);
-                                } else {
-                                    etaSecs = 0;
-                                }
-                            }
-                        }
-                        // Fallback: time-based ETA from elapsed time and progress
-                        if (etaSecs === null && this.startTime) {
-                            const elapsed = (Date.now() - this.startTime) / 1000;
-                            if (elapsed > 0) {
-                                etaSecs = Math.round(elapsed * (100 - effectiveProgress) / effectiveProgress);
-                            }
-                        }
-                        if (etaSecs !== null && etaSecs >= 0) {
-                            if (etaSecs > 3600) this.eta = Math.floor(etaSecs/3600) + 'h ' + Math.floor((etaSecs%3600)/60) + 'm';
-                            else if (etaSecs > 60) this.eta = Math.floor(etaSecs/60) + 'm ' + (etaSecs%60) + 's';
-                            else this.eta = etaSecs + 's';
-                        }
-                    } else if (effectiveProgress >= 100) {
-                        this.eta = 'Done';
-                    }
-                },
-
-                get filteredLogs() {
-                    if (this.logFilter === 'ALL') return this.logs;
-                    return this.logs.filter(l => {
-                        if (this.logFilter === 'ERROR') return l.toLowerCase().includes('error') || l.toLowerCase().includes('fail');
-                        if (this.logFilter === 'WARN') return l.toLowerCase().includes('warn') || l.toLowerCase().includes('error') || l.toLowerCase().includes('fail');
-                        return true;
-                    });
-                }
-            };
-        }
-    </script>
-</body>
-</html>
-"""
 
 # ==============================================================================
 # CLIENT BILLING SYSTEM
@@ -7152,36 +4945,8 @@ def _get_user_usage_stats(user):
         'total_spent': round(total_spent, 2)
     }
 
-@app.route('/client/api-keys')
-def client_api_keys():
-    if 'user_id' not in flask.session:
-        return flask.redirect('/client/login')
-    user = DB.get_user_by_email(flask.session['user_id'])
-    return render_template_string(CLIENT_APIKEYS_TEMPLATE, user=user, logo=LOGO_SVG)
 
-@app.route('/client/billing')
-def client_billing():
-    if 'user_id' not in flask.session:
-        return flask.redirect('/client/login')
-    user = DB.get_user_by_email(flask.session['user_id'])
-
-    # Get billing info
-    plans = DB.get_all_plans() if hasattr(DB, 'get_all_plans') else []
-    if not plans:
-        plans = [
-            {'name': 'free', 'price_monthly': 0, 'gpu_hours_included': 5, 'max_model_size': '7B'},
-            {'name': 'pro', 'price_monthly': 29, 'gpu_hours_included': 50, 'max_model_size': '70B'},
-            {'name': 'enterprise', 'price_monthly': 199, 'gpu_hours_included': 250, 'max_model_size': '70B+'}
-        ]
-
-    # Build real usage stats for this month
-    usage_stats = _get_user_usage_stats(user)
-
-    return render_template_string(CLIENT_BILLING_TEMPLATE,
-        user=user, plans=plans, logo=LOGO_SVG, stripe_public_key=STRIPE_PUBLIC_KEY,
-        usage=usage_stats)
-
-@app.route('/api/client/billing/create-checkout-session', methods=['POST'])
+@app.route('/api/billing/create-checkout-session', methods=['POST'])
 def api_create_checkout_session():
     if 'user_id' not in flask.session:
         return jsonify({'error': 'Not authenticated'}), 401
@@ -7214,7 +4979,7 @@ def api_create_checkout_session():
         log_master(f"Stripe Checkout Error: {str(e)}", type="ERROR")
         return jsonify({'error': str(e)}), 500
 
-@app.route('/api/client/billing/credits', methods=['POST'])
+@app.route('/api/billing/credits', methods=['POST'])
 def api_add_credits():
     """Manual credit add (legacy/admin) OR verify Stripe session."""
     user = _resolve_user_from_request()
@@ -7246,7 +5011,7 @@ def api_add_credits():
     log_master(f"Manual Credits added: ${amount} for {user['wallet_id'][:8]}")
     return jsonify({'success': True, 'new_balance': new_bal})
 
-@app.route('/api/client/billing/subscribe', methods=['POST'])
+@app.route('/api/billing/subscribe', methods=['POST'])
 @_rate_limit_decorator(limit=5, window_seconds=60)
 def api_subscribe():
     user = _resolve_user_from_request()
@@ -7354,7 +5119,7 @@ def api_subscribe():
         return jsonify({'error': str(e)}), 500
 
 
-@app.route('/api/client/billing')
+@app.route('/api/billing')
 def api_billing():
     user = _resolve_user_from_request()
     if not user:
@@ -7371,7 +5136,7 @@ def api_billing():
     
     return jsonify({'error': 'User not found'}), 404
 
-@app.route('/api/client/billing/cancel', methods=['POST'])
+@app.route('/api/billing/cancel', methods=['POST'])
 def api_cancel_subscription():
     """Cancel user's subscription and downgrade to free plan."""
     user = _resolve_user_from_request()
@@ -7394,7 +5159,7 @@ def api_cancel_subscription():
         'previous_plan': current_plan
     })
 
-@app.route('/api/client/billing/spending-limit', methods=['GET', 'POST'])
+@app.route('/api/billing/spending-limit', methods=['GET', 'POST'])
 def api_spending_limit():
     """Get or set user's spending limit per job."""
     user = _resolve_user_from_request()
@@ -7428,7 +5193,7 @@ def api_spending_limit():
         'spending_limit': user.get('spending_limit')
     })
 
-@app.route('/api/client/billing/contact-sales', methods=['POST'])
+@app.route('/api/billing/contact-sales', methods=['POST'])
 def api_contact_sales():
     """Receive enterprise sales inquiries."""
     if 'user_id' not in flask.session:
@@ -7509,7 +5274,7 @@ BILLING_PLAN_CATALOG = {
     },
 }
 
-@app.route('/api/client/billing/overview')
+@app.route('/api/billing/overview')
 def api_billing_overview():
     """Complete billing overview for the React dashboard."""
     user = _resolve_user_from_request()
@@ -7573,7 +5338,7 @@ def api_billing_overview():
         'stripe_publishable_key': os.environ.get('STRIPE_PUBLISHABLE_KEY', STRIPE_PUBLIC_KEY),
     })
 
-@app.route('/api/client/billing/setup-intent', methods=['POST'])
+@app.route('/api/billing/setup-intent', methods=['POST'])
 def api_setup_intent():
     """Create a Stripe SetupIntent so the frontend can collect card details."""
     user = _resolve_user_from_request()
@@ -7594,7 +5359,7 @@ def api_setup_intent():
         log_master(f"SetupIntent error: {e}", type="ERROR")
         return jsonify({'error': str(e)}), 500
 
-@app.route('/api/client/billing/save-payment-method', methods=['POST'])
+@app.route('/api/billing/save-payment-method', methods=['POST'])
 def api_save_payment_method():
     """After Stripe Elements confirms the SetupIntent, save the payment method."""
     user = _resolve_user_from_request()
@@ -7635,7 +5400,7 @@ def api_save_payment_method():
         log_master(f"Save payment method error: {e}", type="ERROR")
         return jsonify({'error': str(e)}), 500
 
-@app.route('/api/client/billing/payment-method', methods=['GET', 'DELETE'])
+@app.route('/api/billing/payment-method', methods=['GET', 'DELETE'])
 def api_payment_method():
     """Get or remove the saved payment method."""
     user = _resolve_user_from_request()
@@ -7663,7 +5428,7 @@ def api_payment_method():
         })
     return jsonify({'has_card': False})
 
-@app.route('/api/client/billing/charge', methods=['POST'])
+@app.route('/api/billing/charge', methods=['POST'])
 @_rate_limit_decorator(limit=10, window_seconds=60)
 def api_charge_credits():
     """Charge the saved card directly for credit purchase (React dashboard)."""
@@ -7709,7 +5474,7 @@ def api_charge_credits():
 
 # --- CLIENT JOB & BILLING APIs ---
 
-@app.route('/api/client/jobs/estimate', methods=['POST'])
+@app.route('/api/jobs/estimate', methods=['POST'])
 def api_client_jobs_estimate():
     """Calculate estimated cost and check if user has credits."""
     user = _resolve_user_from_request()
@@ -7753,430 +5518,6 @@ def api_client_jobs_estimate():
 
 # (Duplicate api_client_jobs removed)
 
-CLIENT_BILLING_TEMPLATE = '''
-
-<!DOCTYPE html>
-<html lang="en" class="bg-slate-50">
-<head>
-    <meta charset="UTF-8">
-    <title>Elysium | Billing</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://js.stripe.com/v3/"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <style>body { font-family: 'Inter', sans-serif; }</style>
-</head>
-<body class="flex h-screen overflow-hidden">
-    <!-- Sidebar -->
-    <aside class="w-64 bg-white border-r border-slate-200 flex flex-col">
-        <div class="p-6 border-b border-slate-100">
-            <div class="flex items-center gap-3">
-                <div class="w-8 h-8">{{ logo|safe }}</div>
-                <span class="font-bold text-slate-900">Elysium AI</span>
-            </div>
-        </div>
-        <nav class="flex-1 p-4 space-y-1">
-            <a href="/client/dashboard" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
-                Dashboard
-            </a>
-            <a href="/client/upload" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-                Upload Dataset
-            </a>
-            <a href="/client/train" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                New Training
-            </a>
-            <a href="/client/billing" class="flex items-center gap-3 px-4 py-3 bg-emerald-50 text-emerald-700 rounded-lg font-medium">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
-                Billing
-            </a>
-            <a href="/client/api-keys" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
-                API Keys
-            </a>
-        </nav>
-    </aside>
-
-    <!-- Main -->
-    <main class="flex-1 overflow-y-auto p-8">
-        <div class="max-w-4xl mx-auto">
-            <h1 class="text-2xl font-bold text-slate-900 mb-2">Billing & Credits</h1>
-            <p class="text-slate-500 mb-8">Manage your subscription and pay-per-use credits.</p>
-            
-            <!-- Current Balance & Plan Status -->
-            <div class="grid md:grid-cols-2 gap-6 mb-8">
-                <!-- Cash Balance -->
-                <div class="bg-gradient-to-r from-emerald-500 to-teal-500 rounded-2xl p-6 text-white shadow-lg">
-                    <div class="flex justify-between items-start">
-                        <div>
-                            <p class="text-emerald-100 text-sm font-medium mb-1">Cash Balance</p>
-                            <p class="text-4xl font-bold">${{ "%.2f"|format(user.balance if user and user.balance else 0) }}</p>
-                            <p class="text-emerald-50 text-xs mt-1 font-mono">≈ {{ "%.1f"|format((user.balance if user and user.balance else 0) / 0.75) }} GPU Hours</p>
-                            <p class="text-emerald-100 text-xs mt-2 opacity-75">Used for overages & pay-per-use</p>
-                        </div>
-                        <div class="bg-white/20 p-2 rounded-lg">
-                            <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Subscription Credits -->
-                <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm relative overflow-hidden">
-                    {% set current_plan = plans|selectattr('name', 'eq', user.plan)|first %}
-                    {% set hours_included = current_plan.gpu_hours_included if current_plan else 5 %}
-                    {% set hours_used = usage.gpu_hours_used %}
-                    {% set hours_remaining = (hours_included - hours_used) if (hours_included - hours_used) > 0 else 0 %}
-                    {% set progress = (hours_used / hours_included * 100) if hours_included > 0 else 0 %}
-                    
-                    <div class="flex justify-between items-start mb-4">
-                        <div>
-                            <p class="text-slate-500 text-sm font-medium mb-1">Monthly Plan Credits</p>
-                            <div class="flex items-baseline gap-2">
-                                <p class="text-3xl font-bold text-slate-900">{{ "%.1f"|format(hours_remaining) }}h</p>
-                                <span class="text-sm text-slate-500">remaining</span>
-                            </div>
-                        </div>
-                        <div class="text-right">
-                             <span class="inline-block px-3 py-1 bg-emerald-100 text-emerald-700 rounded-full text-xs font-bold uppercase tracking-wide">{{ user.plan }} Plan</span>
-                        </div>
-                    </div>
-                    
-                    <div class="w-full bg-slate-100 rounded-full h-2.5 mb-2">
-                        <div class="bg-emerald-500 h-2.5 rounded-full transition-all duration-500" style="width: {{ [progress, 100]|min }}%"></div>
-                    </div>
-                    
-                    <div class="flex justify-between text-xs text-slate-500">
-                        <span>{{ "%.1f"|format(hours_used) }}h used</span>
-                        <span>{{ hours_included }}h total</span>
-                    </div>
-                </div>
-            </div>
-            
-            <!-- Add Credits -->
-            <div class="bg-white rounded-xl border border-slate-200 p-6 mb-8">
-                <h3 class="font-bold text-slate-800 mb-4">Add Compute Credits (Pay-Per-Use)</h3>
-                <p class="text-slate-500 text-sm mb-4">$0.75 per Credit. Credits never expire.</p>
-                
-                <div class="flex gap-4 mb-4">
-                    <button onclick="checkout(10)" class="flex-1 py-3 border-2 border-slate-200 hover:border-emerald-500 rounded-xl font-medium transition">$10</button>
-                    <button onclick="checkout(25)" class="flex-1 py-3 border-2 border-slate-200 hover:border-emerald-500 rounded-xl font-medium transition">$25</button>
-                    <button onclick="checkout(50)" class="flex-1 py-3 border-2 border-emerald-500 bg-emerald-50 text-emerald-700 rounded-xl font-bold">$50</button>
-                    <button onclick="checkout(100)" class="flex-1 py-3 border-2 border-slate-200 hover:border-emerald-500 rounded-xl font-medium transition">$100</button>
-                </div>
-                
-                <div class="flex gap-2">
-                    <input type="number" id="customAmount" placeholder="Custom amount" class="flex-1 px-4 py-2 border border-slate-200 rounded-lg">
-                    <button onclick="checkout(document.getElementById('customAmount').value)" class="px-6 py-2 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-lg transition flex items-center justify-center gap-2">
-                        <span>Pay with Stripe</span>
-                        <svg class="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M13.976 9.15c-2.172-.806-3.356-1.426-3.356-2.409 0-.831.895-1.483 2.655-1.483 1.856 0 3.006.599 3.868 1.107L18.777 3.5c-1.396-.902-3.13-1.431-4.832-1.431-4.851 0-7.854 2.45-7.854 6.702 0 2.204 1.258 4.223 4.14 5.304 2.87.971 3.535 1.545 3.535 2.502 0 1.231-1.442 1.638-2.924 1.638-2.31 0-3.568-.797-4.22-1.3l-1.63 3.013c1.722.88 3.593 1.353 5.485 1.353 5.457 0 8.084-2.673 8.084-6.837-.01-2.986-2.46-4.524-4.585-5.29z"/></svg>
-                    </button>
-                </div>
-                <div id="stripe-error" class="hidden mt-2 text-red-600 text-sm"></div>
-            </div>
-            
-            <!-- Subscription Plans -->
-            <h3 class="font-bold text-slate-800 mb-4">Subscription Plans</h3>
-            <div class="grid grid-cols-4 gap-4 mb-8">
-                {% for plan in plans %}
-                <div class="bg-white rounded-xl border-2 {% if user and user.plan == plan.name %}border-emerald-500{% else %}border-slate-200 {% if plan.name != 'enterprise' %}hover:border-slate-300 cursor-pointer{% endif %}{% endif %} p-6 transition" 
-                     {% if plan.name != 'enterprise' %}onclick="subscribe('{{ plan.name }}')"{% endif %}>
-                    
-                    {% if user and user.plan == plan.name %}
-                    <span class="text-xs font-bold text-emerald-500 mb-2 block">CURRENT PLAN</span>
-                    {% endif %}
-                    
-                    <p class="font-bold text-slate-900 capitalize mb-1">{{ plan.name }}</p>
-                    <p class="text-2xl font-bold text-slate-900 mb-4">${{ plan.price_monthly }}<span class="text-sm text-slate-500 font-normal">/mo</span></p>
-                    <ul class="text-sm text-slate-600 space-y-2 mb-4">
-                        <li>✓ {{ plan.gpu_hours_included }} Credits/mo</li>
-                        <li>✓ Up to {{ plan.max_model_size }} models</li>
-                    </ul>
-
-                    {% if plan.name == 'enterprise' and user.plan != 'enterprise' %}
-                    <button onclick="document.getElementById('salesModal').classList.remove('hidden')" class="block w-full py-2 bg-slate-900 text-white text-center rounded-lg text-sm font-medium hover:bg-slate-800 transition">Contact Sales</button>
-                    {% endif %}
-                </div>
-                {% endfor %}
-            </div>
-            
-            <!-- Usage Stats -->
-            <div class="bg-white rounded-xl border border-slate-200 p-6">
-                <h3 class="font-bold text-slate-800 mb-4">Usage This Month</h3>
-                <div class="grid grid-cols-4 gap-6">
-                    <div>
-                        <p class="text-slate-500 text-sm">GPU Hours Used</p>
-                        <p class="text-2xl font-bold text-slate-900">{{ usage.gpu_hours_used }}h</p>
-                    </div>
-                    <div>
-                        <p class="text-slate-500 text-sm">Jobs Run</p>
-                        <p class="text-2xl font-bold text-slate-900">{{ usage.jobs_count }}</p>
-                    </div>
-                    <div>
-                        <p class="text-slate-500 text-sm">Data Processed</p>
-                        <p class="text-2xl font-bold text-slate-900">{{ usage.data_processed }}</p>
-                    </div>
-                    <div>
-                        <p class="text-slate-500 text-sm">Total Spent</p>
-                        <p class="text-2xl font-bold text-slate-900">${{ "%.2f"|format(usage.total_spent) }}</p>
-                    </div>
-                </div>
-            </div>
-            
-            <!-- Spending Limit -->
-            <div class="bg-white rounded-xl border border-slate-200 p-6 mt-8">
-                <h3 class="font-bold text-slate-800 mb-2">Spending Limit per Job</h3>
-                <p class="text-slate-500 text-sm mb-4">Set a maximum cost per training job to prevent accidental overspending. Leave empty for no limit.</p>
-                <div class="flex gap-2">
-                    <div class="flex-1 relative">
-                        <span class="absolute left-3 top-2 text-slate-400">$</span>
-                        <input type="number" id="spendingLimit" placeholder="No limit" 
-                               min="0.01" step="0.01"
-                               value="{{ user.spending_limit if user and user.spending_limit else '' }}"
-                               class="w-full pl-7 pr-4 py-2 border border-slate-200 rounded-lg">
-                    </div>
-                    <button onclick="setSpendingLimit()" 
-                            class="px-6 py-2 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-lg transition">
-                        Save Limit
-                    </button>
-                    {% if user and user.spending_limit %}
-                    <button onclick="clearSpendingLimit()" 
-                            class="px-4 py-2 text-slate-600 hover:text-red-600 border border-slate-200 rounded-lg transition">
-                        Remove
-                    </button>
-                    {% endif %}
-                </div>
-            </div>
-            
-            <!-- Cancel Subscription -->
-            {% if user and user.plan and user.plan != 'free' %}
-            <div class="bg-white rounded-xl border border-red-200 p-6 mt-8">
-                <h3 class="font-bold text-slate-800 mb-2">Cancel Subscription</h3>
-                <p class="text-slate-500 text-sm mb-4">Downgrade to the Free plan. Your balance and credits will be preserved.</p>
-                <button onclick="cancelSubscription()" 
-                        class="px-6 py-2 bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-100 transition font-medium">
-                    Cancel Subscription
-                </button>
-            </div>
-            {% endif %}
-        </div>
-    </main>
-
-    <!-- Contact Sales Modal -->
-    <div id="salesModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 overflow-hidden">
-            <div class="bg-gradient-to-r from-slate-900 to-slate-800 p-6">
-                <div class="flex justify-between items-center">
-                    <h3 class="text-xl font-bold text-white">Contact Sales</h3>
-                    <button onclick="document.getElementById('salesModal').classList.add('hidden')" class="text-slate-400 hover:text-white">
-                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                    </button>
-                </div>
-                <p class="text-slate-300 text-sm mt-1">Get a custom Enterprise plan tailored to your needs.</p>
-            </div>
-            <div class="p-6 space-y-4">
-                <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-1">Company Name</label>
-                    <input id="salesCompany" type="text" placeholder="Acme Corp" class="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                </div>
-                <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-1">Contact Email</label>
-                    <input id="salesEmail" type="email" value="{{ user.email if user else '' }}" class="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                </div>
-                <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-1">Expected GPU Hours / Month</label>
-                    <select id="salesGpuHours" class="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                        <option value="500">500+ hours</option>
-                        <option value="1000">1,000+ hours</option>
-                        <option value="5000">5,000+ hours</option>
-                        <option value="10000">10,000+ hours</option>
-                    </select>
-                </div>
-                <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-1">Message (optional)</label>
-                    <textarea id="salesMessage" rows="3" placeholder="Tell us about your use case..." class="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
-                </div>
-                <button onclick="submitSalesInquiry()" id="salesSubmitBtn" class="w-full py-3 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-lg transition">
-                    Send Inquiry
-                </button>
-                <div id="salesResult" class="hidden text-sm text-center"></div>
-            </div>
-        </div>
-    </div>
-
-    <script>
-        // Initialize Stripe
-        const stripe = Stripe('{{ stripe_public_key }}');
-
-        // Check for session_id in URL (Success verification)
-        const urlParams = new URLSearchParams(window.location.search);
-        const sessionId = urlParams.get('session_id');
-        
-        if (sessionId) {
-            verifyPayment(sessionId);
-        }
-        
-        async function verifyPayment(sessionId) {
-            try {
-                const r = await fetch('/api/client/billing/credits', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({session_id: sessionId})
-                });
-                const data = await r.json();
-                if (data.success) {
-                    alert('Payment successful! Balance updated.');
-                    // Clean URL
-                    window.history.replaceState({}, document.title, window.location.pathname);
-                    location.reload(); 
-                } else {
-                    alert('Verification failed: ' + (data.error || 'Unknown error'));
-                }
-            } catch (e) {
-                console.error(e);
-            }
-        }
-
-        async function checkout(amount) {
-            if (!amount || amount <= 0) return alert('Enter valid amount');
-            
-            try {
-                const r = await fetch('/api/client/billing/create-checkout-session', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({amount: parseFloat(amount)})
-                });
-                const session = await r.json();
-                
-                if (session.error) {
-                    document.getElementById('stripe-error').textContent = session.error;
-                    document.getElementById('stripe-error').classList.remove('hidden');
-                    return;
-                }
-                
-                // Redirect to Stripe
-                const result = await stripe.redirectToCheckout({
-                    sessionId: session.id,
-                });
-                
-                if (result.error) {
-                    alert(result.error.message);
-                }
-            } catch (e) {
-                alert('Connection error');
-            }
-        }
-
-        
-        async function subscribe(plan) {
-            if (!confirm('Switch to ' + plan + ' plan?')) return;
-            const r = await fetch('/api/client/billing/subscribe', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({plan})
-            });
-            const data = await r.json();
-            if (data.success) {
-                if (data.checkout_url) {
-                    // Redirect to Stripe checkout for paid plans
-                    window.location.href = data.checkout_url;
-                } else {
-                    // Free plan - just reload
-                    alert('Subscribed to ' + plan + ' plan!');
-                    location.reload();
-                }
-            } else {
-                alert(data.error || 'Failed to subscribe');
-            }
-        }
-        
-        async function cancelSubscription() {
-            if (!confirm('Cancel your subscription? You will be downgraded to the Free plan.')) return;
-            const r = await fetch('/api/client/billing/cancel', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'}
-            });
-            const data = await r.json();
-            if (data.success) {
-                alert(data.message);
-                location.reload();
-            } else {
-                alert(data.error || 'Failed to cancel');
-            }
-        }
-        
-        async function setSpendingLimit() {
-            const limitInput = document.getElementById('spendingLimit').value;
-            const limit = limitInput ? parseFloat(limitInput) : null;
-            
-            const r = await fetch('/api/client/billing/spending-limit', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({limit: limit})
-            });
-            const data = await r.json();
-            if (data.success) {
-                alert(data.message);
-                location.reload();
-            } else {
-                alert(data.error || 'Failed to save');
-            }
-        }
-        
-        async function clearSpendingLimit() {
-            if (!confirm('Remove spending limit?')) return;
-            const r = await fetch('/api/client/billing/spending-limit', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({limit: null})
-            });
-            const data = await r.json();
-            if (data.success) {
-                alert('Spending limit removed');
-                location.reload();
-            }
-        }
-
-        async function submitSalesInquiry() {
-            const btn = document.getElementById('salesSubmitBtn');
-            const result = document.getElementById('salesResult');
-            btn.disabled = true;
-            btn.textContent = 'Sending...';
-            try {
-                const r = await fetch('/api/client/billing/contact-sales', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({
-                        company: document.getElementById('salesCompany').value,
-                        email: document.getElementById('salesEmail').value,
-                        gpu_hours: document.getElementById('salesGpuHours').value,
-                        message: document.getElementById('salesMessage').value
-                    })
-                });
-                const data = await r.json();
-                if (data.success) {
-                    result.className = 'text-sm text-center text-emerald-600 font-medium';
-                    result.textContent = 'Inquiry sent! Our team will contact you within 24 hours.';
-                    result.classList.remove('hidden');
-                    btn.textContent = 'Sent!';
-                    btn.className = 'w-full py-3 bg-emerald-100 text-emerald-700 font-bold rounded-lg cursor-default';
-                } else {
-                    result.className = 'text-sm text-center text-red-600';
-                    result.textContent = data.error || 'Failed to send';
-                    result.classList.remove('hidden');
-                    btn.disabled = false;
-                    btn.textContent = 'Send Inquiry';
-                }
-            } catch (e) {
-                btn.disabled = false;
-                btn.textContent = 'Send Inquiry';
-                alert('Connection error');
-            }
-        }
-    </script>
-</body>
-</html>
-'''
 
 # ==============================================================================
 # PUBLIC API - OpenAPI Documentation
@@ -9168,7 +6509,7 @@ def api_v1_jobs():
             return jsonify({
                 'error': 'Model too large for your plan',
                 'message': f'Your {plan_name} plan supports models up to {max_display}. {model} is ~{model_display}. Upgrade your plan to train larger models.',
-                'upgrade_url': '/client/billing'
+                'upgrade_url': '/billing'
             }), 403
 
         # Dataset
@@ -9236,7 +6577,7 @@ def api_v1_jobs():
                 'estimated_cost': estimated_cost,
                 'shortfall': credit_check['shortfall'],
                 'gpu_hours': estimated_hours,
-                'upgrade_url': '/client/billing'
+                'upgrade_url': '/billing'
             }), 402
 
         # Spending limit check
@@ -9403,7 +6744,7 @@ def api_v1_jobs():
     user_jobs = [j for j in CLIENT_JOBS.values() if j.get('wallet_id') == wallet_id]
     return jsonify({'jobs': user_jobs})
 
-@app.route('/api/v1/jobs/<job_id>', methods=['GET'])
+@app.route('/api/v1/jobs/<job_id>', methods=['GET', 'DELETE'])
 def api_v1_job_detail(job_id):
     wallet_id = verify_api_key()
     if not wallet_id:
@@ -9429,9 +6770,66 @@ def api_v1_job_detail(job_id):
     if job.get('wallet_id') != wallet_id:
         return jsonify({'error': 'Not authorized'}), 403
 
+    # --- DELETE: remove job ---
+    if request.method == 'DELETE':
+        if job.get('status') in ('ACTIVE', 'QUEUED', 'PENDING'):
+            return jsonify({'error': 'Cannot delete an active job. Cancel it first.'}), 400
+        CLIENT_JOBS.pop(job_id, None)
+        TRAINING_METRICS.pop(job_id, None)
+        ACTIVE_MISSIONS.pop(job_id, None)
+        if hasattr(DB, 'delete_client_job'):
+            DB.delete_client_job(job_id)
+        job_dir = STORAGE_DIR / "jobs" / job_id
+        if job_dir.exists():
+            import shutil
+            shutil.rmtree(job_dir, ignore_errors=True)
+        log_master(f"🗑️ Job {job_id[:16]} deleted by user", job_id=job_id)
+        return jsonify({'success': True})
+
+    # --- GET: return job details ---
     metrics = TRAINING_METRICS.get(job_id, [])
     job_response = job.copy()
     job_response['metrics'] = metrics[-50:]
+
+    # --- Enrich with worker/GPU info ---
+    workers = DB.get_active_workers(timeout=HEARTBEAT_TIMEOUT_S) if hasattr(DB, 'get_active_workers') else []
+    assigned = []
+    for w in workers:
+        hw = w.get('hardware') or w.get('hardware_specs') or {}
+        if isinstance(hw, str):
+            try:
+                hw = json.loads(hw)
+            except Exception:
+                hw = {}
+        gpu_name = hw.get('gpu_name') or hw.get('gpu_model') or 'Unknown GPU'
+        vram = hw.get('gpu_vram_gb') or hw.get('vram_gb') or (hw.get('vram_mb', 0) / 1024)
+        assigned.append({
+            'worker_id': w.get('worker_id', '')[:12],
+            'gpu': gpu_name,
+            'vram_gb': round(vram, 1) if vram else 0,
+            'region': w.get('region', 'local'),
+            'status': 'training',
+        })
+    job_response['workers'] = assigned
+
+    # --- Cost tracking per interval ---
+    max_steps = job.get('max_steps') or 100
+    est_cost = job.get('estimated_cost') or 0
+    epochs = job.get('epochs') or 1
+    cost_per_step = est_cost / max(max_steps * epochs, 1)
+    # Determine checkpoint interval: every 100 steps, or per epoch if fewer steps
+    if max_steps <= 100:
+        interval = max(max_steps // epochs, 1) if epochs > 1 else max_steps
+    else:
+        interval = 100
+    cost_checkpoints = []
+    for s in range(interval, max_steps * epochs + 1, interval):
+        cost_checkpoints.append({'step': s, 'cost': round(cost_per_step * s, 4)})
+    if cost_checkpoints and cost_checkpoints[-1]['step'] != max_steps * epochs:
+        cost_checkpoints.append({'step': max_steps * epochs, 'cost': round(est_cost, 4)})
+    job_response['cost_per_step'] = round(cost_per_step, 6)
+    job_response['cost_checkpoints'] = cost_checkpoints
+    job_response['cost_interval'] = interval
 
     return jsonify({'job': job_response})
 
@@ -9635,7 +7033,7 @@ def send_job_notification(job_id, status, wallet_id, user_email=None):
                 html = f"""<div style="font-family:sans-serif;max-width:600px;margin:auto">
                     <h2>Job {status}</h2>
                     <p>{message}</p>
-                    <p><a href="http://localhost:5000/client/jobs/{job_id}">View Job Details</a></p>
+                    <p><a href="http://localhost:5000/jobs/{job_id}">View Job Details</a></p>
                     <hr><p style="color:#888;font-size:12px">Elysium Platform</p>
                 </div>"""
                 msg.attach(MIMEText(html, 'html'))
@@ -9677,9 +7075,124 @@ def send_job_notification(job_id, status, wallet_id, user_email=None):
 # ---------------------------------------------------------------------------
 
 # In-memory activation/gradient relay buffers (master acts as relay for P2P)
-_PIPELINE_ACTIVATIONS = {}   # (job_id, stage_id, mb_id) -> bytes
-_PIPELINE_GRADIENTS = {}     # (job_id, stage_id, mb_id) -> bytes
+_PIPELINE_ACTIVATIONS = {}   # (job_id, stage_id, mb_id) -> (bytes, timestamp)
+_PIPELINE_GRADIENTS = {}     # (job_id, stage_id, mb_id) -> (bytes, timestamp)
 _PIPELINE_LOCK = threading.Lock()
+_PIPELINE_BUFFER_TTL_S = 60          # Evict entries older than 60s
+_PIPELINE_BUFFER_MAX_BYTES = 500 * 1024 * 1024  # 500MB cap per buffer
+
+
+def _pipeline_buffer_bytes(buf):
+    """Calculate total bytes stored in a pipeline relay buffer."""
+    return sum(len(entry[0]) for entry in buf.values())
+
+
+def _pipeline_buffer_evict(buf):
+    """Evict expired entries and enforce memory cap on a pipeline buffer."""
+    now = time.time()
+    # Phase 1: evict by TTL
+    expired = [k for k, (data, ts) in buf.items()
+               if now - ts > _PIPELINE_BUFFER_TTL_S]
+    for k in expired:
+        buf.pop(k, None)
+
+    # Phase 2: evict oldest until under memory cap
+    while _pipeline_buffer_bytes(buf) > _PIPELINE_BUFFER_MAX_BYTES and buf:
+        oldest_key = min(buf, key=lambda k: buf[k][1])
+        buf.pop(oldest_key, None)
+
+
+def _pipeline_buffer_cleanup_loop():
+    """Background thread that cleans relay buffers every 10s."""
+    while True:
+        time.sleep(10)
+        try:
+            with _PIPELINE_LOCK:
+                _pipeline_buffer_evict(_PIPELINE_ACTIVATIONS)
+                _pipeline_buffer_evict(_PIPELINE_GRADIENTS)
+        except Exception:
+            pass
+
+
+threading.Thread(
+    target=_pipeline_buffer_cleanup_loop,
+    daemon=True,
+    name="pipeline-buffer-cleanup",
+).start()
+
+
+def _pipeline_heartbeat_monitor():
+    """Background thread that checks pipeline worker liveness every 30s.
+
+    Two tiers:
+      - PIPELINE_HEARTBEAT_WARNING_S (60s): log warning
+      - PIPELINE_HEARTBEAT_DEAD_S (120s): trigger rebalance
+    """
+    while True:
+        time.sleep(30)
+        try:
+            topologies = getattr(SCHEDULER, '_pipeline_topologies', {})
+            if not topologies:
+                continue
+
+            now = time.time()
+            for job_id, topology in list(topologies.items()):
+                for stage in topology.stages:
+                    for wid in [stage.primary_worker] + list(stage.backup_workers):
+                        if not wid:
+                            continue
+                        worker = DB.get_worker(wid)
+                        if not worker:
+                            continue
+                        last_seen = worker.get('last_seen', 0)
+                        gap = now - last_seen
+
+                        if gap > PIPELINE_HEARTBEAT_DEAD_S:
+                            log_master(
+                                f"[PIPELINE-HB] Worker {wid} dead "
+                                f"({gap:.0f}s), triggering rebalance "
+                                f"for job {job_id}",
+                                type="WARNING",
+                            )
+                            try:
+                                from training.swarm_pipeline_engine import (
+                                    SwarmTopologyManager, WorkerInfo,
+                                )
+                                workers = DB.get_active_workers()
+                                worker_infos = [
+                                    WorkerInfo(
+                                        worker_id=w['worker_id'],
+                                        address=w.get('address', ''),
+                                        gpu_vram_mb=(w.get('hardware') or {}).get('vram_mb', 24000),
+                                        is_alive=True,
+                                    )
+                                    for w in workers
+                                ]
+                                topo_mgr = SwarmTopologyManager()
+                                updated = topo_mgr.rebalance(
+                                    topology, wid, worker_infos,
+                                )
+                                topologies[job_id] = updated
+                            except Exception as e:
+                                log_master(
+                                    f"[PIPELINE-HB] Rebalance failed: {e}",
+                                    type="ERROR",
+                                )
+                        elif gap > PIPELINE_HEARTBEAT_WARNING_S:
+                            log_master(
+                                f"[PIPELINE-HB] Worker {wid} stale "
+                                f"({gap:.0f}s) for job {job_id}",
+                                type="WARNING",
+                            )
+        except Exception:
+            pass
+
+
+threading.Thread(
+    target=_pipeline_heartbeat_monitor,
+    daemon=True,
+    name="pipeline-heartbeat-monitor",
+).start()
 
 
 @app.route('/api/v1/pipeline/topology/<job_id>/<worker_id>', methods=['GET'])
@@ -9783,6 +7296,10 @@ def api_v1_pipeline_reassign():
 @app.route('/api/v1/pipeline/activation', methods=['POST'])
 def api_v1_pipeline_send_activation():
     """Relay activation data between pipeline stages."""
+    worker_id, err = verify_worker()
+    if err:
+        return err
+
     stage_id = request.headers.get('X-Stage-ID', '0')
     mb_id = request.headers.get('X-Microbatch-ID', '0')
     job_id = request.headers.get('X-Job-ID', '')
@@ -9791,12 +7308,8 @@ def api_v1_pipeline_send_activation():
     key = (job_id, int(stage_id), int(mb_id))
 
     with _PIPELINE_LOCK:
-        _PIPELINE_ACTIVATIONS[key] = data
-        # Cleanup old entries (keep last 100)
-        if len(_PIPELINE_ACTIVATIONS) > 100:
-            oldest = sorted(_PIPELINE_ACTIVATIONS.keys())[:50]
-            for k in oldest:
-                _PIPELINE_ACTIVATIONS.pop(k, None)
+        _PIPELINE_ACTIVATIONS[key] = (data, time.time())
+        _pipeline_buffer_evict(_PIPELINE_ACTIVATIONS)
 
     return jsonify({'status': 'ok'}), 200
 
@@ -9804,6 +7317,10 @@ def api_v1_pipeline_send_activation():
 @app.route('/api/v1/pipeline/activation', methods=['GET'])
 def api_v1_pipeline_recv_activation():
     """Receive activation data for a pipeline stage."""
+    worker_id, err = verify_worker()
+    if err:
+        return err
+
     stage_id = int(request.args.get('stage_id', 0))
     mb_id = int(request.args.get('microbatch_id', 0))
     job_id = request.args.get('job_id', '')
@@ -9812,9 +7329,10 @@ def api_v1_pipeline_recv_activation():
     key = (job_id, stage_id - 1, mb_id)
 
     with _PIPELINE_LOCK:
-        data = _PIPELINE_ACTIVATIONS.pop(key, None)
+        entry = _PIPELINE_ACTIVATIONS.pop(key, None)
 
-    if data:
+    if entry:
+        data, _ts = entry
         return data, 200, {'Content-Type': 'application/octet-stream'}
     return '', 204
 
@@ -9822,6 +7340,10 @@ def api_v1_pipeline_recv_activation():
 @app.route('/api/v1/pipeline/gradient', methods=['POST'])
 def api_v1_pipeline_send_gradient():
     """Relay gradient data between pipeline stages (backward pass)."""
+    worker_id, err = verify_worker()
+    if err:
+        return err
+
     stage_id = request.headers.get('X-Stage-ID', '0')
     mb_id = request.headers.get('X-Microbatch-ID', '0')
     job_id = request.headers.get('X-Job-ID', '')
@@ -9830,11 +7352,8 @@ def api_v1_pipeline_send_gradient():
     key = (job_id, int(stage_id), int(mb_id))
 
     with _PIPELINE_LOCK:
-        _PIPELINE_GRADIENTS[key] = data
-        if len(_PIPELINE_GRADIENTS) > 100:
-            oldest = sorted(_PIPELINE_GRADIENTS.keys())[:50]
-            for k in oldest:
-                _PIPELINE_GRADIENTS.pop(k, None)
+        _PIPELINE_GRADIENTS[key] = (data, time.time())
+        _pipeline_buffer_evict(_PIPELINE_GRADIENTS)
 
     return jsonify({'status': 'ok'}), 200
 
@@ -9842,6 +7361,10 @@ def api_v1_pipeline_send_gradient():
 @app.route('/api/v1/pipeline/gradient', methods=['GET'])
 def api_v1_pipeline_recv_gradient():
     """Receive gradient data for a pipeline stage (from next stage)."""
+    worker_id, err = verify_worker()
+    if err:
+        return err
+
     stage_id = int(request.args.get('stage_id', 0))
     mb_id = int(request.args.get('microbatch_id', 0))
     job_id = request.args.get('job_id', '')
@@ -9850,9 +7373,10 @@ def api_v1_pipeline_recv_gradient():
     key = (job_id, stage_id + 1, mb_id)
 
     with _PIPELINE_LOCK:
-        data = _PIPELINE_GRADIENTS.pop(key, None)
+        entry = _PIPELINE_GRADIENTS.pop(key, None)
 
-    if data:
+    if entry:
+        data, _ts = entry
         return data, 200, {'Content-Type': 'application/octet-stream'}
     return '', 204
 
@@ -9918,45 +7442,7 @@ def api_v1_cancel_job(job_id):
         'credits_used': round(credits_used, 2)
     })
 
-@app.route('/api/v1/jobs/<job_id>', methods=['DELETE'])
-def api_v1_delete_job(job_id):
-    """Delete a finished job (completed, failed, or cancelled)."""
-    wallet_id = verify_api_key()
-    if not wallet_id:
-        if 'user_id' not in flask.session:
-            return jsonify({'error': 'Unauthorized. Provide X-API-Key header.'}), 401
-        user = DB.get_user_by_email(flask.session['user_id'])
-        wallet_id = user['wallet_id'] if user else ''
-
-    job = CLIENT_JOBS.get(job_id)
-    if not job:
-        job_db = DB.get_client_job(job_id) if hasattr(DB, 'get_client_job') else None
-        if job_db:
-            job = dict(job_db)
-    if not job:
-        return jsonify({'error': 'Job not found'}), 404
-    if job.get('wallet_id') != wallet_id:
-        return jsonify({'error': 'Not authorized'}), 403
-    if job.get('status') in ('ACTIVE', 'QUEUED', 'PENDING'):
-        return jsonify({'error': 'Cannot delete an active job. Cancel it first.'}), 400
-
-    # Remove from in-memory cache
-    CLIENT_JOBS.pop(job_id, None)
-    TRAINING_METRICS.pop(job_id, None)
-    ACTIVE_MISSIONS.pop(job_id, None)
-
-    # Remove from DB
-    if hasattr(DB, 'delete_client_job'):
-        DB.delete_client_job(job_id)
-
-    # Clean up storage
-    job_dir = STORAGE_DIR / "jobs" / job_id
-    if job_dir.exists():
-        import shutil
-        shutil.rmtree(job_dir, ignore_errors=True)
-
-    log_master(f"🗑️ Job {job_id[:16]} deleted by user", job_id=job_id)
-    return jsonify({'success': True})
+# DELETE for /api/v1/jobs/<job_id> is handled in api_v1_job_detail above
 
 @app.route('/api/v1/auth/apikey', methods=['POST'])
 @_rate_limit_decorator(limit=10, window_seconds=60)
@@ -10203,433 +7689,9 @@ def api_billing_usage():
 
 # --- API Keys Page ---
 
-CLIENT_APIKEYS_TEMPLATE = """
-<!DOCTYPE html>
-<html lang="en" class="bg-slate-50">
-<head>
-    <meta charset="UTF-8">
-    <title>Elysium | API Keys</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <style>
-        body { font-family: 'Inter', sans-serif; }
-        .toast { animation: slideIn 0.3s ease-out; }
-        @keyframes slideIn { from { transform: translateY(-10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-        .fade-in { animation: fadeIn 0.3s ease; }
-        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-    </style>
-</head>
-<body class="flex h-screen overflow-hidden">
-    <!-- Toast -->
-    <div id="toast" class="hidden fixed top-4 right-4 z-50 toast px-4 py-3 rounded-lg shadow-lg text-sm font-medium"></div>
-
-    <!-- Sidebar -->
-    <aside class="w-64 bg-white border-r border-slate-200 flex flex-col">
-        <div class="p-6 border-b border-slate-100">
-            <a href="/client/dashboard" class="flex items-center gap-3">
-                <div class="w-8 h-8">{{ logo|safe }}</div>
-                <span class="font-bold text-slate-900 tracking-tight">Elysium AI</span>
-            </a>
-        </div>
-        <nav class="flex-1 p-4 space-y-1">
-            <a href="/client/dashboard" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
-                Dashboard
-            </a>
-            <a href="/client/upload" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-                Upload Dataset
-            </a>
-            <a href="/client/train" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                New Training
-            </a>
-            <a href="/client/billing" class="flex items-center gap-3 px-4 py-3 text-slate-600 hover:bg-slate-50 rounded-lg transition">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
-                Billing
-            </a>
-            <a href="/client/api-keys" class="flex items-center gap-3 px-4 py-3 bg-emerald-50 text-emerald-700 rounded-lg font-medium">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
-                API Keys
-            </a>
-        </nav>
-        <div class="p-4 border-t border-slate-100 space-y-2">
-            <div class="flex items-center gap-3 px-2">
-                <div class="w-8 h-8 bg-emerald-100 rounded-full flex items-center justify-center text-emerald-700 font-bold text-sm">{{ user.email[0]|upper if user else '?' }}</div>
-                <div class="flex-1 min-w-0">
-                    <p class="text-sm font-medium text-slate-900 truncate">{{ user.email if user else 'Guest' }}</p>
-                    <p class="text-xs text-slate-400">{{ (user.plan or 'free')|capitalize }} Plan</p>
-                </div>
-            </div>
-            <a href="/api/auth/logout" class="flex items-center gap-3 px-4 py-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg text-sm transition">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-                Logout
-            </a>
-        </div>
-    </aside>
-
-    <!-- Main -->
-    <main class="flex-1 overflow-y-auto p-8">
-        <div class="max-w-4xl mx-auto">
-            <!-- Header -->
-            <div class="flex justify-between items-center mb-8">
-                <div>
-                    <h1 class="text-2xl font-extrabold text-slate-900">API Keys</h1>
-                    <p class="text-slate-500 mt-0.5">Create and manage API keys for programmatic access.</p>
-                </div>
-                <button onclick="openCreateModal()" class="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-lg shadow-sm transition flex items-center gap-2">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-                    Generate New Key
-                </button>
-            </div>
-
-            <!-- Usage Info -->
-            <div class="bg-white border border-slate-200 rounded-xl p-6 mb-8">
-                <h3 class="text-sm font-semibold text-slate-900 mb-3">How to use your API key</h3>
-                <div class="space-y-2 text-sm text-slate-600">
-                    <p>Include your key in the request header:</p>
-                    <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 font-mono text-xs">
-                        <p class="text-slate-500"># Option 1: X-API-Key header</p>
-                        <p>curl -H "<span class="text-emerald-600">X-API-Key: elk_xxxxxxxxxxxx</span>" https://api.elysium.ai/v1/...</p>
-                        <p class="text-slate-500 mt-2"># Option 2: Bearer token</p>
-                        <p>curl -H "<span class="text-emerald-600">Authorization: Bearer elk_xxxxxxxxxxxx</span>" https://api.elysium.ai/v1/...</p>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Keys Table -->
-            <div class="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div class="px-6 py-4 border-b border-slate-100">
-                    <h3 class="text-sm font-semibold text-slate-900">Your API Keys</h3>
-                </div>
-                <div id="keys-loading" class="p-8 text-center text-slate-400">
-                    <svg class="w-6 h-6 animate-spin mx-auto mb-2" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
-                    Loading keys...
-                </div>
-                <div id="keys-empty" class="hidden p-8 text-center">
-                    <svg class="w-12 h-12 text-slate-300 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
-                    <p class="text-slate-500 font-medium">No API keys yet</p>
-                    <p class="text-slate-400 text-sm mt-1">Generate your first key to get started.</p>
-                </div>
-                <table id="keys-table" class="hidden w-full">
-                    <thead class="bg-slate-50 text-xs text-slate-500 uppercase tracking-wider">
-                        <tr>
-                            <th class="px-6 py-3 text-left">Key</th>
-                            <th class="px-6 py-3 text-left">Name</th>
-                            <th class="px-6 py-3 text-left">Permissions</th>
-                            <th class="px-6 py-3 text-left">Created</th>
-                            <th class="px-6 py-3 text-left">Last Used</th>
-                            <th class="px-6 py-3 text-right">Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody id="keys-tbody" class="divide-y divide-slate-100"></tbody>
-                </table>
-            </div>
-        </div>
-    </main>
-
-    <!-- Create Key Modal -->
-    <div id="create-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center">
-        <div class="absolute inset-0 bg-black/40" onclick="closeCreateModal()"></div>
-        <div class="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-6 fade-in">
-            <h2 class="text-lg font-bold text-slate-900 mb-4">Generate New API Key</h2>
-            <div class="space-y-4">
-                <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-1">Key Name</label>
-                    <input id="key-name" type="text" placeholder="e.g. Production, CI/CD, Testing" class="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-sm">
-                </div>
-                <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-2">Permissions</label>
-                    <div class="space-y-2">
-                        <label class="flex items-center gap-2 text-sm text-slate-600">
-                            <input type="checkbox" id="perm-read" checked class="rounded border-slate-300 text-emerald-500 focus:ring-emerald-500">
-                            <span>Read</span>
-                            <span class="text-slate-400">— List jobs, models, datasets</span>
-                        </label>
-                        <label class="flex items-center gap-2 text-sm text-slate-600">
-                            <input type="checkbox" id="perm-write" class="rounded border-slate-300 text-emerald-500 focus:ring-emerald-500">
-                            <span>Write</span>
-                            <span class="text-slate-400">— Create jobs, upload datasets</span>
-                        </label>
-                    </div>
-                </div>
-            </div>
-            <div class="flex justify-end gap-3 mt-6">
-                <button onclick="closeCreateModal()" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-50 rounded-lg transition">Cancel</button>
-                <button onclick="createKey()" id="create-btn" class="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-semibold rounded-lg transition">Generate Key</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Key Created Modal -->
-    <div id="created-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center">
-        <div class="absolute inset-0 bg-black/40"></div>
-        <div class="relative bg-white rounded-2xl shadow-xl w-full max-w-lg p-6 fade-in">
-            <h2 class="text-lg font-bold text-slate-900 mb-2">API Key Created</h2>
-            <div class="bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
-                <p class="text-amber-800 text-sm font-medium">Save this key now — you won't be able to see it again.</p>
-            </div>
-            <div class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg p-3">
-                <code id="new-key-display" class="flex-1 text-sm font-mono text-slate-800 break-all"></code>
-                <button onclick="copyKey()" class="shrink-0 px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-medium rounded-md transition">Copy</button>
-            </div>
-            <div class="flex justify-end mt-6">
-                <button onclick="closeCreatedModal()" class="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-semibold rounded-lg transition">Done</button>
-            </div>
-        </div>
-    </div>
-
-    <script>
-    let newKeyValue = '';
-
-    function showToast(msg, type) {
-        const t = document.getElementById('toast');
-        t.textContent = msg;
-        t.className = 'fixed top-4 right-4 z-50 toast px-4 py-3 rounded-lg shadow-lg text-sm font-medium ' +
-            (type === 'error' ? 'bg-red-500 text-white' : 'bg-emerald-500 text-white');
-        setTimeout(() => { t.className = 'hidden'; }, 3000);
-    }
-
-    function formatDate(iso) {
-        if (!iso) return '—';
-        const d = new Date(iso);
-        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    }
-
-    async function loadKeys() {
-        try {
-            const res = await fetch('/api/keys');
-            if (!res.ok) throw new Error('Failed to load keys');
-            const data = await res.json();
-            const keys = data.keys || [];
-
-            document.getElementById('keys-loading').classList.add('hidden');
-
-            if (keys.length === 0) {
-                document.getElementById('keys-empty').classList.remove('hidden');
-                document.getElementById('keys-table').classList.add('hidden');
-                return;
-            }
-
-            document.getElementById('keys-empty').classList.add('hidden');
-            document.getElementById('keys-table').classList.remove('hidden');
-
-            const tbody = document.getElementById('keys-tbody');
-            tbody.innerHTML = keys.map(k => `
-                <tr class="hover:bg-slate-50">
-                    <td class="px-6 py-4"><code class="text-sm font-mono bg-slate-100 px-2 py-0.5 rounded">${k.key_prefix}••••••••</code></td>
-                    <td class="px-6 py-4 text-sm text-slate-700">${k.name || '—'}</td>
-                    <td class="px-6 py-4">
-                        ${(k.permissions || ['read']).map(p => `<span class="inline-block px-2 py-0.5 text-xs font-medium rounded-full ${p === 'write' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}">${p}</span>`).join(' ')}
-                    </td>
-                    <td class="px-6 py-4 text-sm text-slate-500">${formatDate(k.created_at)}</td>
-                    <td class="px-6 py-4 text-sm text-slate-500">${formatDate(k.last_used)}</td>
-                    <td class="px-6 py-4 text-right">
-                        <button onclick="revokeKey('${k.id}', '${k.key_prefix}')" class="text-sm text-red-500 hover:text-red-700 font-medium transition">Revoke</button>
-                    </td>
-                </tr>
-            `).join('');
-        } catch (e) {
-            document.getElementById('keys-loading').innerHTML = '<p class="text-red-500 text-sm">Failed to load API keys.</p>';
-        }
-    }
-
-    function openCreateModal() {
-        document.getElementById('key-name').value = '';
-        document.getElementById('perm-read').checked = true;
-        document.getElementById('perm-write').checked = false;
-        document.getElementById('create-modal').classList.remove('hidden');
-    }
-
-    function closeCreateModal() {
-        document.getElementById('create-modal').classList.add('hidden');
-    }
-
-    async function createKey() {
-        const name = document.getElementById('key-name').value.trim();
-        if (!name) { showToast('Please enter a key name', 'error'); return; }
-
-        const btn = document.getElementById('create-btn');
-        btn.disabled = true;
-        btn.textContent = 'Generating...';
-
-        try {
-            const permissions = [];
-            if (document.getElementById('perm-read').checked) permissions.push('read');
-            if (document.getElementById('perm-write').checked) permissions.push('write');
-
-            const res = await fetch('/api/keys/create', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, permissions })
-            });
-
-            if (!res.ok) {
-                const err = await res.json();
-                throw new Error(err.error || 'Failed to create key');
-            }
-
-            const data = await res.json();
-            newKeyValue = data.api_key;
-
-            closeCreateModal();
-            document.getElementById('new-key-display').textContent = newKeyValue;
-            document.getElementById('created-modal').classList.remove('hidden');
-
-            loadKeys();
-        } catch (e) {
-            showToast(e.message, 'error');
-        } finally {
-            btn.disabled = false;
-            btn.textContent = 'Generate Key';
-        }
-    }
-
-    function copyKey() {
-        navigator.clipboard.writeText(newKeyValue).then(() => {
-            showToast('API key copied to clipboard', 'success');
-        });
-    }
-
-    function closeCreatedModal() {
-        document.getElementById('created-modal').classList.add('hidden');
-        newKeyValue = '';
-    }
-
-    async function revokeKey(id, prefix) {
-        if (!confirm('Revoke key ' + prefix + '••••? This cannot be undone.')) return;
-
-        try {
-            const res = await fetch('/api/keys/' + id, { method: 'DELETE' });
-            if (!res.ok) throw new Error('Failed to revoke key');
-            showToast('Key revoked successfully', 'success');
-            loadKeys();
-        } catch (e) {
-            showToast(e.message, 'error');
-        }
-    }
-
-    loadKeys();
-    </script>
-</body>
-</html>
-"""
 
 # --- Pricing Page ---
 
-CLIENT_PRICING_TEMPLATE = """
-<!DOCTYPE html>
-<html lang="en" class="bg-slate-50">
-<head>
-    <meta charset="UTF-8">
-    <title>Elysium | Pricing</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <style>body { font-family: 'Inter', sans-serif; }</style>
-</head>
-<body class="min-h-screen">
-    <!-- Header -->
-    <header class="bg-white border-b border-slate-200">
-        <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-            <a href="/client/dashboard" class="flex items-center gap-2">
-                <div class="w-8 h-8">{{ logo|safe }}</div>
-                <span class="font-bold text-slate-900">Elysium AI</span>
-            </a>
-            <a href="/client/dashboard" class="text-sm text-slate-600 hover:text-slate-900">← Back to Dashboard</a>
-        </div>
-    </header>
-    
-    <!-- Hero -->
-    <section class="py-16 text-center">
-        <h1 class="text-4xl font-bold text-slate-900 mb-4">Simple, Transparent Pricing</h1>
-        <p class="text-lg text-slate-600 max-w-2xl mx-auto">Pay per model or subscribe for unlimited training. Cancel anytime.</p>
-    </section>
-    
-    <!-- Plans -->
-    <section class="max-w-6xl mx-auto px-6 pb-20">
-        <div class="grid md:grid-cols-4 gap-6">
-            {% for plan in plans %}
-            <div class="bg-white rounded-2xl border {% if plan.name == 'pro' %}border-emerald-500 ring-2 ring-emerald-500/20{% else %}border-slate-200{% endif %} p-6 relative">
-                {% if plan.name == 'pro' %}
-                <div class="absolute -top-3 left-1/2 -translate-x-1/2 bg-emerald-500 text-white text-xs font-bold px-3 py-1 rounded-full">POPULAR</div>
-                {% endif %}
-                
-                <h3 class="text-lg font-bold text-slate-900 capitalize mb-2">{{ plan.name }}</h3>
-                
-                <div class="mb-4">
-                    {% if plan.price_monthly == 0 %}
-                    <span class="text-3xl font-bold text-slate-900">Free</span>
-                    {% else %}
-                    <span class="text-3xl font-bold text-slate-900">${{ plan.price_monthly|int }}</span>
-                    <span class="text-slate-500">/mo</span>
-                    {% endif %}
-                </div>
-                
-                <ul class="space-y-3 mb-6">
-                    <li class="flex items-center gap-2 text-sm text-slate-600">
-                        <svg class="w-4 h-4 text-emerald-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"/></svg>
-                        {{ plan.gpu_hours_included }} GPU hours/month
-                    </li>
-                    <li class="flex items-center gap-2 text-sm text-slate-600">
-                        <svg class="w-4 h-4 text-emerald-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"/></svg>
-                        Models up to {{ plan.max_model_size }}
-                    </li>
-                    <li class="flex items-center gap-2 text-sm text-slate-600">
-                        <svg class="w-4 h-4 text-emerald-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"/></svg>
-                        ${{ plan.price_per_extra_hour }}/extra hour
-                    </li>
-                </ul>
-                
-                {% if plan.name == 'free' %}
-                <button disabled class="w-full py-2 bg-slate-100 text-slate-500 font-medium rounded-lg cursor-not-allowed">Current Plan</button>
-                {% elif plan.name == 'enterprise' %}
-                <a href="mailto:sales@elysium.ai" class="block w-full py-2 bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-lg text-center transition">Contact Sales</a>
-                {% else %}
-                <button onclick="subscribe('{{ plan.name }}')" class="w-full py-2 bg-emerald-500 hover:bg-emerald-600 text-white font-medium rounded-lg transition">Subscribe</button>
-                {% endif %}
-            </div>
-            {% endfor %}
-        </div>
-        
-        <!-- Pay per model -->
-        <div class="mt-12 bg-gradient-to-r from-slate-900 to-slate-800 rounded-2xl p-8 text-center">
-            <h3 class="text-2xl font-bold text-white mb-2">Pay Per Model</h3>
-            <p class="text-slate-300 mb-6">No subscription needed. Pay only when you train.</p>
-            <div class="inline-flex items-baseline gap-1">
-                <span class="text-4xl font-bold text-emerald-400">$0.75</span>
-                <span class="text-slate-400">/GPU hour</span>
-            </div>
-            <p class="text-sm text-slate-500 mt-4">Charged based on actual usage. No credit card required to start.</p>
-        </div>
-    </section>
-    
-    <script>
-        function subscribe(plan) {
-            fetch('/api/billing/checkout', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({plan: plan})
-            })
-            .then(r => r.json())
-            .then(data => {
-                if (data.checkout_url) {
-                    window.location.href = data.checkout_url;
-                } else {
-                    alert(data.error || 'Failed to create checkout session');
-                }
-            });
-        }
-    </script>
-</body>
-</html>
-"""
-
-@app.route('/client/pricing')
-def client_pricing():
-    plans = DB.get_all_plans()
-    return render_template_string(CLIENT_PRICING_TEMPLATE, plans=plans, logo=LOGO_SVG)
-
-# ==============================================================================
 # PRIVACY PIPELINE - Data Protection for Training
 # ==============================================================================
 
@@ -10811,6 +7873,15 @@ def verify_gradient_hmac(gradient_bytes, expected_hmac, job_id):
 
 def execute_client_job(job_id):
     """Execute a client job on the distributed network."""
+    # Clean stale ACTIVE_MISSIONS that were never properly terminated
+    # (e.g. from a master restart while jobs were running)
+    with ACTIVE_MISSIONS_LOCK:
+        stale = [jid for jid, m in ACTIVE_MISSIONS.items()
+                 if jid != job_id and jid not in CLIENT_JOBS]
+        for jid in stale:
+            del ACTIVE_MISSIONS[jid]
+            log_master(f"🧹 Cleaned stale mission: {jid}")
+
     # Read from in-memory CLIENT_JOBS which is the source of truth for running jobs
     job = CLIENT_JOBS.get(job_id)
     if not job:
@@ -10980,14 +8051,18 @@ def execute_client_job(job_id):
             job_config.get('HyperParameters', {}).pop(key_to_strip, None)
         log_master(f"[PRIVACY] Credentials stripped from job_config for {job_id}")
     
-    # Save payload
+    # Save payload — both pickle (legacy) and JSON (preferred) BEFORE
+    # setting CURRENT_MISSION to ACTIVE, to avoid race where node sees
+    # the job but files don't exist yet.
     payload_dir = STORAGE_DIR / "jobs" / job_id
     payload_dir.mkdir(parents=True, exist_ok=True)
-    
+
     import pickle
     with open(payload_dir / "payload.pkl", 'wb') as f:
         pickle.dump(job_config, f)
-    
+    with open(payload_dir / "job_config.json", 'w') as f:
+        json.dump(job_config, f, indent=2)
+
     DB.add_job_log(job_id, f"Payload saved - model: {job['model']}")
     
     # Build spec
@@ -11124,7 +8199,7 @@ def background_metrics_updater():
     """Background thread to periodically update aggregate metrics."""
     while True:
         try:
-            workers = DB.get_active_workers(timeout=300)
+            workers = DB.get_active_workers(timeout=HEARTBEAT_TIMEOUT_S)
             elysium_metrics.active_workers.set(len(workers))
             queued = sum(1 for j in CLIENT_JOBS.values() if j.get('status') in ('QUEUED', 'PENDING'))
             active = sum(1 for j in CLIENT_JOBS.values() if j.get('status') in ('ACTIVE', 'RUNNING'))
@@ -11452,5 +8527,5 @@ if __name__ == "__main__":
     threading.Thread(target=background_scheduler_loop, daemon=True).start()
     threading.Thread(target=background_metrics_updater, daemon=True).start()
     threading.Thread(target=background_weekly_payout_loop, daemon=True).start()
-    app.run(host='0.0.0.0', port=5000)
+    app.run(host='0.0.0.0', port=int(os.environ.get('ELYSIUM_PORT', 5000)))
 

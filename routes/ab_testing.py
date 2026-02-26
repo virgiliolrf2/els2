@@ -13,29 +13,12 @@ from flask import jsonify, request
 def init_ab_testing_routes(app, db, log_fn, ab_router=None):
     """Register A/B testing routes."""
 
-    def _resolve_user():
-        api_key = request.headers.get('X-API-Key') or request.headers.get(
-            'Authorization', '').replace('Bearer ', '')
-        if api_key and api_key.startswith('elk_'):
-            key_hash = hashlib.sha256(api_key.encode()).hexdigest()
-            key_data = db.get_api_key_by_hash(key_hash)
-            if key_data:
-                wallet_id = key_data.get('wallet_id')
-                if wallet_id:
-                    user = db.get_user_by_wallet(wallet_id) if hasattr(db, 'get_user_by_wallet') else None
-                    if user:
-                        return user
-                    email = key_data.get('user_email')
-                    if email:
-                        return db.get_user_by_email(email)
-        if 'user_id' in flask.session:
-            return db.get_user_by_email(flask.session['user_id'])
-        return None
+    from services.auth_helpers import resolve_user
 
     # ── List A/B tests ──
     @app.route('/api/client/ab-tests')
     def api_list_ab_tests():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         tests = db.get_ab_tests(user['wallet_id'])
@@ -58,7 +41,7 @@ def init_ab_testing_routes(app, db, log_fn, ab_router=None):
     # ── Get A/B test ──
     @app.route('/api/client/ab-tests/<int:test_id>')
     def api_get_ab_test(test_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         t = db.get_ab_test(test_id, user['wallet_id'])
@@ -100,7 +83,7 @@ def init_ab_testing_routes(app, db, log_fn, ab_router=None):
     # ── Create A/B test ──
     @app.route('/api/client/ab-tests', methods=['POST'])
     def api_create_ab_test():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -139,7 +122,7 @@ def init_ab_testing_routes(app, db, log_fn, ab_router=None):
     # ── Update A/B test ──
     @app.route('/api/client/ab-tests/<int:test_id>', methods=['PUT'])
     def api_update_ab_test(test_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -169,7 +152,7 @@ def init_ab_testing_routes(app, db, log_fn, ab_router=None):
     # ── Promote winner ──
     @app.route('/api/client/ab-tests/<int:test_id>/promote', methods=['POST'])
     def api_promote_ab_winner(test_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)

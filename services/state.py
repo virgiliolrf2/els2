@@ -4,9 +4,13 @@ Global state objects shared across routes (previously globals in master.py).
 """
 
 import json
+import threading
 import time
 
 # --- SHARED MUTABLE STATE ---
+
+# Lock protecting CURRENT_MISSION, CLIENT_JOBS, TRAINING_METRICS
+STATE_LOCK = threading.Lock()
 
 CURRENT_MISSION = {
     "job_id": None,

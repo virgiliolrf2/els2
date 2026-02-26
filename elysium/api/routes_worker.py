@@ -28,7 +28,13 @@ def _get_services():
 
 
 def _get_scheduler():
-    """Get the global SCHEDULER from master (backward compat)."""
+    """Get the scheduler/orchestrator. Checks V2 app config first, then monolith."""
+    from flask import current_app
+    # V2 stores orchestrator in app config
+    orch = current_app.config.get('ORCHESTRATOR')
+    if orch:
+        return orch
+    # Fallback: monolith's global SCHEDULER
     try:
         import elysium_master
         return elysium_master.SCHEDULER
@@ -38,6 +44,13 @@ def _get_scheduler():
 
 def _get_mission(job_id):
     """Get mission for a job."""
+    # Try shared state module (used by both V2 and monolith)
+    try:
+        from services.missions import get_mission
+        return get_mission(job_id)
+    except (ImportError, AttributeError):
+        pass
+    # Fallback: monolith direct
     try:
         import elysium_master
         return elysium_master.get_mission(job_id)
@@ -47,6 +60,13 @@ def _get_mission(job_id):
 
 def _get_any_active_job_id():
     """Get any active job ID."""
+    # Try shared state module (used by both V2 and monolith)
+    try:
+        from services.missions import get_any_active_job_id
+        return get_any_active_job_id()
+    except (ImportError, AttributeError):
+        pass
+    # Fallback: monolith direct
     try:
         import elysium_master
         return elysium_master.get_any_active_job_id()
@@ -68,10 +88,11 @@ def api_get_task(worker_id):
     if not job_id:
         # Select highest-priority active job
         active_jobs = []
-        for jid, queue in scheduler.active_queues.items():
+        for jid, queue in getattr(scheduler, 'active_queues', {}).items():
             mission = _get_mission(jid)
             if mission and mission.get("status") in ("ACTIVE", "RUNNING") and queue.remaining() > 0:
-                priority = scheduler.job_priorities.get(jid, 10)
+                priorities = getattr(scheduler, 'job_priorities', None) or {}
+                priority = priorities.get(jid, 10)
                 active_jobs.append((priority, jid))
         if active_jobs:
             active_jobs.sort(reverse=True)
@@ -285,16 +306,67 @@ def api_gradient_result(step):
 
 @worker_bp.route('/checkpoint', methods=['POST'])
 def api_checkpoint():
-    """Receive checkpoint from a worker."""
+    """Receive checkpoint from a worker and save to disk."""
+    from flask import current_app
+    from pathlib import Path
+    import zlib
+    import io
+    import tarfile
+
     d = request.json
-    worker_id = d.get('worker_id')
+    worker_id = d.get('worker_id', 'unknown')
     weights_b64 = d.get('weights')
     step = d.get('step', 0)
+    job_id = d.get('job_id') or _get_any_active_job_id()
 
     scheduler = _get_scheduler()
     if scheduler:
         scheduler.checkpoint_mgr.receive_checkpoint(worker_id, weights_b64, step)
-        return jsonify({"success": True})
+
+    # Save to disk: decode base64 → decompress → extract tar → output/
+    if weights_b64 and job_id:
+        storage_dir = Path(current_app.config.get(
+            'STORAGE_DIR', str(Path.home() / ".elysium_storage")
+        ))
+        output_dir = storage_dir / "jobs" / job_id / "output"
+        ckpt_dir = storage_dir / "jobs" / job_id / "checkpoints"
+        try:
+            raw_b64 = weights_b64.encode('utf-8') if isinstance(weights_b64, str) else weights_b64
+            decoded = base64.b64decode(raw_b64)
+
+            # Try zlib decompress
+            try:
+                decompressed = zlib.decompress(decoded)
+            except zlib.error:
+                decompressed = decoded  # Not compressed, use raw
+
+            # Try extracting as tar archive (LoRA adapter files)
+            try:
+                buf = io.BytesIO(decompressed)
+                with tarfile.open(fileobj=buf, mode='r') as tar:
+                    # Security: reject paths with .. or absolute paths
+                    safe_members = [
+                        m for m in tar.getmembers()
+                        if not m.name.startswith('/') and '..' not in m.name
+                    ]
+                    output_dir.mkdir(parents=True, exist_ok=True)
+                    tar.extractall(path=str(output_dir), members=safe_members)
+                    logger.info(
+                        f"Checkpoint extracted to output/ ({len(safe_members)} files) "
+                        f"for job {job_id} step {step}"
+                    )
+            except (tarfile.TarError, Exception):
+                # Not a tar archive — save raw bytes as checkpoint backup
+                ckpt_dir.mkdir(parents=True, exist_ok=True)
+                ckpt_path = ckpt_dir / f"ckpt_step{step}_{worker_id[:8]}.bin"
+                with open(ckpt_path, 'wb') as f:
+                    f.write(decompressed)
+                logger.info(f"Checkpoint saved as binary: {ckpt_path.name}")
+        except Exception as e:
+            logger.warning(f"Checkpoint disk save failed for {job_id}: {e}")
+
+    if scheduler:
+        return jsonify({"success": True, "step": step})
     return jsonify({"success": False}), 503
 
 
@@ -495,8 +567,8 @@ def api_get_metrics():
                 lr_arr.append(m.get('lr') or m.get('learning_rate', 0))
             if 'step' in m:
                 steps_arr.append(m['step'])
-            if 'ts' in m:
-                timestamps_arr.append(m['ts'])
+            if 'ts' in m or 'timestamp' in m:
+                timestamps_arr.append(m.get('ts') or m.get('timestamp', 0))
 
     if not steps_arr and loss_arr:
         steps_arr = list(range(1, len(loss_arr) + 1))

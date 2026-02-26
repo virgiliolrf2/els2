@@ -404,6 +404,8 @@ class SwarmTopologyManager:
                         "Promoted backup %s to primary for stage %d",
                         stage.primary_worker, stage.stage_id,
                     )
+                    # Try to assign a new backup after promotion
+                    self._assign_backup(stage, topology, available_workers)
                 else:
                     # Find idle worker
                     assigned = set()
@@ -431,8 +433,30 @@ class SwarmTopologyManager:
                     "Removed dead backup %s from stage %d",
                     dead_worker_id, stage.stage_id,
                 )
+                # Try to assign a replacement backup
+                self._assign_backup(stage, topology, available_workers)
 
         return topology
+
+    def _assign_backup(self, stage, topology, available_workers):
+        """Try to assign an idle worker as backup for a stage."""
+        assigned = set()
+        for s in topology.stages:
+            assigned.add(s.primary_worker)
+            assigned.update(s.backup_workers)
+
+        for w in available_workers:
+            if w.worker_id not in assigned and w.is_alive:
+                stage.backup_workers.append(w.worker_id)
+                logger.info(
+                    "Assigned new backup %s for stage %d",
+                    w.worker_id, stage.stage_id,
+                )
+                return
+
+        logger.warning(
+            "Stage %d is degraded (no backup available)", stage.stage_id,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -454,14 +478,17 @@ class SwarmRouter:
         self,
         stage_nodes: Dict[int, List[str]],
         timeout_ms: float = 5000.0,
+        on_stage_dead: Optional[Callable[[int], None]] = None,
     ):
         """
         Args:
             stage_nodes: {stage_id: [worker_id, ...]} mapping.
             timeout_ms: After this many ms with no response, mark node as slow.
+            on_stage_dead: Callback invoked when all nodes in a stage are dead.
         """
         self.stage_nodes = dict(stage_nodes)
         self.timeout_ms = timeout_ms
+        self._on_stage_dead = on_stage_dead
 
         # Per-node tracking
         self._node_busy: Dict[str, bool] = {}
@@ -513,7 +540,18 @@ class SwarmRouter:
                 if self._node_alive.get(wid, True)
             ]
             if not alive:
-                # All dead: try them anyway (might have recovered)
+                # All nodes dead — notify via callback
+                if self._on_stage_dead:
+                    try:
+                        self._on_stage_dead(stage_id)
+                    except Exception:
+                        pass
+                    logger.warning(
+                        "SwarmRouter: all nodes dead for stage %d, "
+                        "on_stage_dead callback invoked", stage_id,
+                    )
+                    return None
+                # No callback — try stale candidates as last resort
                 alive = candidates
 
             # Sort by: not-busy first, then by latency EMA
@@ -786,13 +824,16 @@ class StaleActivationBuffer:
             corrected = buffer.correct_stale(mb_id, real_act, output, stale_output)
     """
 
-    def __init__(self, max_staleness: int = 1):
+    def __init__(self, max_staleness: int = 1, max_buffer_size: int = 32):
         """
         Args:
             max_staleness: Maximum allowed staleness (microbatch gap).
                 1 = use previous microbatch's activation as fallback.
+            max_buffer_size: Maximum number of activations to keep in buffer.
+                Oldest entries are evicted when exceeded.
         """
         self.max_staleness = max_staleness
+        self.max_buffer_size = max_buffer_size
 
         # Stored activations: {microbatch_id: tensor}
         self._buffer: Dict[int, torch.Tensor] = {}
@@ -812,6 +853,13 @@ class StaleActivationBuffer:
         """Store an activation and signal any waiters."""
         with self._buffer_lock:
             self._buffer[microbatch_id] = activation
+            # Evict oldest entries if over capacity
+            while len(self._buffer) > self.max_buffer_size:
+                oldest_key = min(self._buffer.keys())
+                del self._buffer[oldest_key]
+                # Also clean up the corresponding event
+                with self._events_lock:
+                    self._events.pop(oldest_key, None)
 
         with self._events_lock:
             event = self._events.get(microbatch_id)
@@ -1040,28 +1088,44 @@ class PipelineStage:
         if optimizer:
             optimizer.zero_grad()
 
+        had_errors = False
         for action in my_schedule:
-            if action.action == "F":
-                stale = self._execute_forward(
-                    action.microbatch,
-                    embeddings=embeddings,
-                    send_fn=send_forward_fn,
-                )
-                if stale:
-                    total_stale += 1
+            try:
+                if action.action == "F":
+                    stale = self._execute_forward(
+                        action.microbatch,
+                        embeddings=embeddings,
+                        send_fn=send_forward_fn,
+                    )
+                    if stale:
+                        total_stale += 1
 
-            elif action.action == "B":
-                loss = self._execute_backward_input(
-                    action.microbatch,
-                    send_fn=send_backward_fn,
-                    recv_fn=recv_backward_fn,
-                )
-                if loss is not None:
-                    losses.append(loss)
+                elif action.action == "B":
+                    loss = self._execute_backward_input(
+                        action.microbatch,
+                        send_fn=send_backward_fn,
+                        recv_fn=recv_backward_fn,
+                    )
+                    if loss is not None:
+                        losses.append(loss)
 
-            elif action.action == "W":
-                self._execute_backward_weight(action.microbatch)
-                w_count += 1
+                elif action.action == "W":
+                    self._execute_backward_weight(action.microbatch)
+                    w_count += 1
+
+            except torch.cuda.OutOfMemoryError:
+                torch.cuda.empty_cache()
+                had_errors = True
+                logger.warning(
+                    "OOM during %s for microbatch %d — skipping",
+                    action.action, action.microbatch,
+                )
+            except Exception as exc:
+                had_errors = True
+                logger.warning(
+                    "Error during %s for microbatch %d: %s — skipping",
+                    action.action, action.microbatch, exc,
+                )
 
         # Step optimizer once after all W passes have accumulated gradients
         if optimizer and w_count > 0:
@@ -1091,6 +1155,7 @@ class PipelineStage:
             "total_stale": total_stale,
             "num_microbatches": num_microbatches,
             "w_steps": w_count,
+            "had_errors": had_errors,
             "forward_avg_ms": self._avg(self._forward_time_ms),
             "backward_avg_ms": self._avg(self._backward_time_ms),
             "weight_avg_ms": self._avg(self._weight_time_ms),

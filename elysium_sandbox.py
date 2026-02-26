@@ -107,7 +107,7 @@ class SandboxCapabilities:
 @dataclass
 class SandboxConfig:
     """Resource limits and policy for sandboxed processes."""
-    max_memory_bytes: int = 4 * 1024 * 1024 * 1024  # 4GB
+    max_memory_bytes: int = 24 * 1024 * 1024 * 1024  # 24GB (disk offload handles overflow)
     max_cpu_percent: int = 90
     max_disk_bytes: int = 10 * 1024 * 1024 * 1024    # 10GB
     max_process_count: int = 32
@@ -665,6 +665,13 @@ class SandboxedProcess:
         # 3. Secure wipe workspace
         if secure_wipe and self._workspace and self._workspace.exists():
             self._secure_wipe_directory(self._workspace)
+
+        # 4. Clean offload dir and other training artifacts
+        try:
+            from elysium_cleanup import cleanup_training_artifacts
+            cleanup_training_artifacts()
+        except Exception:
+            pass
 
     def _secure_wipe_directory(self, directory: Path):
         """3-pass overwrite of sensitive files then delete."""

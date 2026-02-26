@@ -3,6 +3,19 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from './client'
 import { useAuthStore } from '@/store/auth'
 
+export interface JobWorker {
+  worker_id: string
+  gpu: string
+  vram_gb: number
+  region: string
+  status: string
+}
+
+export interface CostCheckpoint {
+  step: number
+  cost: number
+}
+
 export interface Job {
   job_id: string
   model: string
@@ -19,6 +32,17 @@ export interface Job {
   epochs: number
   batch_size: number
   learning_rate: number
+  workers?: JobWorker[]
+  cost_per_step?: number
+  cost_checkpoints?: CostCheckpoint[]
+  cost_interval?: number
+  lora_r?: number
+  lora_alpha?: number
+  max_steps?: number
+  optimizer?: string
+  precision?: string
+  quantization?: string
+  scheduler?: string
 }
 
 export interface JobMetrics {

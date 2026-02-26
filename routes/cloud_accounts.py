@@ -40,24 +40,7 @@ OAUTH_PROVIDERS = {
 def init_cloud_account_routes(app, db, log_fn, datasets_dir):
     """Register cloud account management routes."""
 
-    def _resolve_user():
-        api_key = request.headers.get('X-API-Key') or request.headers.get(
-            'Authorization', '').replace('Bearer ', '')
-        if api_key and api_key.startswith('elk_'):
-            key_hash = hashlib.sha256(api_key.encode()).hexdigest()
-            key_data = db.get_api_key_by_hash(key_hash)
-            if key_data:
-                wallet_id = key_data.get('wallet_id')
-                if wallet_id:
-                    user = db.get_user_by_wallet(wallet_id) if hasattr(db, 'get_user_by_wallet') else None
-                    if user:
-                        return user
-                    email = key_data.get('user_email')
-                    if email:
-                        return db.get_user_by_email(email)
-        if 'user_id' in flask.session:
-            return db.get_user_by_email(flask.session['user_id'])
-        return None
+    from services.auth_helpers import resolve_user
 
     def _get_cipher():
         """Get or create the ChaCha20 cipher for credential encryption."""
@@ -583,7 +566,7 @@ if (window.opener) {{
 
     @app.route('/api/cloud-accounts', methods=['GET'])
     def api_cloud_accounts_list():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         accounts = db.get_cloud_accounts(user['wallet_id'])
@@ -607,7 +590,7 @@ if (window.opener) {{
 
     @app.route('/api/cloud-accounts', methods=['POST'])
     def api_cloud_accounts_create():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -673,7 +656,7 @@ if (window.opener) {{
 
     @app.route('/api/cloud-accounts/<int:account_id>', methods=['DELETE'])
     def api_cloud_accounts_delete(account_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         db.delete_cloud_account(account_id, user['wallet_id'])
@@ -682,7 +665,7 @@ if (window.opener) {{
 
     @app.route('/api/cloud-accounts/<int:account_id>/validate', methods=['POST'])
     def api_cloud_accounts_validate(account_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -718,7 +701,7 @@ if (window.opener) {{
 
     @app.route('/api/cloud-accounts/<int:account_id>/browse', methods=['GET'])
     def api_cloud_accounts_browse(account_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -749,7 +732,7 @@ if (window.opener) {{
 
     @app.route('/api/cloud-accounts/<int:account_id>/import', methods=['POST'])
     def api_cloud_accounts_import(account_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']

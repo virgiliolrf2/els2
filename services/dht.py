@@ -120,6 +120,10 @@ def monitor_swarm_metrics(db, dht=None, get_active_job_id_fn=None,
         log("elysium_crypto not available — swarm metrics monitor disabled")
         return
 
+    # Deduplication: track (worker_id, timestamp) to prevent double-credit
+    _seen_metrics = {}  # {(worker_id, timestamp): True}
+    _SEEN_MAX = 10000
+
     while True:
         try:
             active_dht = _dht or DHT
@@ -138,13 +142,25 @@ def monitor_swarm_metrics(db, dht=None, get_active_job_id_fn=None,
                             sig = data['signature']
                             payload = data['payload']
                             payload_str = json.dumps(payload, sort_keys=True)
-                            key_to_use = pub_key if pub_key else payload['public_key']
+                            ts = payload.get('timestamp', 0)
+
+                            # Deduplication check
+                            dedup_key = (wid, ts)
+                            if dedup_key in _seen_metrics:
+                                continue
+                            _seen_metrics[dedup_key] = True
+                            if len(_seen_metrics) > _SEEN_MAX:
+                                _seen_metrics.clear()
+
+                            key_to_use = pub_key if pub_key else payload.get('public_key')
                             if elysium_crypto.verify_signature(key_to_use, payload_str, sig):
-                                if time.time() - payload.get('timestamp', 0) < 30:
-                                    db.update_worker_credit(wid, 0, 0, pub_key)
+                                if time.time() - ts < 30:
+                                    steps = payload.get('steps', 1)
+                                    earnings = payload.get('earnings', 0.001)
+                                    db.update_worker_credit(wid, steps, earnings, pub_key)
                         except Exception:
                             pass
         except Exception as e:
-            logger.debug("Swarm metrics poll error: %s", e)
+            logger.warning("Swarm metrics poll error: %s", e)
 
         time.sleep(interval)

@@ -73,13 +73,7 @@ def init_dashboard_api_routes(app, db, log_fn):
                     return raw_key, key_prefix
         raise RuntimeError("Failed to generate API key after 3 attempts")
 
-    def _resolve_user():
-        wallet_id = verify_api_key()
-        if wallet_id:
-            return db.get_user_by_wallet(wallet_id)
-        if 'user_id' in flask.session:
-            return db.get_user_by_email(flask.session['user_id'])
-        return None
+    from services.auth_helpers import resolve_user
 
     # --- LOGIN ---
 
@@ -172,7 +166,7 @@ def init_dashboard_api_routes(app, db, log_fn):
 
     @app.route('/api/client/billing/overview', methods=['GET'])
     def api_billing_overview():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 
@@ -214,7 +208,7 @@ def init_dashboard_api_routes(app, db, log_fn):
             'plan': current_plan,
             'plan_name': catalog_entry.get('name', 'Free Plan'),
             'subscription': dict(sub) if sub else None,
-            'plan_details': dict(plan) if plan else {'gpu_hours_included': gpu_hours_included, 'name': catalog_entry.get('name')},
+            'plan_details': dict(plan) if plan else {'gpu_hours_included': gpu_hours_included, 'name': catalog_entry.get('name'), 'price_monthly': catalog_entry.get('amount', 0) / 100},
             'gpu_hours_used': gpu_hours_used,
             'gpu_hours_included': gpu_hours_included,
             'extra_hours': extra_hours,
@@ -236,7 +230,7 @@ def init_dashboard_api_routes(app, db, log_fn):
 
     @app.route('/api/client/billing', methods=['GET'])
     def api_billing():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         return jsonify({
@@ -249,7 +243,7 @@ def init_dashboard_api_routes(app, db, log_fn):
 
     @app.route('/api/client/billing/credits', methods=['POST'])
     def api_add_credits():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 
@@ -280,7 +274,7 @@ def init_dashboard_api_routes(app, db, log_fn):
 
     @app.route('/api/client/billing/spending-limit', methods=['GET', 'POST'])
     def api_spending_limit():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 

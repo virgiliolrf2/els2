@@ -281,6 +281,24 @@ class ForwardSecrecyManager:
                 return None
             return chain.get_cipher(epoch)
 
+    def ratchet_if_needed(self, job_id: str, step: int) -> dict:
+        """Atomically check and ratchet if interval has elapsed.
+
+        Returns ratchet info dict if ratcheted, else None.
+        Eliminates the TOCTOU race between should_ratchet() and ratchet().
+        """
+        with self._lock:
+            chain = self._chains.get(job_id)
+            if not chain:
+                return None
+            last_step = self._step_counters.get(job_id, 0)
+            if (step - last_step) < self._ratchet_interval:
+                return None
+            epoch, new_key = chain.advance()
+            self._step_counters[job_id] = step
+            logger.info(f"[FS] Key ratcheted for job {job_id[:8]} at step {step}, epoch {epoch}")
+            return {"ratchet_epoch": epoch, "step": step}
+
     def get_current_epoch(self, job_id: str) -> int:
         """Get current ratchet epoch for a job."""
         with self._lock:

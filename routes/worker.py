@@ -283,11 +283,10 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
                 gradient = base64.b64encode(decrypted).decode()
             elif privacy_level in ('high', 'maximum') and HAS_PRIVACY_MODULES:
                 # Reject unencrypted gradients for high/maximum privacy levels
-                if worker_id in WORKER_E2E_CHANNELS:
-                    return jsonify({
-                        "error": "Encryption required for privacy level: " + privacy_level,
-                        "worker_id": worker_id,
-                    }), 403
+                return jsonify({
+                    "error": "Encryption required for privacy level: " + privacy_level,
+                    "establish_channel": worker_id not in WORKER_E2E_CHANNELS,
+                }), 403
         except ImportError:
             pass
         except Exception as e:
@@ -352,7 +351,7 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
             return jsonify({"error": "Worker ID required"}), 401
 
         # Verify worker is registered
-        worker = db.get_worker(worker_id) if hasattr(db, 'get_worker') else True
+        worker = db.get_worker(worker_id) if hasattr(db, 'get_worker') else None
         if not worker:
             return jsonify({"error": "Unknown worker"}), 403
 
@@ -656,8 +655,26 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
     @app.route('/api/job/metrics')
     def api_get_metrics():
         job_id = request.args.get('job_id', current_mission.get('job_id', ''))
-        metrics = training_metrics.get(job_id, [])
-        return jsonify({"metrics": metrics[-100:]})
+        raw_metrics = training_metrics.get(job_id, [])
+        # Build structured arrays for frontend charts
+        # Dashboard expects: {loss: [], lr: [], steps: [], timestamps: []}
+        loss_arr, lr_arr, steps_arr, ts_arr = [], [], [], []
+        for m in (raw_metrics or [])[-100:]:
+            if isinstance(m, dict):
+                if 'loss' in m:
+                    loss_arr.append(m['loss'])
+                if 'lr' in m or 'learning_rate' in m:
+                    lr_arr.append(m.get('lr') or m.get('learning_rate', 0))
+                if 'step' in m:
+                    steps_arr.append(m['step'])
+                if 'ts' in m or 'timestamp' in m:
+                    ts_arr.append(m.get('ts') or m.get('timestamp', 0))
+        if not steps_arr and loss_arr:
+            steps_arr = list(range(1, len(loss_arr) + 1))
+        return jsonify({
+            "loss": loss_arr, "lr": lr_arr,
+            "steps": steps_arr, "timestamps": ts_arr,
+        })
 
     @app.route('/api/coordinator/register', methods=['POST'])
     def api_coordinator_register():
@@ -811,6 +828,8 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
     def api_heartbeat():
         d = request.json
         if d.get('worker_id'):
+            # Record heartbeat success for circuit breaker
+            _circuit_breaker.record_success(d['worker_id'])
             hardware = d.get('hardware', {})
             detected = detect_region_fn(request.remote_addr)
             region = detected if detected != "GLOBAL" else hardware.get('region', 'GLOBAL')

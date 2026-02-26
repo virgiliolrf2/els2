@@ -323,7 +323,10 @@ def finalize_job(job_id, db, worker_id=None, final_loss=0.0,
                     except Exception:
                         pass
                     hourly_rate = get_gpu_rate(gpu_name)
-                    credit_amount = (hourly_rate * (1 - 0.10)) / 6  # ~10 min bonus
+                    # 10% platform fee, /6 = 10-minute fraction of hourly rate
+                    PLATFORM_FEE = 0.10
+                    CREDIT_PERIOD_FRACTION = 6  # 60min / 6 = 10min per credit
+                    credit_amount = (hourly_rate * (1 - PLATFORM_FEE)) / CREDIT_PERIOD_FRACTION
                     db.update_user_balance(wallet_id, credit_amount)
                     log(f"Credited {credit_amount:.6f} ELYS to {wallet_id} for job {job_id} [GPU:{gpu_name}]",
                         type="SUCCESS", job_id=job_id)

@@ -400,18 +400,26 @@ class CheckpointManager:
                 if stale_steps:
                     logger.debug(f"Evicted gradients for {len(stale_steps)} stale steps")
 
-    def receive_checkpoint(self, worker_id, weights_b64, step):
+    def receive_checkpoint(self, worker_id, weights_b64, step, metadata=None):
+        """Accept a checkpoint with optional metadata for merge validation.
+
+        metadata may contain: model_name, lora_r, param_keys_hash
+        """
         with self.lock:
             self.checkpoints[worker_id] = {
                 'weights': weights_b64,
                 'step': step,
-                'timestamp': time.time()
+                'timestamp': time.time(),
+                'metadata': metadata or {},
             }
             if len(self.checkpoints) >= 2:
                 self._merge_checkpoints()
 
     def _merge_checkpoints(self):
-        """Merge checkpoints using weighted average by step count."""
+        """Merge checkpoints using weighted average by step count.
+
+        Validates metadata compatibility and checks for NaN/Inf post-merge.
+        """
         try:
             entries = list(self.checkpoints.values())
             if not entries:
@@ -422,10 +430,41 @@ class CheckpointManager:
                 self.merged_step = entries[0]['step']
                 return
 
+            # Filter by metadata compatibility — all must share same model/arch
+            ref_meta = entries[0].get('metadata', {})
+            ref_model = ref_meta.get('model_name', '')
+            ref_lora_r = ref_meta.get('lora_r', '')
+            ref_keys_hash = ref_meta.get('param_keys_hash', '')
+
+            compatible_entries = []
+            for entry in entries:
+                meta = entry.get('metadata', {})
+                # If metadata present, validate it matches reference
+                if ref_model and meta.get('model_name', '') and meta['model_name'] != ref_model:
+                    logger.warning("Checkpoint merge: rejecting %s (model mismatch: %s vs %s)",
+                                   meta.get('worker_id', '?'), meta['model_name'], ref_model)
+                    continue
+                if ref_lora_r and meta.get('lora_r', '') and str(meta['lora_r']) != str(ref_lora_r):
+                    logger.warning("Checkpoint merge: rejecting worker (lora_r mismatch: %s vs %s)",
+                                   meta['lora_r'], ref_lora_r)
+                    continue
+                if ref_keys_hash and meta.get('param_keys_hash', '') and meta['param_keys_hash'] != ref_keys_hash:
+                    logger.warning("Checkpoint merge: rejecting worker (param keys hash mismatch)")
+                    continue
+                compatible_entries.append(entry)
+
+            if not compatible_entries:
+                compatible_entries = entries  # Fallback: merge all if no metadata
+
+            if len(compatible_entries) == 1:
+                self.merged_checkpoint = compatible_entries[0]['weights']
+                self.merged_step = compatible_entries[0]['step']
+                return
+
             # Decode all checkpoint weights to numpy arrays
             decoded = []
             steps = []
-            for entry in entries:
+            for entry in compatible_entries:
                 try:
                     raw = base64.b64decode(entry['weights'])
                     arr = np.frombuffer(raw, dtype=np.float32).copy()
@@ -435,7 +474,7 @@ class CheckpointManager:
                     continue
 
             if not decoded:
-                latest = max(entries, key=lambda x: x['step'])
+                latest = max(compatible_entries, key=lambda x: x['step'])
                 self.merged_checkpoint = latest['weights']
                 self.merged_step = latest['step']
                 return
@@ -446,7 +485,7 @@ class CheckpointManager:
             comp_steps = [s for d, s in zip(decoded, steps) if len(d) == ref_len]
 
             if len(compatible) < 2:
-                latest = max(entries, key=lambda x: x['step'])
+                latest = max(compatible_entries, key=lambda x: x['step'])
                 self.merged_checkpoint = latest['weights']
                 self.merged_step = latest['step']
                 return
@@ -457,6 +496,14 @@ class CheckpointManager:
             merged_arr = np.zeros_like(compatible[0])
             for arr, w in zip(compatible, weights):
                 merged_arr += arr * w
+
+            # Post-merge NaN/Inf check
+            if np.any(np.isnan(merged_arr)) or np.any(np.isinf(merged_arr)):
+                logger.error("Checkpoint merge produced NaN/Inf — falling back to latest")
+                latest = max(compatible_entries, key=lambda x: x['step'])
+                self.merged_checkpoint = latest['weights']
+                self.merged_step = latest['step']
+                return
 
             self.merged_checkpoint = base64.b64encode(merged_arr.tobytes()).decode('utf-8')
             self.merged_step = max(comp_steps)
@@ -483,36 +530,80 @@ class CheckpointManager:
                 'timestamp': time.time()
             })
 
-    def validate_and_aggregate_gradients(self, step, min_workers=2):
-        """Aggregate gradients using coordinate-wise median (Byzantine-tolerant up to 49%)."""
+    def validate_and_aggregate_gradients(self, step, min_workers=2, max_norm=100.0):
+        """Aggregate gradients using coordinate-wise median (Byzantine-tolerant up to 49%).
+
+        Validates each gradient for NaN/Inf and norm before aggregation.
+        Runs outlier detection when enough contributors are available.
+        """
         with self.lock:
             if step not in self.gradients or len(self.gradients[step]) < min_workers:
                 return None
             grads = self.gradients[step]
 
-            # Single gradient — return directly
-            if len(grads) == 1:
-                return grads[0]['gradient']
-
-            # Decode base64 gradients to numpy arrays
+            # Decode base64 gradients to numpy arrays, with NaN/Inf filtering
             decoded = []
+            worker_ids = []
             for g in grads:
                 try:
                     raw = base64.b64decode(g['gradient'])
                     arr = np.frombuffer(raw, dtype=np.float32).copy()
+                    # NaN/Inf check
+                    if np.any(np.isnan(arr)) or np.any(np.isinf(arr)):
+                        logger.warning(
+                            "Gradient from %s step %d has NaN/Inf — discarding",
+                            g.get('worker_id', '?'), step,
+                        )
+                        continue
+                    # Norm check
+                    norm = np.linalg.norm(arr)
+                    if norm > max_norm:
+                        logger.warning(
+                            "Gradient from %s step %d has norm %.2f > max_norm %.2f — discarding",
+                            g.get('worker_id', '?'), step, norm, max_norm,
+                        )
+                        continue
                     decoded.append(arr)
+                    worker_ids.append(g.get('worker_id', '?'))
                 except Exception:
                     continue
 
             if not decoded:
+                # All decodes failed — return first raw gradient as fallback
                 return grads[0]['gradient']
+
+            # Single gradient — already validated above
+            if len(decoded) == 1:
+                return base64.b64encode(decoded[0].tobytes()).decode('utf-8')
 
             # All arrays must have same length
             ref_len = len(decoded[0])
             decoded = [d for d in decoded if len(d) == ref_len]
 
             if len(decoded) < min_workers:
+                if decoded:
+                    return base64.b64encode(decoded[0].tobytes()).decode('utf-8')
                 return grads[0]['gradient']
+
+            # Run outlier detection (wire detect_outliers logic inline)
+            if len(decoded) >= 3:
+                norms = np.array([np.linalg.norm(d) for d in decoded])
+                median_norm = np.median(norms)
+                std_norm = np.std(norms)
+                if std_norm > 1e-8:
+                    keep = []
+                    for i, (d, wid) in enumerate(zip(decoded, worker_ids)):
+                        deviation = abs(norms[i] - median_norm) / std_norm
+                        if deviation > 3.0:
+                            logger.warning(
+                                "Outlier gradient from %s step %d "
+                                "(deviation=%.1f) — excluding from aggregation",
+                                wid, step, deviation,
+                            )
+                        else:
+                            keep.append(d)
+                    if len(keep) >= min_workers:
+                        decoded = keep
 
             # Coordinate-wise median (robust aggregation)
             stacked = np.stack(decoded, axis=0)

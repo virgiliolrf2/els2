@@ -108,7 +108,7 @@ if sys.platform == "win32":
     sys.stdout.reconfigure(encoding='utf-8')
     sys.stderr.reconfigure(encoding='utf-8')
 
-MASTER_URL = "http://127.0.0.1:5000"  # Defaults, can be env var
+MASTER_URL = os.environ.get("ELYSIUM_MASTER_URL", "http://127.0.0.1:5000")
 COORDINATOR_URL = None  # Will be discovered at runtime
 
 # Graceful shutdown flag
@@ -145,6 +145,21 @@ def _signal_handler(signum, frame):
 # Register signal handlers
 signal.signal(signal.SIGINT, _signal_handler)
 signal.signal(signal.SIGTERM, _signal_handler)
+
+# Register atexit handler for crash safety
+import atexit
+
+def _runner_exit_cleanup():
+    """Last-resort cleanup on process exit."""
+    try:
+        from elysium_cleanup import cleanup_training_artifacts, cleanup_gpu
+        cleanup_training_artifacts()
+        cleanup_gpu()
+        print("[CLEANUP] Exit cleanup done.")
+    except Exception:
+        pass
+
+atexit.register(_runner_exit_cleanup)
 
 def discover_coordinator(worker_id: str) -> str:
     """
@@ -288,14 +303,32 @@ def _save_lora_checkpoint_bytes(model):
                         tar.add(fpath, arcname=fname)
             raw = buf.getvalue()
     except Exception:
-        # Fallback: serialize state_dict (only trainable params)
+        # Fallback: serialize state_dict (only trainable/PEFT params)
         import pickle
+
+        # 1. Try requires_grad (works for non-quantized models)
         trainable = {k: v.cpu() for k, v in model.state_dict().items() if v.requires_grad}
+
+        # 2. Try PEFT-specific name patterns (for quantized models where requires_grad is False)
         if not trainable:
-            trainable = {k: v.cpu() for k, v in model.state_dict().items()
-                         if 'lora' in k.lower() or 'adapter' in k.lower()}
+            peft_prefixes = ('lora_', 'adapter_', 'modules_to_save')
+            trainable = {
+                k: v.cpu() for k, v in model.state_dict().items()
+                if any(p in k.lower() for p in peft_prefixes)
+            }
+
+        # 3. Try get_peft_state_dict() if model supports it
+        if not trainable and hasattr(model, 'get_peft_state_dict'):
+            try:
+                trainable = {k: v.cpu() for k, v in model.get_peft_state_dict().items()}
+            except Exception:
+                pass
+
+        # 4. Last resort: warn and skip (do NOT serialize full quantized model)
         if not trainable:
-            trainable = model.state_dict()
+            print("[CHECKPOINT] WARNING: no trainable params found, returning empty checkpoint")
+            trainable = {}
+
         raw = pickle.dumps(trainable)
 
     compressed = zlib.compress(raw, level=6)
@@ -758,7 +791,12 @@ def run_work_stealing(config):
 
             # Handle error from prefetch
             if task_data.get('task') == 'ERROR':
-                print(f"[WORKER] ⚠️ Fetch error: {task_data.get('error')}")
+                empty_count += 1
+                print(f"[WORKER] ⚠️ Fetch error: {task_data.get('error')} "
+                      f"({empty_count}/{max_empty_retries})")
+                if empty_count >= max_empty_retries:
+                    print("[WORKER] ⏹️ Max error retries reached. Stopping.")
+                    break
                 time.sleep(5)
                 continue
 
@@ -1377,6 +1415,25 @@ def run_work_stealing(config):
         pass
 
     print("[WORKER] ✅ Work Stealing Complete!")
+
+    # ========== TOTAL CLEANUP — leave no trace ==========
+    print("[CLEANUP] Purging model, GPU cache, and local files...")
+
+    # Delete model + trainer from memory
+    for _obj_name in ('trainer', 'model', 'tokenizer'):
+        try:
+            del locals()[_obj_name]
+        except Exception:
+            pass
+
+    try:
+        from elysium_cleanup import cleanup_training_artifacts, cleanup_gpu
+        cleanup_training_artifacts(purge_hf_cache_model=config.get('model_id', ''))
+        cleanup_gpu()
+    except Exception:
+        pass
+
+    print("[CLEANUP] Device cleaned. Ready for next job.")
 
 def run_prebuilt_legacy(config, start, count):
     # ... (Keep existing code for rollback/hybrid support) ...
@@ -2133,104 +2190,127 @@ def run_swarm_pipeline(config):
     finished = False
     avg_loss = 0.0
 
+    consecutive_errors = 0
+    _MAX_CONSECUTIVE_ERRORS = 5
+
     while not finished and global_step < max_steps:
         step_t0 = time.time()
 
-        # Adaptive microbatch sizing
-        if sizer and global_step > 0:
-            act_size = estimate_activation_size_mb(
-                hidden_dim=getattr(model.config, 'hidden_size', 4096),
-                seq_length=max_seq_length,
-                batch_size=batch_size,
+        try:
+            # Adaptive microbatch sizing
+            if sizer and global_step > 0:
+                act_size = estimate_activation_size_mb(
+                    hidden_dim=getattr(model.config, 'hidden_size', 4096),
+                    seq_length=max_seq_length,
+                    batch_size=batch_size,
+                )
+                free_mem = 0
+                if torch.cuda.is_available():
+                    free_mem = torch.cuda.mem_get_info()[0] / 1e6
+
+                compute_ms = sum(pipeline_stage._forward_time_ms) / max(
+                    len(pipeline_stage._forward_time_ms), 1
+                )
+                comm_ms = router.measure_comm_time(stage_id) if router else 50.0
+
+                mb_config = sizer.recommend(compute_ms, comm_ms, free_mem, act_size)
+                num_microbatches = mb_config['num_microbatches']
+
+            # Prepare microbatch embeddings (stage 0 only)
+            embeddings = None
+            if stage_id == 0 and full_dataset and tokenizer:
+                embeddings = {}
+                for mb_idx in range(num_microbatches):
+                    # Create simple input for this microbatch
+                    try:
+                        sample_idx = (global_step * num_microbatches + mb_idx) % max(
+                            len(full_dataset) if hasattr(full_dataset, '__len__') else 1000, 1
+                        )
+                        if hasattr(full_dataset, '__getitem__'):
+                            sample = full_dataset[sample_idx]
+                        else:
+                            sample = next(iter(full_dataset))
+
+                        if isinstance(sample, dict):
+                            input_ids = sample.get('input_ids')
+                            if input_ids is not None:
+                                if isinstance(input_ids, list):
+                                    input_ids = torch.tensor([input_ids])
+                                embeddings[mb_idx] = input_ids.to(device)
+                    except Exception:
+                        # Fallback: random tokens
+                        vocab_size = getattr(tokenizer, 'vocab_size', 32000)
+                        embeddings[mb_idx] = torch.randint(
+                            0, vocab_size, (batch_size, max_seq_length),
+                            device=device,
+                        )
+
+            # Execute pipeline schedule for this step
+            schedule_result = pipeline_stage.run_schedule(
+                num_microbatches=num_microbatches,
+                embeddings=embeddings,
+                send_forward_fn=send_activation,
+                recv_forward_fn=recv_activation,
+                send_backward_fn=send_gradient,
+                recv_backward_fn=recv_gradient,
+                optimizer=optimizer,
             )
-            free_mem = 0
-            if torch.cuda.is_available():
-                free_mem = torch.cuda.mem_get_info()[0] / 1e6
 
-            compute_ms = sum(pipeline_stage._forward_time_ms) / max(
-                len(pipeline_stage._forward_time_ms), 1
-            )
-            comm_ms = router.measure_comm_time(stage_id) if router else 50.0
+            avg_loss = schedule_result.get('avg_loss', 0.0)
 
-            mb_config = sizer.recommend(compute_ms, comm_ms, free_mem, act_size)
-            num_microbatches = mb_config['num_microbatches']
+            # DiLoCo inner step tracking (optimizer already stepped in run_schedule,
+            # so we only update DiLoCo's internal counters, NOT calling inner_step()
+            # which would re-do backward + optimizer.step)
+            if diloco:
+                diloco._inner_step_count += 1
+                diloco._total_inner_steps += 1
+                if avg_loss > 0:
+                    diloco._loss_history.append(avg_loss)
 
-        # Prepare microbatch embeddings (stage 0 only)
-        embeddings = None
-        if stage_id == 0 and full_dataset and tokenizer:
-            embeddings = {}
-            for mb_idx in range(num_microbatches):
-                # Create simple input for this microbatch
-                try:
-                    sample_idx = (global_step * num_microbatches + mb_idx) % max(
-                        len(full_dataset) if hasattr(full_dataset, '__len__') else 1000, 1
-                    )
-                    if hasattr(full_dataset, '__getitem__'):
-                        sample = full_dataset[sample_idx]
-                    else:
-                        sample = next(iter(full_dataset))
+                # Check for outer sync (Streaming DiLoCo)
+                if diloco.should_sync():
+                    print(f"[PIPELINE] Streaming DiLoCo sync at step {global_step}")
+                    pseudo_grad = diloco.compute_pseudo_gradient()
 
-                    if isinstance(sample, dict):
-                        input_ids = sample.get('input_ids')
-                        if input_ids is not None:
-                            if isinstance(input_ids, list):
-                                input_ids = torch.tensor([input_ids])
-                            embeddings[mb_idx] = input_ids.to(device)
-                except Exception:
-                    # Fallback: random tokens
-                    vocab_size = getattr(tokenizer, 'vocab_size', 32000)
-                    embeddings[mb_idx] = torch.randint(
-                        0, vocab_size, (batch_size, max_seq_length),
-                        device=device,
-                    )
+                    if distro and p2p:
+                        compressed = distro.compress(pseudo_grad)
+                        p2p.publish_gradient(
+                            diloco._outer_step_count, compressed
+                        )
+                        aggregated = p2p.pull_aggregated(
+                            diloco._outer_step_count, device=device
+                        )
+                        if aggregated:
+                            decompressed = distro.decompress(aggregated, device=device)
+                            diloco.apply_outer_update(decompressed)
+                            print(f"[PIPELINE] DiLoCo outer step "
+                                  f"{diloco._outer_step_count} applied")
+                    elif p2p:
+                        p2p.publish_gradient(diloco._outer_step_count, pseudo_grad)
+                        aggregated = p2p.pull_aggregated(
+                            diloco._outer_step_count, device=device
+                        )
+                        if aggregated:
+                            diloco.apply_outer_update(aggregated)
 
-        # Execute pipeline schedule for this step
-        schedule_result = pipeline_stage.run_schedule(
-            num_microbatches=num_microbatches,
-            embeddings=embeddings,
-            send_forward_fn=send_activation,
-            recv_forward_fn=recv_activation,
-            send_backward_fn=send_gradient,
-            recv_backward_fn=recv_gradient,
-            optimizer=optimizer,
-        )
+            consecutive_errors = 0  # Reset on success
 
-        avg_loss = schedule_result.get('avg_loss', 0.0)
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+            consecutive_errors += 1
+            print(f"[PIPELINE] OOM at step {global_step} — skipping "
+                  f"({consecutive_errors}/{_MAX_CONSECUTIVE_ERRORS})")
+            if consecutive_errors >= _MAX_CONSECUTIVE_ERRORS:
+                print("[PIPELINE] Too many consecutive OOM errors, stopping")
+                finished = True
 
-        # DiLoCo inner step tracking (optimizer already stepped in run_schedule,
-        # so we only update DiLoCo's internal counters, NOT calling inner_step()
-        # which would re-do backward + optimizer.step)
-        if diloco:
-            diloco._inner_step_count += 1
-            diloco._total_inner_steps += 1
-            if avg_loss > 0:
-                diloco._loss_history.append(avg_loss)
-
-            # Check for outer sync (Streaming DiLoCo)
-            if diloco.should_sync():
-                print(f"[PIPELINE] Streaming DiLoCo sync at step {global_step}")
-                pseudo_grad = diloco.compute_pseudo_gradient()
-
-                if distro and p2p:
-                    compressed = distro.compress(pseudo_grad)
-                    p2p.publish_gradient(
-                        diloco._outer_step_count, compressed
-                    )
-                    aggregated = p2p.pull_aggregated(
-                        diloco._outer_step_count, device=device
-                    )
-                    if aggregated:
-                        decompressed = distro.decompress(aggregated, device=device)
-                        diloco.apply_outer_update(decompressed)
-                        print(f"[PIPELINE] DiLoCo outer step "
-                              f"{diloco._outer_step_count} applied")
-                elif p2p:
-                    p2p.publish_gradient(diloco._outer_step_count, pseudo_grad)
-                    aggregated = p2p.pull_aggregated(
-                        diloco._outer_step_count, device=device
-                    )
-                    if aggregated:
-                        diloco.apply_outer_update(aggregated)
+        except Exception as exc:
+            consecutive_errors += 1
+            print(f"[PIPELINE] Error at step {global_step}: {exc} — skipping "
+                  f"({consecutive_errors}/{_MAX_CONSECUTIVE_ERRORS})")
+            if consecutive_errors >= _MAX_CONSECUTIVE_ERRORS:
+                print("[PIPELINE] Too many consecutive errors, stopping")
+                finished = True
 
         global_step += 1
         step_time = time.time() - step_t0
@@ -2305,6 +2385,7 @@ def run_swarm_pipeline(config):
         p2p.stop()
 
     # Save LoRA checkpoint
+    save_ok = False
     try:
         output_dir = f"./output_{job_id}"
         os.makedirs(output_dir, exist_ok=True)
@@ -2312,8 +2393,13 @@ def run_swarm_pipeline(config):
         if tokenizer:
             tokenizer.save_pretrained(output_dir)
         print(f"[PIPELINE] Checkpoint saved to {output_dir}")
+        save_ok = True
+    except Exception as e:
+        print(f"[PIPELINE] Checkpoint save failed: {e}")
 
-        # Report completion
+    # Report completion regardless of save success
+    try:
+        save_note = "" if save_ok else " (checkpoint save failed)"
         SESSION.post(
             f"{MASTER_URL}/api/job/client-progress",
             json={
@@ -2321,12 +2407,13 @@ def run_swarm_pipeline(config):
                 "status": "COMPLETED",
                 "progress": 100,
                 "loss": avg_loss,
-                "message": f"Pipeline stage {stage_id} completed ({global_step} steps)",
+                "message": (f"Pipeline stage {stage_id} completed "
+                            f"({global_step} steps){save_note}"),
             },
             timeout=10,
         )
     except Exception as e:
-        print(f"[PIPELINE] Checkpoint save failed: {e}")
+        print(f"[PIPELINE] Completion report failed: {e}")
 
     # Stats summary
     if compressor:

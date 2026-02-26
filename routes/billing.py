@@ -43,27 +43,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     def log_master(msg, type="INFO"):
         log_fn(msg, type=type)
 
-    # ──────────────────── Auth Helper ────────────────────
-
-    def _resolve_user():
-        """Resolve user from API key or session. Returns user dict or None."""
-        api_key = request.headers.get('X-API-Key') or request.headers.get(
-            'Authorization', '').replace('Bearer ', '')
-        if api_key and api_key.startswith('elk_'):
-            key_hash = hashlib.sha256(api_key.encode()).hexdigest()
-            key_data = db.get_api_key_by_hash(key_hash)
-            if key_data:
-                wallet_id = key_data.get('wallet_id')
-                if wallet_id:
-                    user = db.get_user_by_wallet(wallet_id) if hasattr(db, 'get_user_by_wallet') else None
-                    if user:
-                        return user
-                    email = key_data.get('user_email')
-                    if email:
-                        return db.get_user_by_email(email)
-        if 'user_id' in flask.session:
-            return db.get_user_by_email(flask.session['user_id'])
-        return None
+    from services.auth_helpers import resolve_user
 
     # ──────────────────── Stripe Customer Helper ────────────────────
 
@@ -86,7 +66,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     @app.route('/api/client/billing/setup-intent', methods=['POST'])
     def api_setup_intent():
         """Create a Stripe SetupIntent so the frontend can collect card details."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 
@@ -108,7 +88,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     @app.route('/api/client/billing/save-payment-method', methods=['POST'])
     def api_save_payment_method():
         """After Stripe Elements confirms the SetupIntent, save the payment method."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 
@@ -156,7 +136,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     @app.route('/api/client/billing/payment-method', methods=['GET', 'DELETE'])
     def api_payment_method():
         """Get or remove the saved payment method."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 
@@ -188,7 +168,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     @app.route('/api/client/billing/charge', methods=['POST'])
     def api_charge_credits():
         """Charge the saved card directly for credit purchase."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 
@@ -243,7 +223,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     @app.route('/api/client/billing/subscribe', methods=['POST'])
     def api_subscribe():
         """Create a Stripe Subscription using saved payment method."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 
@@ -316,7 +296,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
 
     @app.route('/api/client/billing/cancel', methods=['POST'])
     def api_cancel_subscription():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 
@@ -338,7 +318,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     @app.route('/api/client/billing/overview')
     def api_billing_overview_full():
         """Complete billing overview for the dashboard."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 
@@ -394,7 +374,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
 
     @app.route('/api/client/billing/transactions')
     def api_billing_transactions():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         txs = db.get_user_transactions(user['wallet_id']) if hasattr(db, 'get_user_transactions') else []
@@ -404,7 +384,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
 
     @app.route('/api/client/billing/spending-limit', methods=['GET', 'POST'])
     def api_billing_spending_limit():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 
@@ -421,7 +401,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
     @app.route('/api/client/billing/charge-extra', methods=['POST'])
     def api_charge_extra():
         """Charge extra-training usage to the saved card. Called by cron or admin."""
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
 

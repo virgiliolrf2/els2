@@ -49,7 +49,7 @@ export default function ModelPlaygroundTab({ model }: ModelPlaygroundTabProps) {
 
     try {
       const result = await api.post<{ response?: string; text?: string; output?: string }>(
-        '/v1/inference',
+        '/inference',
         {
           model: model.name,
           prompt: prompt.trim(),

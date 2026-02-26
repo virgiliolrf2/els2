@@ -46,20 +46,27 @@ def _log(msg):
 # Initialization
 # ------------------------------------------------------------------
 
+_PRIVACY_INIT_LOCK = __import__('threading').Lock()
+
 def init_privacy_system():
-    """Initialize master-side privacy infrastructure (KeyManager + X25519 keypair)."""
+    """Initialize master-side privacy infrastructure (KeyManager + X25519 keypair).
+    Idempotent: safe to call multiple times.
+    """
     global MASTER_KEY_MANAGER, MASTER_X25519_KEYPAIR
     if not HAS_PRIVACY_MODULES:
         print("[PRIVACY] Privacy modules not available, skipping initialization")
         return
-    try:
-        MASTER_KEY_MANAGER = init_key_manager()
-        MASTER_X25519_KEYPAIR = MASTER_KEY_MANAGER.get_exchange_keypair()
-        stats = MASTER_KEY_MANAGER.get_stats()
-        _log(f"KeyManager initialized with {stats['active_keys']} active keys")
-        _log("Master X25519 public key ready for worker key exchange")
-    except Exception as e:
-        _log(f"Failed to initialize privacy system: {e}")
+    with _PRIVACY_INIT_LOCK:
+        if MASTER_KEY_MANAGER is not None:
+            return  # Already initialized
+        try:
+            MASTER_KEY_MANAGER = init_key_manager()
+            MASTER_X25519_KEYPAIR = MASTER_KEY_MANAGER.get_exchange_keypair()
+            stats = MASTER_KEY_MANAGER.get_stats()
+            _log(f"KeyManager initialized with {stats['active_keys']} active keys")
+            _log("Master X25519 public key ready for worker key exchange")
+        except Exception as e:
+            _log(f"Failed to initialize privacy system: {e}")
 
 
 # ------------------------------------------------------------------
@@ -227,9 +234,14 @@ def compute_gradient_hmac(gradient_bytes, job_id):
 
 
 def verify_gradient_hmac(gradient_bytes, expected_hmac, job_id):
-    """Verify gradient HMAC for integrity."""
+    """Verify gradient HMAC for integrity.
+    Fail-closed: if HMAC was provided but we can't compute ours, reject.
+    If privacy modules unavailable (no HMAC expected), skip gracefully.
+    """
     computed = compute_gradient_hmac(gradient_bytes, job_id)
-    if computed is None or expected_hmac is None:
-        return True  # Skip verification if not available
+    if expected_hmac is None:
+        return True  # No HMAC submitted — legacy mode, skip
+    if computed is None:
+        return False  # HMAC expected but we can't verify — reject (fail-closed)
     import hmac as hmac_mod
     return hmac_mod.compare_digest(computed, expected_hmac)

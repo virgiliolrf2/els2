@@ -139,11 +139,17 @@ class StateStore:
     def _ensure_redis(self) -> bool:
         """Return *True* if a healthy Redis connection is available.
 
-        If the connection is down, attempt a single reconnect.
+        If the connection is down, attempt a single reconnect.  The lock
+        prevents multiple threads from racing into ``_connect_redis()``.
         """
         if self._redis is not None and self._redis_healthy:
             return True
-        if self._redis_url:
+        if not self._redis_url:
+            return False
+        with self._redis_lock:
+            # Double-check after acquiring the lock
+            if self._redis is not None and self._redis_healthy:
+                return True
             self._connect_redis()
         return self._redis_healthy
 
@@ -398,13 +404,20 @@ class StateStore:
                     cursor, keys = self._redis.scan(
                         cursor=cursor, match=f"{_MISSIONS}*", count=200
                     )
+                    # Filter to keys not already loaded from active set
+                    missing_keys = []
                     for key in keys:
                         job_id = key.replace(_MISSIONS, "", 1) if isinstance(key, str) else key.decode().replace(_MISSIONS, "", 1)
                         if job_id not in result:
-                            raw = self._redis_get(key)
-                            data = self._deserialize(raw)
-                            if isinstance(data, dict):
-                                result[job_id] = data
+                            missing_keys.append((key, job_id))
+                    # Batch fetch with MGET
+                    if missing_keys:
+                        raw_vals = self._redis.mget([k for k, _ in missing_keys])
+                        for (key, job_id), raw in zip(missing_keys, raw_vals):
+                            if raw is not None:
+                                data = self._deserialize(raw)
+                                if isinstance(data, dict):
+                                    result[job_id] = data
                     if cursor == 0:
                         break
             except Exception:

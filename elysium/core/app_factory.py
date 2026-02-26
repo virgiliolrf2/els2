@@ -94,9 +94,8 @@ def _configure_cors(app, cfg):
                 response.headers['Vary'] = 'Origin'
             elif not origin:
                 pass  # Same-origin
-            elif request.headers.get('X-Worker-Token'):
-                response.headers['Access-Control-Allow-Origin'] = origin
-                response.headers['Vary'] = 'Origin'
+            elif request.headers.get('X-Worker-Token') and not origin:
+                pass  # Worker API calls without Origin header (server-to-server)
         elif origin in allowed_origins:
             response.headers['Access-Control-Allow-Origin'] = origin
             response.headers['Vary'] = 'Origin'
@@ -209,10 +208,16 @@ def _register_legacy_blueprints(app):
             logger.debug(f"[APP] Legacy module not found: {module_path}")
 
 
-def init_services(app):
+def init_services(app, register_routes=True):
     """
     Initialize all services after app creation.
     Called during boot sequence when DB, Redis, etc. are available.
+
+    Args:
+        app: Flask application
+        register_routes: If True, register legacy routes. Set to False when
+            the caller (e.g. elysium_master_v2) registers routes itself with
+            engine-specific params that _init_legacy_routes does not have.
 
     Returns dict of initialized services for injection into routes.
     """
@@ -291,7 +296,53 @@ def init_services(app):
 
     # Store services in app config for access from routes
     app.config['SERVICES'] = services
+
+    # Initialize legacy routes now that services are available
+    if register_routes:
+        _init_legacy_routes(app, services)
+
     return services
+
+
+def _init_legacy_routes(app, services):
+    """Call init_*_routes() for each legacy route module.
+
+    Each init function has a different signature; we pass what is available
+    and rely on the functions' own defaults for optional params.
+    """
+    import importlib
+
+    db = services.get('db')
+    log_fn = lambda msg, **kw: logger.info(msg)
+    storage_dir = os.environ.get('ELYSIUM_STORAGE_DIR', './storage')
+
+    route_calls = {
+        'routes.auth': lambda m: m.init_auth_routes(app, db, log_fn, logo_svg=''),
+        'routes.node_auth': lambda m: m.init_node_auth_routes(app, db, log_fn),
+        'routes.experiments': lambda m: m.init_experiment_routes(app, db, log_fn),
+        'routes.tuning': lambda m: m.init_tuning_routes(app, db, log_fn),
+        'routes.monitoring': lambda m: m.init_monitoring_routes(app, db, log_fn),
+        'routes.ab_testing': lambda m: m.init_ab_testing_routes(app, db, log_fn),
+        'routes.pipelines': lambda m: m.init_pipeline_routes(app, db, log_fn),
+        'routes.fairness': lambda m: m.init_fairness_routes(app, db, log_fn),
+        'routes.ai_chat': lambda m: m.init_ai_chat_routes(app, db, log_fn),
+        'routes.registry': lambda m: m.init_registry_routes(app, db, log_fn),
+        'routes.dashboard_api': lambda m: m.init_dashboard_api_routes(app, db, log_fn),
+        'routes.datasets': lambda m: m.init_dataset_routes(app, db, log_fn, storage_dir),
+        'routes.cloud_accounts': lambda m: m.init_cloud_account_routes(app, db, log_fn, storage_dir),
+        'routes.billing': lambda m: m.init_billing_routes(app, db, log_fn, logo_svg='', client_jobs_ref={}),
+        'routes.admin': lambda m: m.init_admin_routes(app, db, log_fn, storage_dir),
+    }
+
+    for module_path, init_call in route_calls.items():
+        try:
+            module = importlib.import_module(module_path)
+            init_call(module)
+            logger.info(f"[APP] Legacy routes initialized: {module_path}")
+        except ImportError:
+            logger.debug(f"[APP] Legacy module not found: {module_path}")
+        except Exception as e:
+            logger.warning(f"[APP] Legacy route init failed for {module_path}: {e}")
 
 
 def _init_redis(cfg):

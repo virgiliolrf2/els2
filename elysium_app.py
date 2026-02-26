@@ -3112,6 +3112,12 @@ class ElysiumApp(QMainWindow):
         geo = self.geometry()
         save_config("window_geometry", [geo.x(), geo.y(), geo.width(), geo.height()])
         self._stop_all_threads()
+        # Clean any leftover training artifacts
+        try:
+            from elysium_cleanup import cleanup_training_artifacts
+            cleanup_training_artifacts()
+        except Exception:
+            pass
         self.tray_icon.hide()
         QApplication.quit()
 
@@ -3265,6 +3271,12 @@ class ElysiumApp(QMainWindow):
             if reply != QMessageBox.Yes:
                 return
         self._stop_all_threads()
+        # Clean training artifacts on logout
+        try:
+            from elysium_cleanup import cleanup_training_artifacts
+            cleanup_training_artifacts()
+        except Exception:
+            pass
         self.logout()
 
     def _toggle_theme_from_profile(self):

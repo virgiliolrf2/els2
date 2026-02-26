@@ -13,29 +13,12 @@ from flask import jsonify, request
 def init_monitoring_routes(app, db, log_fn, monitor_worker=None):
     """Register model monitoring routes."""
 
-    def _resolve_user():
-        api_key = request.headers.get('X-API-Key') or request.headers.get(
-            'Authorization', '').replace('Bearer ', '')
-        if api_key and api_key.startswith('elk_'):
-            key_hash = hashlib.sha256(api_key.encode()).hexdigest()
-            key_data = db.get_api_key_by_hash(key_hash)
-            if key_data:
-                wallet_id = key_data.get('wallet_id')
-                if wallet_id:
-                    user = db.get_user_by_wallet(wallet_id) if hasattr(db, 'get_user_by_wallet') else None
-                    if user:
-                        return user
-                    email = key_data.get('user_email')
-                    if email:
-                        return db.get_user_by_email(email)
-        if 'user_id' in flask.session:
-            return db.get_user_by_email(flask.session['user_id'])
-        return None
+    from services.auth_helpers import resolve_user
 
     # ── List monitors ──
     @app.route('/api/client/monitors')
     def api_list_monitors():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         monitors = db.get_monitors(user['wallet_id'])
@@ -57,7 +40,7 @@ def init_monitoring_routes(app, db, log_fn, monitor_worker=None):
     # ── Get monitor detail ──
     @app.route('/api/client/monitors/<int:monitor_id>')
     def api_get_monitor(monitor_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         m = db.get_monitor(monitor_id, user['wallet_id'])
@@ -77,7 +60,7 @@ def init_monitoring_routes(app, db, log_fn, monitor_worker=None):
     # ── Create monitor ──
     @app.route('/api/client/monitors', methods=['POST'])
     def api_create_monitor():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -122,7 +105,7 @@ def init_monitoring_routes(app, db, log_fn, monitor_worker=None):
     # ── Update monitor ──
     @app.route('/api/client/monitors/<int:monitor_id>', methods=['PUT'])
     def api_update_monitor(monitor_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -141,7 +124,7 @@ def init_monitoring_routes(app, db, log_fn, monitor_worker=None):
     # ── Get alerts ──
     @app.route('/api/client/monitors/alerts')
     def api_list_alerts():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         alerts = db.get_monitor_alerts(user['wallet_id'])
@@ -162,7 +145,7 @@ def init_monitoring_routes(app, db, log_fn, monitor_worker=None):
     # ── Acknowledge alert ──
     @app.route('/api/client/monitors/alerts/<int:alert_id>/ack', methods=['POST'])
     def api_ack_alert(alert_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         db.acknowledge_alert(alert_id, user['wallet_id'])
@@ -171,7 +154,7 @@ def init_monitoring_routes(app, db, log_fn, monitor_worker=None):
     # ── Report drift (called by monitoring worker) ──
     @app.route('/api/client/monitors/<int:monitor_id>/report', methods=['POST'])
     def api_report_drift(monitor_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)

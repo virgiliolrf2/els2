@@ -13,29 +13,12 @@ from flask import jsonify, request
 def init_tuning_routes(app, db, log_fn, tuning_engine=None):
     """Register hyperparameter tuning routes."""
 
-    def _resolve_user():
-        api_key = request.headers.get('X-API-Key') or request.headers.get(
-            'Authorization', '').replace('Bearer ', '')
-        if api_key and api_key.startswith('elk_'):
-            key_hash = hashlib.sha256(api_key.encode()).hexdigest()
-            key_data = db.get_api_key_by_hash(key_hash)
-            if key_data:
-                wallet_id = key_data.get('wallet_id')
-                if wallet_id:
-                    user = db.get_user_by_wallet(wallet_id) if hasattr(db, 'get_user_by_wallet') else None
-                    if user:
-                        return user
-                    email = key_data.get('user_email')
-                    if email:
-                        return db.get_user_by_email(email)
-        if 'user_id' in flask.session:
-            return db.get_user_by_email(flask.session['user_id'])
-        return None
+    from services.auth_helpers import resolve_user
 
     # ── List tuning jobs ──
     @app.route('/api/client/tuning')
     def api_list_tuning():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         jobs = db.get_tuning_jobs(user['wallet_id'])
@@ -59,7 +42,7 @@ def init_tuning_routes(app, db, log_fn, tuning_engine=None):
     # ── Get tuning job with trials ──
     @app.route('/api/client/tuning/<int:job_id>')
     def api_get_tuning(job_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         job = db.get_tuning_job(job_id, user['wallet_id'])
@@ -95,7 +78,7 @@ def init_tuning_routes(app, db, log_fn, tuning_engine=None):
     # ── Create tuning job ──
     @app.route('/api/client/tuning', methods=['POST'])
     def api_create_tuning():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -146,7 +129,7 @@ def init_tuning_routes(app, db, log_fn, tuning_engine=None):
     # ── Update tuning job ──
     @app.route('/api/client/tuning/<int:job_id>', methods=['PUT'])
     def api_update_tuning(job_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -177,7 +160,7 @@ def init_tuning_routes(app, db, log_fn, tuning_engine=None):
     # ── Log trial result ──
     @app.route('/api/client/tuning/<int:job_id>/trials', methods=['POST'])
     def api_create_trial(job_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -193,7 +176,7 @@ def init_tuning_routes(app, db, log_fn, tuning_engine=None):
     # ── Update trial ──
     @app.route('/api/client/tuning/trials/<int:trial_id>', methods=['PUT'])
     def api_update_trial(trial_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)

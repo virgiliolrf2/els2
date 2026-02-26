@@ -16,29 +16,12 @@ from werkzeug.utils import secure_filename
 def init_registry_routes(app, db, log_fn):
     """Register model registry routes."""
 
-    def _resolve_user():
-        api_key = request.headers.get('X-API-Key') or request.headers.get(
-            'Authorization', '').replace('Bearer ', '')
-        if api_key and api_key.startswith('elk_'):
-            key_hash = hashlib.sha256(api_key.encode()).hexdigest()
-            key_data = db.get_api_key_by_hash(key_hash)
-            if key_data:
-                wallet_id = key_data.get('wallet_id')
-                if wallet_id:
-                    user = db.get_user_by_wallet(wallet_id) if hasattr(db, 'get_user_by_wallet') else None
-                    if user:
-                        return user
-                    email = key_data.get('user_email')
-                    if email:
-                        return db.get_user_by_email(email)
-        if 'user_id' in flask.session:
-            return db.get_user_by_email(flask.session['user_id'])
-        return None
+    from services.auth_helpers import resolve_user
 
     # ── List models in registry ──
     @app.route('/api/client/registry')
     def api_list_registry():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         models = db.get_registry_models(user['wallet_id'])
@@ -63,7 +46,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Get single model ──
     @app.route('/api/client/registry/<int:model_id>')
     def api_get_registry_model(model_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         m = db.get_registry_model(model_id, user['wallet_id'])
@@ -98,7 +81,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Register model ──
     @app.route('/api/client/registry', methods=['POST'])
     def api_register_model():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -124,7 +107,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Update model ──
     @app.route('/api/client/registry/<int:model_id>', methods=['PUT'])
     def api_update_registry_model(model_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -142,7 +125,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Promote model stage ──
     @app.route('/api/client/registry/<int:model_id>/promote', methods=['POST'])
     def api_promote_model(model_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -155,7 +138,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Delete model ──
     @app.route('/api/client/registry/<int:model_id>', methods=['DELETE'])
     def api_delete_registry_model(model_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         db.delete_registry_model(model_id, user['wallet_id'])
@@ -164,7 +147,7 @@ def init_registry_routes(app, db, log_fn):
     # ── List all versions of a model (by name) ──
     @app.route('/api/client/registry/<int:model_id>/versions')
     def api_model_versions(model_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         m = db.get_registry_model(model_id, user['wallet_id'])
@@ -188,7 +171,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Auto-generate model card ──
     @app.route('/api/client/registry/<int:model_id>/card')
     def api_model_card(model_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         m = db.get_registry_model(model_id, user['wallet_id'])
@@ -233,7 +216,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Deploy model (save deployment config) ──
     @app.route('/api/client/registry/<int:model_id>/deploy', methods=['POST'])
     def api_deploy_model(model_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         m = db.get_registry_model(model_id, user['wallet_id'])
@@ -262,7 +245,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Duplicate model entry ──
     @app.route('/api/client/registry/<int:model_id>/duplicate', methods=['POST'])
     def api_duplicate_model(model_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         m = db.get_registry_model(model_id, user['wallet_id'])
@@ -287,7 +270,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Compare models ──
     @app.route('/api/client/registry/compare', methods=['POST'])
     def api_compare_models():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -320,7 +303,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Search / filter models ──
     @app.route('/api/client/registry/search')
     def api_search_registry():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         q = request.args.get('q', '').lower()
@@ -351,7 +334,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Export model artifacts ──
     @app.route('/api/client/registry/<int:model_id>/export')
     def api_export_model(model_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         model = db.get_registry_model(model_id, user['wallet_id'])
@@ -370,7 +353,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Update model tags ──
     @app.route('/api/client/registry/<int:model_id>/tags', methods=['PUT'])
     def api_update_model_tags(model_id):
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(force=True)
@@ -381,7 +364,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Upload model file ──
     @app.route('/api/client/registry/upload', methods=['POST'])
     def api_upload_model_file():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']
@@ -410,7 +393,7 @@ def init_registry_routes(app, db, log_fn):
     # ── Import model from URL/identifier ──
     @app.route('/api/client/registry/import-url', methods=['POST'])
     def api_import_model_url():
-        user = _resolve_user()
+        user = resolve_user(db)
         if not user:
             return jsonify({'error': 'Unauthorized'}), 401
         wallet_id = user['wallet_id']

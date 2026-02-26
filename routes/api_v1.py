@@ -79,19 +79,21 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
 
     @app.route('/api/keys/create', methods=['POST'])
     def api_keys_create():
-        if 'user_id' not in flask.session:
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
             return jsonify({'error': 'Not authenticated'}), 401
-        user = db.get_user_by_email(flask.session['user_id'])
+        user = db.get_user_by_wallet(wallet_id)
         if not user:
             return jsonify({'error': 'User not found'}), 404
 
         data = request.json or {}
         name = data.get('name', 'default')
-        raw_key, prefix = generate_client_api_key(user['wallet_id'], user['email'], name)
+        raw_key, prefix = generate_client_api_key(wallet_id, user.get('email', ''), name)
 
         return jsonify({
             'success': True,
             'api_key': raw_key,
+            'id': prefix,
             'prefix': prefix,
             'name': name,
             'message': 'Store this key securely. It will not be shown again.'
@@ -99,22 +101,18 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
 
     @app.route('/api/keys', methods=['GET'])
     def api_keys_list():
-        if 'user_id' not in flask.session:
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
             return jsonify({'error': 'Not authenticated'}), 401
-        user = db.get_user_by_email(flask.session['user_id'])
-        if not user:
-            return jsonify({'error': 'User not found'}), 404
-        keys = db.get_user_api_keys(user['wallet_id'])
+        keys = db.get_user_api_keys(wallet_id)
         return jsonify({'keys': [dict(k) for k in keys]})
 
     @app.route('/api/keys/<int:key_id>', methods=['DELETE'])
     def api_keys_delete(key_id):
-        if 'user_id' not in flask.session:
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
             return jsonify({'error': 'Not authenticated'}), 401
-        user = db.get_user_by_email(flask.session['user_id'])
-        if not user:
-            return jsonify({'error': 'User not found'}), 404
-        success = db.delete_api_key(key_id, user['wallet_id'])
+        success = db.delete_api_key(key_id, wallet_id)
         return jsonify({'success': success})
 
     # --- PUBLIC STATS ---
@@ -137,10 +135,24 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
         if user_dir.exists():
             for f in user_dir.iterdir():
                 if f.is_file():
+                    stat = f.stat()
+                    size_bytes = stat.st_size
+                    if size_bytes >= 1_073_741_824:
+                        size_str = f"{size_bytes / 1_073_741_824:.1f} GB"
+                    elif size_bytes >= 1_048_576:
+                        size_str = f"{size_bytes / 1_048_576:.1f} MB"
+                    elif size_bytes >= 1024:
+                        size_str = f"{size_bytes / 1024:.1f} KB"
+                    else:
+                        size_str = f"{size_bytes} B"
                     datasets.append({
-                        'name': f.name,
-                        'size': f.stat().st_size,
-                        'created': f.stat().st_mtime
+                        'filename': f.name,
+                        'format': f.suffix.lstrip('.') or 'unknown',
+                        'rows': 0,
+                        'size': size_str,
+                        'size_bytes': size_bytes,
+                        'uploaded_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(stat.st_mtime)),
+                        'tags': [],
                     })
         return jsonify({'datasets': datasets})
 
@@ -182,6 +194,30 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
 
         if request.method == 'POST':
             data = request.json or {}
+
+            # Bounds validation
+            try:
+                _epochs = int(data.get('epochs', 1))
+                _batch_size = int(data.get('batch_size', 2))
+                _max_steps = int(data.get('max_steps', 100)) if data.get('max_steps') else 100
+                _lr = float(data.get('learning_rate', 2e-4))
+                _lora_r = int(data.get('lora_r', 16))
+                _seq_len = int(data.get('max_seq_length', 2048))
+                if not (1 <= _epochs <= 100):
+                    return jsonify({'error': 'epochs must be between 1 and 100'}), 400
+                if not (1 <= _batch_size <= 128):
+                    return jsonify({'error': 'batch_size must be between 1 and 128'}), 400
+                if not (1 <= _max_steps <= 100000):
+                    return jsonify({'error': 'max_steps must be between 1 and 100000'}), 400
+                if not (1e-7 <= _lr <= 1.0):
+                    return jsonify({'error': 'learning_rate must be between 1e-7 and 1.0'}), 400
+                if _lora_r not in (4, 8, 16, 32, 64, 128):
+                    return jsonify({'error': 'lora_r must be one of: 4, 8, 16, 32, 64, 128'}), 400
+                if not (64 <= _seq_len <= 32768):
+                    return jsonify({'error': 'max_seq_length must be between 64 and 32768'}), 400
+            except (ValueError, TypeError) as e:
+                return jsonify({'error': f'Invalid parameter type: {e}'}), 400
+
             job_id = f"API_{int(time.time())}_{uuid.uuid4().hex[:6]}"
 
             job = {
@@ -256,7 +292,7 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
                 j['created_at'] = j.get('created', 0)
         return jsonify({'jobs': user_jobs})
 
-    @app.route('/api/v1/jobs/<job_id>', methods=['GET'])
+    @app.route('/api/v1/jobs/<job_id>', methods=['GET', 'DELETE'])
     def api_v1_job_detail(job_id):
         wallet_id = _get_wallet_id()
         if not wallet_id:
@@ -274,30 +310,140 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
             else:
                 return jsonify({'error': 'Job not found'}), 404
 
+        if job.get('wallet_id') != wallet_id:
+            return jsonify({'error': 'Access denied'}), 403
+
+        # --- DELETE: remove job ---
+        if request.method == 'DELETE':
+            if job.get('status') in ('TRAINING', 'ACTIVE'):
+                CLIENT_JOBS[job_id]['status'] = 'CANCELLED'
+                db.update_job_status(job_id, 'CANCELLED')
+                db.add_job_log(job_id, "Job cancelled and deleted by user")
+            del CLIENT_JOBS[job_id]
+            try:
+                db.update_job_status(job_id, 'DELETED')
+            except Exception:
+                pass
+            log_master(f"Job {job_id} deleted by user")
+            return jsonify({'success': True})
+
+        # --- GET: return job detail with workers + cost ---
         metrics = training_metrics_ref().get(job_id, [])
         job_response = job.copy()
         job_response['metrics'] = metrics[-50:]
         # Ensure created_at field exists (frontend expects it)
         if 'created_at' not in job_response:
             job_response['created_at'] = job_response.get('created', time.time())
+
+        # Enrich with worker/GPU data
+        try:
+            from services.state import GPU_HOURLY_RATE
+            active_workers = db.get_active_workers(timeout=300)
+            workers_list = []
+            for w in (active_workers or []):
+                hw_raw = w.get('hardware_specs', '{}')
+                specs = json.loads(hw_raw) if isinstance(hw_raw, str) else (hw_raw or {})
+                gpu_name = specs.get('gpu_name') or specs.get('gpu_model', 'Unknown')
+                vram_mb = specs.get('vram_mb', 0)
+                vram_gb = round(vram_mb / 1024, 1) if vram_mb else specs.get('vram_gb', 0)
+                workers_list.append({
+                    'worker_id': w.get('worker_id', ''),
+                    'gpu': gpu_name,
+                    'vram_gb': vram_gb,
+                    'region': w.get('region', 'GLOBAL'),
+                    'status': 'active'
+                })
+            job_response['workers'] = workers_list
+
+            # Cost tracking
+            step = job.get('step', 0) or job.get('progress', 0)
+            max_steps = job.get('max_steps', 100)
+            # Calculate cost_per_step from GPU rates
+            total_gpu_rate_per_hour = 0
+            for wk in workers_list:
+                gpu_lower = wk['gpu'].lower()
+                best_rate = 0.05
+                best_len = 0
+                for key, rate in GPU_HOURLY_RATE.items():
+                    if key.lower() in gpu_lower or gpu_lower in key.lower():
+                        if len(key) > best_len:
+                            best_rate = rate
+                            best_len = len(key)
+                total_gpu_rate_per_hour += best_rate
+
+            # Estimate: ~10 steps/minute for a typical LoRA job
+            steps_per_hour = 600
+            cost_per_step = total_gpu_rate_per_hour / steps_per_hour if steps_per_hour > 0 else 0
+            job_response['cost_per_step'] = round(cost_per_step, 6)
+
+            # Generate cost checkpoints every 100 steps (or less for small jobs)
+            interval = 100 if max_steps >= 200 else max(10, max_steps // 5)
+            cost_checkpoints = []
+            for s in range(interval, step + 1, interval):
+                cost_checkpoints.append({'step': s, 'cost': round(s * cost_per_step, 4)})
+            if step > 0 and (not cost_checkpoints or cost_checkpoints[-1]['step'] != step):
+                cost_checkpoints.append({'step': step, 'cost': round(step * cost_per_step, 4)})
+            job_response['cost_checkpoints'] = cost_checkpoints
+            job_response['cost_interval'] = interval
+        except Exception as e:
+            log_master(f"Worker enrichment failed: {e}", type="WARN")
+
         return jsonify({'job': job_response})
 
     @app.route('/api/v1/jobs/<job_id>/download', methods=['GET'])
     def api_v1_download(job_id):
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({'error': 'Unauthorized'}), 401
+
         CLIENT_JOBS = client_jobs_ref()
         job = CLIENT_JOBS.get(job_id)
         if not job:
-            return jsonify({'error': 'Job not found'}), 404
+            db_job = db.get_client_job(job_id)
+            if db_job:
+                job = dict(db_job)
+            else:
+                return jsonify({'error': 'Job not found'}), 404
+
+        if job.get('wallet_id') != wallet_id:
+            return jsonify({'error': 'Access denied'}), 403
 
         if job.get('status') != 'COMPLETED':
             return jsonify({'error': 'Job not completed yet'}), 400
 
+        # Check output/ first, then checkpoints/ as fallback
         output_dir = storage_dir / "jobs" / job_id / "output"
-        if output_dir.exists():
-            for f in output_dir.iterdir():
-                if f.is_file():
-                    return flask.send_file(str(f), as_attachment=True)
-        return jsonify({'error': 'Model file not found'}), 404
+        ckpt_dir = storage_dir / "jobs" / job_id / "checkpoints"
+
+        # Find model files directory
+        model_dir = None
+        if output_dir.exists() and any(output_dir.iterdir()):
+            model_dir = output_dir
+        elif ckpt_dir.exists() and any(ckpt_dir.iterdir()):
+            model_dir = ckpt_dir
+
+        if not model_dir:
+            return jsonify({'error': 'Model file not found'}), 404
+
+        files = [f for f in model_dir.iterdir() if f.is_file()]
+        if len(files) == 1:
+            return flask.send_file(str(files[0]), as_attachment=True)
+
+        # Multiple files (LoRA adapter): zip them
+        import io
+        import zipfile
+        model_name = job.get('model_name', job_id).replace('/', '_')
+        zip_buffer = io.BytesIO()
+        with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+            for f in files:
+                zf.write(str(f), f.name)
+        zip_buffer.seek(0)
+        return flask.send_file(
+            zip_buffer,
+            mimetype='application/zip',
+            as_attachment=True,
+            download_name=f"{model_name}_lora.zip"
+        )
 
     @app.route('/api/v1/jobs/<job_id>/cancel', methods=['POST'])
     def api_v1_cancel_job(job_id):
@@ -363,12 +509,9 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
 
     @app.route('/api/webhooks', methods=['GET', 'POST'])
     def api_webhooks():
-        if 'user_id' not in flask.session:
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
             return jsonify({'error': 'Unauthorized'}), 401
-        user = db.get_user_by_email(flask.session['user_id'])
-        if not user:
-            return jsonify({'error': 'User not found'}), 404
-        wallet_id = user['wallet_id']
 
         if request.method == 'POST':
             data = request.json or {}
@@ -386,12 +529,10 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
 
     @app.route('/api/webhooks/<int:wh_id>', methods=['DELETE'])
     def api_webhook_delete(wh_id):
-        if 'user_id' not in flask.session:
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
             return jsonify({'error': 'Unauthorized'}), 401
-        user = db.get_user_by_email(flask.session['user_id'])
-        if not user:
-            return jsonify({'error': 'User not found'}), 404
-        db.delete_webhook(wh_id, user['wallet_id'])
+        db.delete_webhook(wh_id, wallet_id)
         return jsonify({'success': True})
 
     # --- API DOCS ---

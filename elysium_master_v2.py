@@ -515,6 +515,7 @@ def register_service_routes(app, services):
         'routes.fairness': lambda: __import__('routes.fairness', fromlist=['init_fairness_routes']).init_fairness_routes(app, db, log_master, fairness_engine=engines.get('fairness_engine')),
         'routes.ai_chat': lambda: __import__('routes.ai_chat', fromlist=['init_ai_chat_routes']).init_ai_chat_routes(app, db, log_master, {}),
         'routes.cloud_accounts': lambda: __import__('routes.cloud_accounts', fromlist=['init_cloud_account_routes']).init_cloud_account_routes(app, db, log_master, CLIENT_DATASETS_DIR),
+        'routes.admin': lambda: __import__('routes.admin', fromlist=['init_admin_routes']).init_admin_routes(app, db, log_master, STORAGE_DIR),
     }
 
     for name, register_fn in legacy_routes.items():
@@ -689,16 +690,17 @@ def start_background_threads(app, services):
     # --- Hydrate CURRENT_MISSION from DB for any ACTIVE jobs on boot ---
     try:
         import json as _boot_json
+        _hydrate_storage = Path(app.config.get('STORAGE_DIR', str(Path.home() / '.elysium_storage')))
         with app.app_context():
             client_jobs = app.config.get('CLIENT_JOBS', {})
             _orch = app.config.get('ORCHESTRATOR')
             for jid, jdata in client_jobs.items():
-                if jdata.get('status') == 'ACTIVE':
+                if jdata.get('status') in ('ACTIVE', 'QUEUED'):
                     from services.missions import register_mission
                     # Try to load saved job config and spec from disk
                     _job_cfg = None
                     _job_spec = None
-                    _cfg_path = STORAGE_DIR / "jobs" / jid / "job_config.json"
+                    _cfg_path = _hydrate_storage / "jobs" / jid / "job_config.json"
                     if _cfg_path.exists():
                         try:
                             with open(_cfg_path) as _f:
@@ -736,14 +738,27 @@ def start_background_threads(app, services):
     # --- Job Scheduler: moves QUEUED jobs → ACTIVE and prepares job configs ---
     def job_scheduler():
         import json as _json
+        from services.missions import ACTIVE_MISSIONS, get_any_active_job_id as _sched_get_active
         db = services.get('db')
         MAX_CONCURRENT = 5
         while True:
             try:
                 with app.app_context():
                     client_jobs = app.config.get('CLIENT_JOBS', {})
+                    orch = app.config.get('ORCHESTRATOR')
                     active_count = sum(1 for j in client_jobs.values() if j.get('status') == 'ACTIVE')
                     available = MAX_CONCURRENT - active_count
+
+                    # Re-hydrate ACTIVE jobs that lost their mission (e.g. after master restart)
+                    for j in client_jobs.values():
+                        if j.get('status') == 'ACTIVE':
+                            jid = j['job_id']
+                            if jid not in ACTIVE_MISSIONS:
+                                try:
+                                    _activate_job(app, db, jid, client_jobs)
+                                    print(f"[SCHEDULER] Re-activated orphan job {jid}")
+                                except Exception as e:
+                                    print(f"[SCHEDULER] Failed to re-activate {jid}: {e}")
 
                     if available > 0:
                         queued = sorted(
@@ -827,12 +842,39 @@ def start_background_threads(app, services):
 def _activate_job(app, db, job_id, client_jobs):
     """Transition a QUEUED job to ACTIVE — delegates to services.job_executor."""
     from services.job_executor import execute_client_job
-    from services.state import log_master
+    from services.state import log_master, CURRENT_MISSION
 
     print(f"[SCHEDULER] Activating job {job_id}...")
 
     notify_fn = app.config.get('NOTIFY_JOB_UPDATE')
     execute_client_job(job_id, db, log_fn=log_master, notify_fn=notify_fn)
+
+    # Create TaskQueue in orchestrator so workers can get tasks via get_task
+    orch = app.config.get('ORCHESTRATOR')
+    if orch and job_id not in orch.active_queues:
+        try:
+            from services.scheduler import TaskQueue
+            job = client_jobs.get(job_id, {})
+            tp = job.get('training_params', {})
+            if isinstance(tp, str):
+                import json
+                try:
+                    tp = json.loads(tp)
+                except (ValueError, TypeError):
+                    tp = {}
+            max_steps = int(job.get('max_steps', tp.get('max_steps', 100)))
+            batch_size = int(job.get('batch_size', tp.get('batch_size', 4)))
+            total_items = max_steps * batch_size
+            queue = TaskQueue(
+                job_id, total_items, batch_size=max(50, total_items // 10),
+                redis_client=getattr(orch, 'redis_client', None),
+                log_fn=getattr(orch, 'log_fn', None),
+            )
+            queue.set_mission_ref(CURRENT_MISSION)
+            orch.active_queues[job_id] = queue
+            print(f"[SCHEDULER] TaskQueue created for {job_id} ({total_items} items, {queue.remaining()} tasks)")
+        except Exception as e:
+            print(f"[SCHEDULER] TaskQueue creation failed for {job_id}: {e}")
 
 
 def main():
@@ -870,7 +912,10 @@ def main():
     app = create_app()
 
     # Initialize services (DB, Redis, state store, Raft, etc.)
-    services = init_services(app)
+    # register_routes=False: V2's register_service_routes() handles route
+    # registration with correct engine params (tuning_engine, monitor_worker,
+    # ab_router, pipeline_engine, fairness_engine, real client_jobs ref).
+    services = init_services(app, register_routes=False)
 
     # Admin user
     db = services.get('db')

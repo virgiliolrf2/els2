@@ -260,6 +260,33 @@ class Config:
                 out[attr] = val
         return out
 
+    def validate(self) -> list[str]:
+        """Validate configuration at startup. Returns list of warnings.
+        Raises ValueError for critical misconfigurations.
+        """
+        warnings = []
+        # Raft requires Redis
+        if self.RAFT_ENABLED and not self.redis_available:
+            raise ValueError(
+                "RAFT_ENABLED=true requires REDIS_URL to be set. "
+                "Raft consensus uses Redis for state synchronization."
+            )
+        # Raft requires node ID and peers
+        if self.RAFT_ENABLED:
+            if not self.RAFT_NODE_ID:
+                raise ValueError("RAFT_ENABLED=true requires RAFT_NODE_ID")
+            if not self.RAFT_PEERS:
+                warnings.append("RAFT_ENABLED=true but RAFT_PEERS is empty — single-node Raft")
+        # DiLoCo momentum sanity
+        if hasattr(self, 'DILOCO_OUTER_MOMENTUM'):
+            mom = getattr(self, 'DILOCO_OUTER_MOMENTUM', 0.9)
+            if not (0.0 <= mom <= 1.0):
+                warnings.append(f"DILOCO_OUTER_MOMENTUM={mom} outside [0,1] range")
+        # Default secret key warning
+        if hasattr(self, 'SECRET_KEY') and 'change_me' in str(getattr(self, 'SECRET_KEY', '')):
+            warnings.append("SECRET_KEY contains default value — rotate before production")
+        return warnings
+
     def __repr__(self) -> str:  # pragma: no cover
         return (
             f"<Config host={self.HOST} port={self.PORT} "

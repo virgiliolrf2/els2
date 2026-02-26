@@ -537,16 +537,26 @@ class GossipGradientExchanger:
 
         n = len(deserialized)
 
-        # Average parameter-by-parameter.
+        # Average parameter-by-parameter (with shape validation).
         averaged: Dict[str, Any] = {}
         first = deserialized[0]
         for param_name in first:
             tensors = []
+            ref_shape = None
             for gd in deserialized:
                 if param_name in gd:
                     t = gd[param_name]
                     if isinstance(t, torch.Tensor):
-                        tensors.append(t.to(device).float())
+                        if ref_shape is None:
+                            ref_shape = t.shape
+                        if t.shape == ref_shape:
+                            tensors.append(t.to(device).float())
+                        else:
+                            logger.warning(
+                                "GossipExchanger: shape mismatch for %s: "
+                                "expected %s, got %s — discarding",
+                                param_name, ref_shape, t.shape,
+                            )
             if tensors:
                 stacked = torch.stack(tensors, dim=0)
                 averaged[param_name] = stacked.mean(dim=0)
@@ -840,6 +850,7 @@ class SuperPeerElector:
         self,
         workers: List[Dict[str, Any]],
         force: bool = False,
+        max_staleness_s: float = 60.0,
     ) -> List[str]:
         """
         Elect super-peers from a list of worker info dicts.
@@ -852,6 +863,7 @@ class SuperPeerElector:
         Optional fields used as tiebreakers:
             - "uptime_hours": float
             - "gpu_tflops": float
+            - "last_seen": float (epoch timestamp for liveness filtering)
 
         Parameters
         ----------
@@ -859,6 +871,9 @@ class SuperPeerElector:
             Pool of candidate workers.
         force : bool
             If True, re-elect even if the interval has not elapsed.
+        max_staleness_s : float
+            Filter out workers whose ``last_seen`` is older than this many
+            seconds. Workers without ``last_seen`` are kept.
 
         Returns
         -------
@@ -878,9 +893,30 @@ class SuperPeerElector:
                 self._current_super_peers = []
                 return []
 
+            # Filter out stale/dead workers
+            now_epoch = time.time()
+            alive_workers = []
+            for w in workers:
+                last_seen = w.get("last_seen")
+                if last_seen is not None and (now_epoch - last_seen) > max_staleness_s:
+                    logger.debug(
+                        "SuperPeerElector: excluding stale worker %s "
+                        "(last_seen %.0fs ago)",
+                        w.get("worker_id", "?"), now_epoch - last_seen,
+                    )
+                    continue
+                alive_workers.append(w)
+
+            if not alive_workers:
+                logger.warning(
+                    "SuperPeerElector: all %d workers are stale, "
+                    "falling back to full pool", len(workers),
+                )
+                alive_workers = workers
+
             # Determine target count: max(fraction * N, sqrt(N)), clamped.
             import math
-            n = len(workers)
+            n = len(alive_workers)
             target = max(
                 int(math.ceil(n * self._fraction)),
                 int(math.ceil(math.sqrt(n))),
@@ -890,7 +926,7 @@ class SuperPeerElector:
 
             # Score all candidates.
             scored: List[Tuple[float, str]] = []
-            for w in workers:
+            for w in alive_workers:
                 wid = w.get("worker_id", "")
                 bw = w.get("bandwidth_mbps", 10.0)
                 lat = w.get("latency_ms", 100.0)
@@ -1333,13 +1369,10 @@ class P2PGossipBridge:
 
     def _push_to_neighbors(self, step: int, wire_blob: bytes) -> None:
         """
-        Push a gradient blob to K nearest peers.
+        Push a gradient blob to K nearest peers with retry.
 
-        In production, this would open a TCP/gRPC connection to each
-        peer and send the blob.  In the current implementation we
-        prepare the payload and attempt delivery via simple HTTP POST
-        if a requests library is available (fire-and-forget with a
-        short timeout).
+        Retries up to 2 times with exponential backoff (1s, 2s).
+        Tracks push failures per peer for super-peer re-election.
         """
         peers = self._latency_tracker.get_nearest_peers(self._k_peers)
         if not peers:
@@ -1353,30 +1386,50 @@ class P2PGossipBridge:
             )
             return
 
+        _MAX_RETRIES = 2
+        _BACKOFF_S = [1.0, 2.0]
+
         for peer in peers:
             # Skip pushing to ourselves.
             if peer.peer_id == self.worker_id:
                 continue
 
             url = f"http://{peer.address}/p2p/gradient"
-            try:
-                _req.post(
-                    url,
-                    data=wire_blob,
-                    headers={
-                        "X-Elysium-Step": str(step),
-                        "X-Elysium-Worker": self.worker_id,
-                        "Content-Type": "application/octet-stream",
-                    },
-                    timeout=3.0,
+            success = False
+            for attempt in range(_MAX_RETRIES + 1):
+                try:
+                    _req.post(
+                        url,
+                        data=wire_blob,
+                        headers={
+                            "X-Elysium-Step": str(step),
+                            "X-Elysium-Worker": self.worker_id,
+                            "Content-Type": "application/octet-stream",
+                        },
+                        timeout=3.0,
+                    )
+                    logger.debug(
+                        "P2PGossipBridge: pushed gradient step=%d to %s",
+                        step, peer.peer_id,
+                    )
+                    success = True
+                    break
+                except Exception:
+                    if attempt < _MAX_RETRIES:
+                        time.sleep(_BACKOFF_S[attempt])
+
+            if not success:
+                if not hasattr(self, '_push_failures'):
+                    self._push_failures: Dict[str, int] = {}
+                self._push_failures[peer.peer_id] = (
+                    self._push_failures.get(peer.peer_id, 0) + 1
                 )
-                logger.debug(
-                    "P2PGossipBridge: pushed gradient step=%d to %s",
-                    step, peer.peer_id,
+                logger.warning(
+                    "P2PGossipBridge: failed to push gradient step=%d to %s "
+                    "after %d retries (total failures: %d)",
+                    step, peer.peer_id, _MAX_RETRIES,
+                    self._push_failures[peer.peer_id],
                 )
-            except Exception:
-                # Best-effort -- do not block training.
-                pass
 
     # ------------------------------------------------------------------
     # Ingest endpoint (for receiving pushed gradients)
