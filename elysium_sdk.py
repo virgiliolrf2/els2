@@ -1578,6 +1578,97 @@ class Client:
             payload['model'] = model
         return self._request('POST', '/api/inference/classify', json=payload)
 
+    # ── Knowledge Bank ────────────────────────────────────────────────────────
+
+    def search_skills(self, query: str = None, domain: str = None,
+                      base_model: str = None, top_k: int = 5) -> dict:
+        """Search skill vectors in the Knowledge Bank."""
+        payload = {}
+        if query:
+            payload['tags'] = query.split() if isinstance(query, str) else query
+        if domain:
+            payload['tags'] = payload.get('tags', []) + [domain]
+        if base_model:
+            payload['base_model'] = base_model
+        payload['top_k'] = top_k
+        return self._request('POST', '/api/knowledge/search', json=payload)
+
+    def list_skill_vectors(self, base_model: str = None, domain: str = None,
+                           limit: int = 50) -> dict:
+        """List available skill vectors."""
+        params = {}
+        if base_model:
+            params['base_model'] = base_model
+        if domain:
+            params['domain'] = domain
+        params['limit'] = limit
+        return self._request('GET', '/api/knowledge/vectors', params=params)
+
+    def get_skill_vector(self, vector_id: str) -> dict:
+        """Get details of a specific skill vector."""
+        return self._request('GET', f'/api/knowledge/vectors/{vector_id}')
+
+    def knowledge_bank_stats(self) -> dict:
+        """Get Knowledge Bank statistics."""
+        return self._request('GET', '/api/knowledge/stats')
+
+    # ── BitNet Training ────────────────────────────────────────────────────────
+
+    def train_bitnet(self, model_id: str, dataset=None, bitnet_config: dict = None,
+                     **kwargs) -> 'Job':
+        """Launch a BitNet 1.58-bit training job for extreme efficiency."""
+        kwargs['bitnet'] = True
+        kwargs['bitnet_config'] = bitnet_config or {}
+        return self.train(model_id=model_id, dataset=dataset, **kwargs)
+
+    # ── Swarm AGI ──────────────────────────────────────────────────────────────
+
+    def list_experts(self, domain: str = None, status: str = 'ready') -> dict:
+        """List experts in the swarm."""
+        params = {}
+        if domain:
+            params['domain'] = domain
+        if status:
+            params['status'] = status
+        return self._request('GET', '/api/swarm/experts', params=params)
+
+    def get_expert(self, expert_id: str) -> dict:
+        """Get details of a specific expert."""
+        return self._request('GET', f'/api/swarm/experts/{expert_id}')
+
+    def query_swarm(self, prompt: str, domain: str = None, cascade: bool = False) -> dict:
+        """Send a query to the swarm router."""
+        payload = {'prompt': prompt, 'cascade': cascade}
+        if domain:
+            payload['domain'] = domain
+        return self._request('POST', '/api/swarm/query', json=payload)
+
+    def swarm_stats(self) -> dict:
+        """Get swarm statistics."""
+        return self._request('GET', '/api/swarm/stats')
+
+    def submit_swarm_feedback(self, expert_id: str, domain: str, score: float) -> dict:
+        """Submit feedback on expert response quality."""
+        return self._request('POST', '/api/swarm/feedback', json={
+            'expert_id': expert_id, 'domain': domain, 'score': score,
+        })
+
+    # ── Network / Energy ───────────────────────────────────────────────────────
+
+    def get_energy_map(self) -> dict:
+        """Get global energy cost map of the network."""
+        return self._request('GET', '/api/energy/map')
+
+    def get_energy_stats(self) -> dict:
+        """Get network energy statistics."""
+        return self._request('GET', '/api/energy/stats')
+
+    def estimate_energy_cost(self, gpu_hours: float, preference: str = 'balanced') -> dict:
+        """Estimate energy cost for a training job."""
+        return self._request('POST', '/api/energy/estimate', json={
+            'gpu_hours': gpu_hours, 'energy_preference': preference,
+        })
+
     # ── Internal ──────────────────────────────────────────────────────────────
 
     def _wait_for_job(self, job_id: str, progress_callback=None):

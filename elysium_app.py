@@ -2575,55 +2575,6 @@ class SettingsTab(QWidget):
 
         layout.addWidget(about_card)
 
-        # ═══ API KEY ═══
-        api_card = ModernCard()
-        api_l = QVBoxLayout(api_card)
-        api_l.setContentsMargins(24, 18, 24, 20)
-        api_l.setSpacing(12)
-
-        api_hdr = QLabel("API KEY")
-        api_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; border: none;")
-        api_l.addWidget(api_hdr)
-
-        api_desc = QLabel("Use this key to authenticate with the Elysium SDK and API.")
-        api_desc.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 11px; border: none;")
-        api_desc.setWordWrap(True)
-        api_l.addWidget(api_desc)
-
-        api_key_row = QHBoxLayout()
-        api_key_row.setSpacing(8)
-        _api_key_val = load_config().get("wallet_id", "Not registered")
-        self.api_key_field = QLineEdit(_api_key_val)
-        self.api_key_field.setReadOnly(True)
-        self.api_key_field.setStyleSheet(f"""
-            QLineEdit {{
-                background: {COLORS['bg_input']}; border: 1px solid {COLORS['border']};
-                border-radius: 8px; color: {COLORS['text_primary']}; padding: 8px 12px;
-                font-size: 13px; font-family: 'Consolas', 'Courier New', monospace;
-            }}
-        """)
-        api_key_row.addWidget(self.api_key_field)
-
-        btn_copy_api = QPushButton("Copy")
-        btn_copy_api.setFixedSize(70, 34)
-        btn_copy_api.setCursor(Qt.PointingHandCursor)
-        btn_copy_api.setStyleSheet(f"""
-            QPushButton {{
-                background: {COLORS['brand']}; color: white; border: none;
-                border-radius: 8px; font-size: 12px; font-weight: 600;
-            }}
-            QPushButton:hover {{ background: {COLORS['brand_hover']}; }}
-        """)
-        btn_copy_api.clicked.connect(lambda: self._copy_api_key())
-        api_key_row.addWidget(btn_copy_api)
-        api_l.addLayout(api_key_row)
-
-        self.api_copy_feedback = QLabel("")
-        self.api_copy_feedback.setStyleSheet(f"color: {COLORS['success']}; font-size: 11px; border: none;")
-        api_l.addWidget(self.api_copy_feedback)
-
-        layout.addWidget(api_card)
-
         # ═══ HARDWARE PROTECTION ═══
         prot_card = ModernCard()
         prot_l = QVBoxLayout(prot_card)
@@ -2758,11 +2709,6 @@ class SettingsTab(QWidget):
         layout.addStretch()
         scroll.setWidget(inner)
         outer.addWidget(scroll)
-
-    def _copy_api_key(self):
-        QApplication.clipboard().setText(self.api_key_field.text())
-        self.api_copy_feedback.setText("Copied to clipboard!")
-        QTimer.singleShot(2000, lambda: self.api_copy_feedback.setText(""))
 
     def _on_master_ip_changed(self):
         global FORCE_MASTER_IP
@@ -2925,6 +2871,16 @@ class NotificationManager:
     # Milestone thresholds in USD
     MILESTONES = [1, 5, 10, 25, 50, 100, 250, 500, 1000]
 
+    # Minimum seconds between repeated notifications of the same type
+    COOLDOWNS = {
+        'earnings': 30,
+        'job_complete': 5,
+        'job_failed': 5,
+        'milestone': 5,
+        'daily_summary': 3600,
+        'connection': 60,
+    }
+
     def __init__(self, tray_icon, config_fn=None):
         """
         Args:
@@ -2934,6 +2890,8 @@ class NotificationManager:
         self.tray = tray_icon
         self._config_fn = config_fn or (lambda: {})
         self._last_earnings = 0.0
+        self._last_connected = None  # Track connection state changes
+        self._last_notify_time = {}  # type -> timestamp for cooldown
         # Restore previously notified milestones from persistent config
         saved = load_config().get('notified_milestones', [])
         self._notified_milestones = set(saved) if isinstance(saved, list) else set()
@@ -2948,11 +2906,19 @@ class NotificationManager:
         return notifications.get(notif_type, defaults.get(notif_type, True))
 
     def notify(self, notif_type, message, duration_ms=5000):
-        """Show a toast notification."""
+        """Show a toast notification (with per-type cooldown to avoid spam)."""
         if not self._is_enabled(notif_type):
             return
         if not self.tray or not self.tray.isVisible():
             return
+
+        # Enforce cooldown — skip if same type was shown too recently
+        now = time.time()
+        cooldown = self.COOLDOWNS.get(notif_type, 10)
+        last = self._last_notify_time.get(notif_type, 0)
+        if now - last < cooldown:
+            return
+        self._last_notify_time[notif_type] = now
 
         type_info = self.TYPES.get(notif_type, {'title': 'Elysium', 'icon': QSystemTrayIcon.Information})
         self.tray.showMessage(
@@ -2995,7 +2961,10 @@ class NotificationManager:
         self.notify('daily_summary', f"Today: ${total_today:.4f} earned from {jobs_today} jobs.")
 
     def on_connection_change(self, connected):
-        """Notify on connection status changes."""
+        """Notify only when connection status actually changes."""
+        if connected == self._last_connected:
+            return  # No change — skip notification
+        self._last_connected = connected
         if connected:
             self.notify('connection', 'Connected to Elysium network.')
         else:
@@ -3452,8 +3421,7 @@ class ElysiumApp(QMainWindow):
         self._crash_count = crash_count
         max_retries = 3
 
-        if self.tray_icon.isVisible():
-            self.tray_icon.showMessage("Elysium", f"Node stopped: {reason}", QSystemTrayIcon.Warning, 5000)
+        self.notification_mgr.notify('connection', f'Node stopped: {reason}', 5000)
 
         if crash_count <= max_retries:
             delay = min(5 * crash_count, 15)  # 5s, 10s, 15s

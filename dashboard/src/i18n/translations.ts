@@ -34,8 +34,23 @@ interface TranslationStrings {
     }
     usage: {
         title: string; desc: string; gpuHours: string; used: string; resetsAt: string
-        perPeriod: string; allModels: string; extraUsage: string; extraUsageDesc: string
+        resetsIn: string; currentPeriod: string
+        extraUsage: string; extraUsageDesc: string
         currentSpend: string; limit: string; lastUpdated: string
+        monthlySpendingLimit: string; currentBalance: string
+        autoRechargeOff: string; autoRechargeOn: string
+        noLimitSet: string; ofLimit: string
+        hours: string; minutes: string
+        resetDate: string; spent: string
+        credits: string; creditsDesc: string; creditsDescFree: string
+        addCredits: string; noCardYet: string
+        creditsConsumed: string; creditsConsumedDesc: string; creditsSpent: string
+        included: string; payPerUse: string
+        gpuHoursExhausted: string
+        history: string; historyEmpty: string
+        historyCredit: string; historyDebit: string; historyRefund: string
+        date: string; amount: string; description: string
+        showMore: string
     }
     connectors: { title: string; desc: string; addHint: string; add: string }
     cloudAccounts: {
@@ -175,18 +190,48 @@ const pt: TranslationStrings = {
 
     // Usage Tab
     usage: {
-        title: 'Limites de uso do plano',
-        desc: 'Acompanhe o consumo de GPU do seu plano.',
+        title: 'Uso',
+        desc: 'Acompanhe o consumo de GPU e créditos do seu plano.',
         gpuHours: 'GPU Hours',
         used: 'usado',
         resetsAt: 'Reinicia em',
-        perPeriod: 'Uso por período',
-        allModels: 'Todos os modelos',
+        resetsIn: 'Reinicia em',
+        currentPeriod: 'Período atual',
         extraUsage: 'Uso extra',
-        extraUsageDesc: 'Ative o uso extra para continuar usando GPU se você atingir o limite.',
+        extraUsageDesc: 'Uso além das horas incluídas do plano.',
         currentSpend: 'Gasto atual',
         limit: 'Limite',
         lastUpdated: 'Última atualização',
+        monthlySpendingLimit: 'Limite de gastos mensal',
+        currentBalance: 'Saldo atual',
+        autoRechargeOff: 'Recarregamento automático desativado',
+        autoRechargeOn: 'Recarregamento automático ativado',
+        noLimitSet: 'Nenhum limite configurado',
+        ofLimit: 'do limite',
+        hours: 'h',
+        minutes: 'min',
+        resetDate: 'Reinicia em',
+        spent: 'gasto',
+        credits: 'Créditos',
+        creditsDesc: 'Após consumir as GPU hours do plano, créditos serão usados automaticamente.',
+        creditsDescFree: 'Adicione créditos para treinar modelos de IA. Cada hora de GPU é descontada do seu saldo.',
+        addCredits: 'Adicionar créditos',
+        noCardYet: 'Adicione um cartão para comprar créditos e treinar.',
+        creditsConsumed: 'Créditos consumidos',
+        creditsConsumedDesc: 'Horas de GPU além do plano foram descontadas dos seus créditos.',
+        creditsSpent: 'Créditos gastos',
+        included: 'incluídas',
+        payPerUse: 'Pague por uso',
+        gpuHoursExhausted: 'GPU hours esgotadas — usando créditos',
+        history: 'Extrato',
+        historyEmpty: 'Nenhuma transação ainda.',
+        historyCredit: 'Crédito',
+        historyDebit: 'Débito',
+        historyRefund: 'Reembolso',
+        date: 'Data',
+        amount: 'Valor',
+        description: 'Descrição',
+        showMore: 'Ver mais',
     },
 
     // Connectors Tab
@@ -355,18 +400,48 @@ const en: TranslationStrings = {
     },
 
     usage: {
-        title: 'Plan usage limits',
-        desc: 'Track your plan\'s GPU consumption.',
+        title: 'Usage',
+        desc: 'Track your GPU consumption and credits.',
         gpuHours: 'GPU Hours',
         used: 'used',
         resetsAt: 'Resets at',
-        perPeriod: 'Usage per period',
-        allModels: 'All models',
+        resetsIn: 'Resets in',
+        currentPeriod: 'Current period',
         extraUsage: 'Extra usage',
-        extraUsageDesc: 'Enable extra usage to keep using GPU if you reach your limit.',
+        extraUsageDesc: 'Usage beyond your plan\'s included hours.',
         currentSpend: 'Current spend',
         limit: 'Limit',
         lastUpdated: 'Last updated',
+        monthlySpendingLimit: 'Monthly spending limit',
+        currentBalance: 'Current balance',
+        autoRechargeOff: 'Auto-recharge disabled',
+        autoRechargeOn: 'Auto-recharge enabled',
+        noLimitSet: 'No limit set',
+        ofLimit: 'of limit',
+        hours: 'h',
+        minutes: 'min',
+        resetDate: 'Resets on',
+        spent: 'spent',
+        credits: 'Credits',
+        creditsDesc: 'After your plan\'s GPU hours run out, credits are used automatically.',
+        creditsDescFree: 'Add credits to train AI models. Each GPU hour is deducted from your balance.',
+        addCredits: 'Add credits',
+        noCardYet: 'Add a card to purchase credits and start training.',
+        creditsConsumed: 'Credits consumed',
+        creditsConsumedDesc: 'GPU hours beyond your plan were deducted from your credits.',
+        creditsSpent: 'Credits spent',
+        included: 'included',
+        payPerUse: 'Pay per use',
+        gpuHoursExhausted: 'GPU hours exhausted — using credits',
+        history: 'Transaction history',
+        historyEmpty: 'No transactions yet.',
+        historyCredit: 'Credit',
+        historyDebit: 'Debit',
+        historyRefund: 'Refund',
+        date: 'Date',
+        amount: 'Amount',
+        description: 'Description',
+        showMore: 'Show more',
     },
 
     connectors: {

@@ -86,17 +86,18 @@ async function downloadFile(path: string, fallbackName = 'download') {
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>(path),
-  post: <T>(path: string, body?: unknown) =>
-    request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
+  get: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
+  post: <T>(path: string, body?: unknown, signal?: AbortSignal) =>
+    request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined, signal }),
   put: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
   delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
-  upload: <T>(path: string, formData: FormData) =>
+  upload: <T>(path: string, formData: FormData, signal?: AbortSignal) =>
     request<T>(path, {
       method: 'POST',
       body: formData,
       headers: {},  // let browser set Content-Type for multipart
+      signal,
     }),
   download: downloadFile,
 }

@@ -1,0 +1,219 @@
+"""
+Inference Mesh Gateway Routes — OpenAI-compatible API for distributed inference.
+
+Provides:
+  POST /v1/chat/completions  — Mesh inference gateway (stream + non-stream)
+  GET  /v1/models            — List available models on the mesh
+  POST /api/inference/mesh/deploy   — Deploy a model to the mesh
+  GET  /api/inference/mesh/status   — Mesh topology and health
+  DELETE /api/inference/mesh/<model_id> — Undeploy a model
+"""
+
+import time
+import json
+import uuid
+from flask import request, jsonify, Response
+
+
+# ── Pricing Constants ────────────────────────────────────────────────
+
+INFERENCE_PRICING = {
+    "input": 5.0,           # $5.00 / 1M input tokens
+    "output": 8.0,          # $8.00 / 1M output tokens
+    "cached_input": 1.0,    # 80% discount for cache hits
+}
+
+
+def _calculate_cost(prompt_tokens, completion_tokens, cached=False):
+    """Calculate inference cost in dollars."""
+    input_rate = INFERENCE_PRICING["cached_input"] if cached else INFERENCE_PRICING["input"]
+    return (prompt_tokens * input_rate + completion_tokens * INFERENCE_PRICING["output"]) / 1_000_000
+
+
+def init_inference_mesh_routes(app, db, mesh, log_fn=None, deduct_fn=None, credit_worker_fn=None):
+    """
+    Register inference mesh routes on the Flask app.
+
+    :param app: Flask application
+    :param db: ElysiumDB instance
+    :param mesh: InferenceMesh instance
+    :param log_fn: Logging function
+    :param deduct_fn: Function(wallet_id, amount, model_id, db) -> bool to deduct user credits
+    :param credit_worker_fn: Function(worker_id, amount) to credit worker earnings
+    """
+    log = log_fn or (lambda msg, **kw: print(f"[MESH-API] {msg}", flush=True))
+
+    WORKER_POOL_FRACTION = 0.70
+
+    def _get_wallet_id():
+        """Extract wallet_id from X-API-Key header (uses same hash pattern as master)."""
+        import hashlib as _hl
+        api_key = request.headers.get("X-API-Key") or request.headers.get("Authorization", "").replace("Bearer ", "")
+        if not api_key:
+            return None
+        try:
+            if api_key.startswith("elk_"):
+                key_hash = _hl.sha256(api_key.encode()).hexdigest()
+                key_data = db.get_api_key_by_hash(key_hash)
+                if key_data:
+                    return key_data.get("wallet_id")
+        except Exception:
+            pass
+        return None
+
+    # ── POST /v1/chat/completions — Mesh Gateway ────────────────────
+
+    @app.route("/v1/chat/completions", methods=["POST"])
+    def mesh_chat_completions():
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({"error": "Authentication required. Provide X-API-Key header."}), 401
+
+        body = request.get_json(silent=True) or {}
+        messages = body.get("messages")
+        if not messages or not isinstance(messages, list):
+            return jsonify({"error": "'messages' is required and must be a list."}), 400
+
+        model_id = body.get("model", "")
+        stream = body.get("stream", False)
+
+        params = {}
+        for key in ("max_tokens", "temperature", "top_p", "repetition_penalty"):
+            if key in body:
+                params[key] = body[key]
+
+        # Route to mesh
+        if stream:
+            result, worker_id, _ = mesh.proxy_request(model_id, messages, params, stream=True)
+
+            if isinstance(result, dict) and "error" in result:
+                return jsonify(result), 503
+
+            # Wrap the stream to capture usage for billing
+            def billing_stream():
+                total_completion_tokens = 0
+                total_prompt_tokens = 0
+                for chunk_line in result:
+                    yield chunk_line
+                    # Try to parse final chunk for usage
+                    if chunk_line.startswith("data: {"):
+                        try:
+                            data = json.loads(chunk_line[6:])
+                            usage = data.get("usage")
+                            if usage:
+                                total_prompt_tokens = usage.get("prompt_tokens", 0)
+                                total_completion_tokens = usage.get("completion_tokens", 0)
+                        except (json.JSONDecodeError, ValueError):
+                            pass
+
+                # Bill after stream completes
+                if total_prompt_tokens or total_completion_tokens:
+                    cost = _calculate_cost(total_prompt_tokens, total_completion_tokens)
+                    if deduct_fn and cost > 0:
+                        deduct_fn(wallet_id, cost, model_id, db)
+                    if credit_worker_fn and worker_id and cost > 0:
+                        credit_worker_fn(worker_id, cost * WORKER_POOL_FRACTION)
+                    db.record_inference_usage(
+                        wallet_id=wallet_id, model_id=model_id,
+                        prompt_tokens=total_prompt_tokens,
+                        completion_tokens=total_completion_tokens,
+                        cost=cost, worker_id=worker_id, latency_ms=0,
+                    )
+
+            return Response(billing_stream(), mimetype="text/event-stream",
+                            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+        else:
+            result, worker_id, latency_ms = mesh.proxy_request(model_id, messages, params, stream=False)
+
+            if "error" in result:
+                return jsonify(result), 503
+
+            # Bill for non-streaming
+            usage = result.get("usage", {})
+            prompt_tokens = usage.get("prompt_tokens", 0)
+            completion_tokens = usage.get("completion_tokens", 0)
+            cost = _calculate_cost(prompt_tokens, completion_tokens)
+
+            if deduct_fn and cost > 0:
+                deduct_fn(wallet_id, cost, model_id, db)
+            if credit_worker_fn and worker_id and cost > 0:
+                credit_worker_fn(worker_id, cost * WORKER_POOL_FRACTION)
+
+            db.record_inference_usage(
+                wallet_id=wallet_id, model_id=model_id,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost=cost, worker_id=worker_id, latency_ms=latency_ms,
+            )
+
+            return jsonify(result)
+
+    # ── GET /v1/models — List Mesh Models ────────────────────────────
+
+    @app.route("/v1/models", methods=["GET"])
+    def mesh_list_models():
+        models = mesh.get_available_models()
+        return jsonify({
+            "object": "list",
+            "data": models,
+        })
+
+    # ── POST /api/inference/mesh/deploy — Deploy Model ───────────────
+
+    @app.route("/api/inference/mesh/deploy", methods=["POST"])
+    def mesh_deploy_model():
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({"error": "Authentication required."}), 401
+
+        body = request.get_json(silent=True) or {}
+        model_id = body.get("model_id")
+        model_path = body.get("model_path")
+        if not model_id or not model_path:
+            return jsonify({"error": "'model_id' and 'model_path' are required."}), 400
+
+        target_workers = body.get("target_workers")  # optional list
+
+        result = mesh.deploy_model(
+            model_id=model_id,
+            model_path=model_path,
+            owner_wallet_id=wallet_id,
+            target_workers=target_workers,
+        )
+
+        if "error" in result:
+            return jsonify(result), 400
+
+        log(f"Model '{model_id}' deployed by {wallet_id[:8]}")
+        return jsonify(result)
+
+    # ── GET /api/inference/mesh/status — Mesh Status ─────────────────
+
+    @app.route("/api/inference/mesh/status", methods=["GET"])
+    def mesh_status():
+        status = mesh.get_mesh_status()
+
+        # Add usage stats
+        try:
+            since_24h = time.time() - 86400
+            usage = db.get_inference_usage_stats(since=since_24h)
+            status["usage_24h"] = dict(usage) if usage else {}
+        except Exception:
+            status["usage_24h"] = {}
+
+        return jsonify(status)
+
+    # ── DELETE /api/inference/mesh/<model_id> — Undeploy ─────────────
+
+    @app.route("/api/inference/mesh/<model_id>", methods=["DELETE"])
+    def mesh_undeploy_model(model_id):
+        wallet_id = _get_wallet_id()
+        if not wallet_id:
+            return jsonify({"error": "Authentication required."}), 401
+
+        result = mesh.undeploy_model(model_id)
+        log(f"Model '{model_id}' undeployed by {wallet_id[:8]}")
+        return jsonify(result)
+
+    log("Inference mesh gateway routes registered")

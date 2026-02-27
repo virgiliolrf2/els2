@@ -231,6 +231,10 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
         job_id = d.get('job_id', '')
         model_name = d.get('model', d.get('model_name', ''))
 
+        # Auto-detect job_id in model field (API_ or CLIENT_ prefix)
+        if not job_id and model_name and (model_name.startswith('API_') or model_name.startswith('CLIENT_')):
+            job_id = model_name
+
         if job_id:
             job = db.get_client_job(job_id)
             if not job:
@@ -240,6 +244,12 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
             output_path = job.get('output_path')
             if output_path and os.path.exists(output_path):
                 return output_path, None
+            # Fallback: construct path from STORAGE_DIR
+            from pathlib import Path
+            storage_dir = Path(app.config.get('STORAGE_DIR', str(Path.home() / '.elysium_storage')))
+            fallback_path = storage_dir / "jobs" / job_id / "output"
+            if fallback_path.exists():
+                return str(fallback_path), None
             return None, "Model output not found on disk"
 
         # Try to find by model name in registry
@@ -266,6 +276,10 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
                 if os.path.exists(candidate):
                     return candidate, None
 
+        # Last-last resort: treat model_name as HuggingFace model ID (will be downloaded)
+        if model_name and '/' in model_name:
+            return model_name, None
+
         return None, "Provide a valid job_id or model name"
 
     @app.route('/api/inference', methods=['POST'])
@@ -291,23 +305,67 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
                 if cache_key not in _inference_cache:
                     from transformers import AutoModelForCausalLM, AutoTokenizer
                     log_master(f"Loading model from {output_path} for inference...")
-                    tokenizer = AutoTokenizer.from_pretrained(output_path)
-                    model = AutoModelForCausalLM.from_pretrained(
-                        output_path,
-                        torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
-                        device_map="auto" if torch.cuda.is_available() else None,
-                    )
+
+                    # Detect LoRA adapter (has adapter_config.json)
+                    adapter_config_path = os.path.join(output_path, 'adapter_config.json')
+                    if os.path.exists(adapter_config_path):
+                        import json as _json
+                        with open(adapter_config_path) as _f:
+                            adapter_cfg = _json.load(_f)
+                        base_model_id = adapter_cfg.get('base_model_name_or_path', '')
+                        log_master(f"LoRA adapter detected, loading base: {base_model_id}")
+                        tokenizer = AutoTokenizer.from_pretrained(base_model_id)
+                        base_model = AutoModelForCausalLM.from_pretrained(
+                            base_model_id,
+                            torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+                            device_map="auto" if torch.cuda.is_available() else None,
+                        )
+                        from peft import PeftModel
+                        model = PeftModel.from_pretrained(base_model, output_path)
+                        model.eval()
+                    else:
+                        tokenizer = AutoTokenizer.from_pretrained(output_path)
+                        model = AutoModelForCausalLM.from_pretrained(
+                            output_path,
+                            torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+                            device_map="auto" if torch.cuda.is_available() else None,
+                        )
                     _inference_cache[cache_key] = (tokenizer, model)
                 tokenizer, model = _inference_cache[cache_key]
 
-            # Build prompt with optional system prompt
-            full_prompt = prompt
+            # Build prompt using the model's chat template if available
+            if tokenizer.pad_token is None:
+                tokenizer.pad_token = tokenizer.eos_token
+
+            messages = []
             if system_prompt:
-                full_prompt = f"System: {system_prompt}\n\nUser: {prompt}\nAssistant:"
+                messages.append({"role": "system", "content": system_prompt})
+            messages.append({"role": "user", "content": prompt})
+
+            if hasattr(tokenizer, 'apply_chat_template') and tokenizer.chat_template:
+                full_prompt = tokenizer.apply_chat_template(
+                    messages, tokenize=False, add_generation_prompt=True
+                )
+            else:
+                # Fallback for models without chat template
+                if system_prompt:
+                    full_prompt = f"System: {system_prompt}\n\nUser: {prompt}\nAssistant:"
+                else:
+                    full_prompt = f"User: {prompt}\nAssistant:"
 
             inputs = tokenizer(full_prompt, return_tensors="pt", truncation=True, max_length=2048)
             if torch.cuda.is_available():
                 inputs = {k: v.cuda() for k, v in inputs.items()}
+
+            # Build stop token IDs to prevent hallucinated multi-turn output
+            stop_token_ids = set()
+            if tokenizer.eos_token_id is not None:
+                stop_token_ids.add(tokenizer.eos_token_id)
+            for tok_str in ["</s>", "<|endoftext|>", "<|end|>"]:
+                tok_id = tokenizer.convert_tokens_to_ids(tok_str)
+                if tok_id != tokenizer.unk_token_id:
+                    stop_token_ids.add(tok_id)
+            eos_ids = list(stop_token_ids) if stop_token_ids else None
 
             with torch.no_grad():
                 outputs = model.generate(
@@ -316,9 +374,17 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
                     do_sample=True,
                     temperature=max(d.get('temperature', 0.7), 0.01),
                     top_p=d.get('top_p', 0.9),
+                    repetition_penalty=d.get('repetition_penalty', 1.15),
+                    eos_token_id=eos_ids,
+                    pad_token_id=tokenizer.pad_token_id,
                 )
 
             generated = tokenizer.decode(outputs[0][inputs['input_ids'].shape[1]:], skip_special_tokens=True)
+            # Trim hallucinated turns (model generating "User:" after its response)
+            for stop_marker in ["\nUser:", "\nuser:", "\nHuman:", "\n<|user|>"]:
+                idx = generated.find(stop_marker)
+                if idx > 0:
+                    generated = generated[:idx]
 
             return jsonify({
                 "response": generated.strip(),

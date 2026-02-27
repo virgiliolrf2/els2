@@ -9,8 +9,10 @@ from . import models
 from . import rl
 from . import audio
 from . import classification
+from . import bitnet
+from . import cpu_training
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 __all__ = [
     "llm",           # LLM fine-tuning (Llama, Mistral, etc.)
     "vision",        # VLM fine-tuning (LLaVA, CLIP, etc.)
@@ -19,6 +21,8 @@ __all__ = [
     "models",        # Model registry and auto-detection
     "rl",            # Reinforcement Learning (DPO, PPO, ORPO)
     "audio",         # Audio models (Whisper, TTS)
-    "classification" # Text classification & NER
+    "classification", # Text classification & NER
+    "bitnet",        # BitNet 1.58-bit training
+    "cpu_training",  # CPU-optimized training
 ]
 

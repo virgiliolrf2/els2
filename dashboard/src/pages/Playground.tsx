@@ -1,5 +1,5 @@
-import { useState, useRef, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
     MessageSquare, Code2, Eye, Mic, Tag, Send, Sparkles, ArrowLeft,
@@ -11,19 +11,21 @@ import Card from '@/components/ui/Card'
 import Button from '@/components/ui/Button'
 import Slider from '@/components/ui/Slider'
 import Spinner from '@/components/ui/Spinner'
-import { runTextInference, runVisionInference, runAudioInference, runClassifyInference } from '@/api/inference'
+import { runTextInference, runVisionInference, runAudioInference, runClassifyInference, runStreamingInference } from '@/api/inference'
 import type { InferenceParams, InferenceResponse } from '@/api/inference'
+import { useJobs } from '@/api/jobs'
+import { useRegistryModels } from '@/api/registry'
 
 /* ── Types ── */
 
 type StudioType = 'llm' | 'code' | 'vision' | 'audio' | 'classification'
 
-const STUDIOS: { key: StudioType; label: string; icon: React.ElementType; color: string; gradient: string; desc: string }[] = [
-    { key: 'llm', label: 'Chat', icon: MessageSquare, color: 'text-emerald-500', gradient: 'from-emerald-500 to-teal-500', desc: 'Conversational AI — chat with your LLM' },
-    { key: 'code', label: 'Code', icon: Code2, color: 'text-blue-500', gradient: 'from-blue-500 to-indigo-500', desc: 'Code generation, completion & explanation' },
-    { key: 'vision', label: 'Vision', icon: Eye, color: 'text-purple-500', gradient: 'from-purple-500 to-pink-500', desc: 'Upload an image — your model analyzes it' },
-    { key: 'audio', label: 'Audio', icon: Mic, color: 'text-amber-500', gradient: 'from-amber-500 to-orange-500', desc: 'Upload audio and get it transcribed' },
-    { key: 'classification', label: 'Classify', icon: Tag, color: 'text-rose-500', gradient: 'from-rose-500 to-red-500', desc: 'Text classification with confidence scores' },
+const STUDIOS: { key: StudioType; label: string; icon: React.ElementType; color: string; gradient: string; banner: string; desc: string }[] = [
+    { key: 'llm', label: 'Chat', icon: MessageSquare, color: 'text-emerald-500', gradient: 'from-emerald-500 to-teal-500', banner: 'bg-emerald-50 dark:bg-emerald-900/20', desc: 'Conversational AI — chat with your LLM' },
+    { key: 'code', label: 'Code', icon: Code2, color: 'text-blue-500', gradient: 'from-blue-500 to-indigo-500', banner: 'bg-blue-50 dark:bg-blue-900/20', desc: 'Code generation, completion & explanation' },
+    { key: 'vision', label: 'Vision', icon: Eye, color: 'text-purple-500', gradient: 'from-purple-500 to-pink-500', banner: 'bg-purple-50 dark:bg-purple-900/20', desc: 'Upload an image — your model analyzes it' },
+    { key: 'audio', label: 'Audio', icon: Mic, color: 'text-amber-500', gradient: 'from-amber-500 to-orange-500', banner: 'bg-amber-50 dark:bg-amber-900/20', desc: 'Upload audio and get it transcribed' },
+    { key: 'classification', label: 'Classify', icon: Tag, color: 'text-rose-500', gradient: 'from-rose-500 to-red-500', banner: 'bg-rose-50 dark:bg-rose-900/20', desc: 'Text classification with confidence scores' },
 ]
 
 interface ChatMessage {
@@ -47,7 +49,7 @@ function copyToClipboard(text: string) {
 function ParametersSidebar({ params, onChange }: { params: InferenceParams; onChange: (p: InferenceParams) => void }) {
     return (
         <Card padding="md">
-            <h3 className="text-sm font-semibold text-gray-700 mb-4 flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-4 flex items-center gap-2">
                 <Settings2 className="w-4 h-4 text-brand-500" />
                 Parameters
             </h3>
@@ -73,24 +75,114 @@ function ParametersSidebar({ params, onChange }: { params: InferenceParams; onCh
                     min={1} max={4096} step={1}
                     hint="Maximum tokens to generate"
                 />
+                <Slider
+                    label="Repetition Penalty"
+                    value={params.repetition_penalty ?? 1.15}
+                    onChange={(v) => onChange({ ...params, repetition_penalty: v })}
+                    min={1} max={2} step={0.05}
+                    hint="Higher = less repetitive"
+                />
             </div>
         </Card>
     )
 }
 
+interface ModelOption {
+    id: string
+    label: string
+    sublabel: string
+    type: 'job' | 'registry'
+}
+
 function ModelInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+    const { data: jobs } = useJobs()
+    const { data: registryModels } = useRegistryModels()
+    const [open, setOpen] = useState(false)
+    const [filter, setFilter] = useState('')
+    const wrapperRef = useRef<HTMLDivElement>(null)
+
+    const options = useMemo<ModelOption[]>(() => {
+        const opts: ModelOption[] = []
+        if (jobs) {
+            for (const j of jobs) {
+                if (j.status === 'COMPLETED') {
+                    opts.push({
+                        id: j.job_id,
+                        label: j.job_id,
+                        sublabel: `${j.model} · ${j.training_method || 'fine-tune'}`,
+                        type: 'job',
+                    })
+                }
+            }
+        }
+        if (registryModels) {
+            for (const m of registryModels) {
+                opts.push({
+                    id: m.job_id || m.name,
+                    label: m.name,
+                    sublabel: `v${m.version} · ${m.stage}`,
+                    type: 'registry',
+                })
+            }
+        }
+        return opts
+    }, [jobs, registryModels])
+
+    const filtered = useMemo(() => {
+        if (!filter) return options
+        const q = filter.toLowerCase()
+        return options.filter((o) => o.label.toLowerCase().includes(q) || o.sublabel.toLowerCase().includes(q))
+    }, [options, filter])
+
+    useEffect(() => {
+        function handleClickOutside(e: MouseEvent) {
+            if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) setOpen(false)
+        }
+        document.addEventListener('mousedown', handleClickOutside)
+        return () => document.removeEventListener('mousedown', handleClickOutside)
+    }, [])
+
     return (
-        <div className="flex items-center gap-2">
+        <div ref={wrapperRef} className="relative flex items-center gap-2">
             <div className="relative flex-1">
-                <Bot className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                <Bot className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500" />
                 <input
                     type="text"
                     value={value}
-                    onChange={(e) => onChange(e.target.value)}
-                    placeholder="Model name (e.g. my-chatbot-v1)"
-                    className="w-full pl-10 pr-4 py-2.5 bg-gray-50 rounded-xl border border-gray-200 text-sm font-mono placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
+                    onChange={(e) => { onChange(e.target.value); setFilter(e.target.value); setOpen(true) }}
+                    onFocus={() => setOpen(true)}
+                    placeholder="Model name or Job ID — type to search"
+                    className="w-full pl-10 pr-4 py-2.5 bg-gray-50 dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-mono text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
                 />
             </div>
+
+            <AnimatePresence>
+                {open && filtered.length > 0 && (
+                    <motion.div
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        className="absolute top-full left-0 right-0 mt-1 z-50 max-h-60 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl"
+                    >
+                        {filtered.map((opt) => (
+                            <button
+                                key={`${opt.type}-${opt.id}`}
+                                type="button"
+                                onClick={() => { onChange(opt.id); setOpen(false) }}
+                                className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors border-b border-gray-100 dark:border-gray-700 last:border-0"
+                            >
+                                <div className="flex items-center gap-2">
+                                    <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${opt.type === 'job' ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400' : 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400'}`}>
+                                        {opt.type === 'job' ? 'Job' : 'Model'}
+                                    </span>
+                                    <span className="text-sm font-mono text-gray-900 dark:text-gray-100 truncate">{opt.label}</span>
+                                </div>
+                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 ml-[52px]">{opt.sublabel}</p>
+                            </button>
+                        ))}
+                    </motion.div>
+                )}
+            </AnimatePresence>
         </div>
     )
 }
@@ -103,10 +195,18 @@ function LLMStudio({ model, params }: { model: string; params: InferenceParams }
     const [systemPrompt, setSystemPrompt] = useState('')
     const [showSystem, setShowSystem] = useState(false)
     const [loading, setLoading] = useState(false)
+    const [streamEnabled, setStreamEnabled] = useState(false)
     const scrollRef = useRef<HTMLDivElement>(null)
+    const abortRef = useRef<AbortController | null>(null)
 
     const scrollToBottom = () => {
         setTimeout(() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' }), 100)
+    }
+
+    const handleCancel = () => {
+        abortRef.current?.abort()
+        abortRef.current = null
+        setLoading(false)
     }
 
     const handleSend = async () => {
@@ -117,20 +217,51 @@ function LLMStudio({ model, params }: { model: string; params: InferenceParams }
         setLoading(true)
         scrollToBottom()
 
+        abortRef.current = new AbortController()
         try {
-            const fullPrompt = messages.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n') + `\nUser: ${userMsg.content}\nAssistant:`
-            const res = await runTextInference({
-                model,
-                prompt: fullPrompt,
-                system_prompt: systemPrompt || undefined,
-                ...params,
-            })
-            const assistantMsg: ChatMessage = { role: 'assistant', content: getResponseText(res), timestamp: Date.now() }
-            setMessages((prev) => [...prev, assistantMsg])
+            if (streamEnabled) {
+                // Streaming mode — use mesh gateway
+                const apiMessages = [
+                    ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+                    ...messages.map((m) => ({ role: m.role, content: m.content })),
+                    { role: 'user', content: userMsg.content },
+                ]
+                const placeholderMsg: ChatMessage = { role: 'assistant', content: '', timestamp: Date.now() }
+                setMessages((prev) => [...prev, placeholderMsg])
+
+                await runStreamingInference(
+                    { model, messages: apiMessages, stream: true, ...params },
+                    (token) => {
+                        setMessages((prev) => {
+                            const updated = [...prev]
+                            const last = updated[updated.length - 1]
+                            if (last && last.role === 'assistant') {
+                                updated[updated.length - 1] = { ...last, content: last.content + token }
+                            }
+                            return updated
+                        })
+                        scrollToBottom()
+                    },
+                    abortRef.current!.signal,
+                )
+            } else {
+                // Non-streaming mode — original path
+                const fullPrompt = messages.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n') + `\nUser: ${userMsg.content}\nAssistant:`
+                const res = await runTextInference({
+                    model,
+                    prompt: fullPrompt,
+                    system_prompt: systemPrompt || undefined,
+                    ...params,
+                }, abortRef.current.signal)
+                const assistantMsg: ChatMessage = { role: 'assistant', content: getResponseText(res), timestamp: Date.now() }
+                setMessages((prev) => [...prev, assistantMsg])
+            }
         } catch (err) {
-            const errMsg: ChatMessage = { role: 'assistant', content: `⚠️ Error: ${err instanceof Error ? err.message : 'Inference failed'}`, timestamp: Date.now() }
+            if (err instanceof DOMException && err.name === 'AbortError') return
+            const errMsg: ChatMessage = { role: 'assistant', content: `Error: ${err instanceof Error ? err.message : 'Inference failed'}`, timestamp: Date.now() }
             setMessages((prev) => [...prev, errMsg])
         } finally {
+            abortRef.current = null
             setLoading(false)
             scrollToBottom()
         }
@@ -140,13 +271,24 @@ function LLMStudio({ model, params }: { model: string; params: InferenceParams }
         <div className="flex flex-col h-full">
             {/* System prompt toggle */}
             <div className="mb-3">
-                <button
-                    onClick={() => setShowSystem(!showSystem)}
-                    className="text-xs text-gray-500 hover:text-gray-700 flex items-center gap-1 transition-colors"
-                >
-                    <Settings2 className="w-3 h-3" />
-                    {showSystem ? 'Hide' : 'Show'} System Prompt
-                </button>
+                <div className="flex items-center gap-4">
+                    <button
+                        onClick={() => setShowSystem(!showSystem)}
+                        className="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 flex items-center gap-1 transition-colors"
+                    >
+                        <Settings2 className="w-3 h-3" />
+                        {showSystem ? 'Hide' : 'Show'} System Prompt
+                    </button>
+                    <label className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1.5 cursor-pointer select-none">
+                        <input
+                            type="checkbox"
+                            checked={streamEnabled}
+                            onChange={(e) => setStreamEnabled(e.target.checked)}
+                            className="w-3 h-3 rounded border-gray-300 dark:border-gray-600 text-brand-500 focus:ring-brand-500"
+                        />
+                        Stream tokens
+                    </label>
+                </div>
                 <AnimatePresence>
                     {showSystem && (
                         <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}>
@@ -155,7 +297,7 @@ function LLMStudio({ model, params }: { model: string; params: InferenceParams }
                                 onChange={(e) => setSystemPrompt(e.target.value)}
                                 placeholder="You are a helpful assistant..."
                                 rows={2}
-                                className="w-full mt-2 px-3 py-2 text-xs font-mono bg-gray-50 border border-gray-200 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-brand-500"
+                                className="w-full mt-2 px-3 py-2 text-xs font-mono bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-900 dark:text-gray-100 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-brand-500"
                             />
                         </motion.div>
                     )}
@@ -163,9 +305,9 @@ function LLMStudio({ model, params }: { model: string; params: InferenceParams }
             </div>
 
             {/* Chat area */}
-            <div ref={scrollRef} className="flex-1 overflow-y-auto space-y-3 min-h-[350px] max-h-[500px] p-4 bg-gradient-to-b from-gray-50/50 to-white rounded-xl border border-gray-100">
+            <div ref={scrollRef} className="flex-1 overflow-y-auto space-y-3 min-h-[350px] max-h-[500px] p-4 bg-gradient-to-b from-gray-50/50 to-white dark:from-gray-800/50 dark:to-gray-900 rounded-xl border border-gray-100 dark:border-gray-700">
                 {messages.length === 0 && !loading && (
-                    <div className="flex flex-col items-center justify-center h-full text-gray-400 py-16">
+                    <div className="flex flex-col items-center justify-center h-full text-gray-400 dark:text-gray-500 py-16">
                         <MessageSquare className="w-10 h-10 mb-3 opacity-30" />
                         <p className="text-sm font-medium">Start a conversation</p>
                         <p className="text-xs mt-1">Type a message below to chat with your model</p>
@@ -186,36 +328,39 @@ function LLMStudio({ model, params }: { model: string; params: InferenceParams }
                         )}
                         <div className={`group relative max-w-[75%] px-4 py-3 rounded-2xl text-sm leading-relaxed ${msg.role === 'user'
                             ? 'bg-brand-gradient text-white rounded-br-md'
-                            : 'bg-white border border-gray-200 text-gray-800 rounded-bl-md shadow-sm'
+                            : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-gray-200 rounded-bl-md shadow-sm'
                             }`}>
                             <p className="whitespace-pre-wrap">{msg.content}</p>
                             <button
                                 onClick={() => copyToClipboard(msg.content)}
-                                className="absolute -top-2 -right-2 opacity-0 group-hover:opacity-100 transition-opacity w-6 h-6 bg-white border border-gray-200 rounded-full flex items-center justify-center shadow-sm"
+                                className="absolute -top-2 -right-2 opacity-0 group-hover:opacity-100 transition-opacity w-6 h-6 bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-full flex items-center justify-center shadow-sm"
                             >
                                 <Copy className="w-3 h-3 text-gray-500" />
                             </button>
                         </div>
                         {msg.role === 'user' && (
-                            <div className="w-7 h-7 rounded-full bg-gray-200 flex items-center justify-center flex-shrink-0 mt-1">
-                                <User className="w-4 h-4 text-gray-600" />
+                            <div className="w-7 h-7 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center flex-shrink-0 mt-1">
+                                <User className="w-4 h-4 text-gray-600 dark:text-gray-300" />
                             </div>
                         )}
                     </motion.div>
                 ))}
 
                 {loading && (
-                    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex gap-3">
+                    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex gap-3 items-start">
                         <div className="w-7 h-7 rounded-full bg-gradient-to-br from-emerald-500 to-teal-500 flex items-center justify-center flex-shrink-0">
                             <Bot className="w-4 h-4 text-white" />
                         </div>
-                        <div className="px-4 py-3 bg-white border border-gray-200 rounded-2xl rounded-bl-md shadow-sm">
+                        <div className="px-4 py-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl rounded-bl-md shadow-sm">
                             <div className="flex gap-1.5">
-                                <div className="w-2 h-2 bg-gray-300 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                                <div className="w-2 h-2 bg-gray-300 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                                <div className="w-2 h-2 bg-gray-300 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+                                <div className="w-2 h-2 bg-gray-300 dark:bg-gray-600 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+                                <div className="w-2 h-2 bg-gray-300 dark:bg-gray-600 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
+                                <div className="w-2 h-2 bg-gray-300 dark:bg-gray-600 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
                             </div>
                         </div>
+                        <button onClick={handleCancel} className="mt-1 p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors" title="Cancel">
+                            <X className="w-4 h-4" />
+                        </button>
                     </motion.div>
                 )}
             </div>
@@ -224,7 +369,7 @@ function LLMStudio({ model, params }: { model: string; params: InferenceParams }
             <div className="flex gap-2 mt-3">
                 <button
                     onClick={() => { setMessages([]); setInput('') }}
-                    className="p-2.5 rounded-xl text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+                    className="p-2.5 rounded-xl text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
                     title="Clear chat"
                 >
                     <Trash2 className="w-4 h-4" />
@@ -235,7 +380,7 @@ function LLMStudio({ model, params }: { model: string; params: InferenceParams }
                         onChange={(e) => setInput(e.target.value)}
                         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() } }}
                         placeholder="Type your message..."
-                        className="w-full px-4 py-2.5 pr-12 bg-white rounded-xl border border-gray-200 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
+                        className="w-full px-4 py-2.5 pr-12 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
                     />
                     <button
                         onClick={handleSend}
@@ -260,6 +405,9 @@ function CodeStudio({ model, params }: { model: string; params: InferenceParams 
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [copied, setCopied] = useState(false)
+    const abortRef = useRef<AbortController | null>(null)
+
+    const handleCancel = () => { abortRef.current?.abort(); abortRef.current = null; setLoading(false) }
 
     const LANGUAGES = ['python', 'javascript', 'typescript', 'java', 'cpp', 'rust', 'go', 'html', 'sql']
     const MODES = [
@@ -271,6 +419,7 @@ function CodeStudio({ model, params }: { model: string; params: InferenceParams 
     const handleRun = async () => {
         if (!code.trim() || loading) return
         setLoading(true); setError(null); setResult(null)
+        abortRef.current = new AbortController()
 
         const prompts: Record<string, string> = {
             generate: `Generate ${language} code for the following request:\n${code}\n\nCode:`,
@@ -279,11 +428,13 @@ function CodeStudio({ model, params }: { model: string; params: InferenceParams 
         }
 
         try {
-            const res = await runTextInference({ model, prompt: prompts[mode], ...params })
+            const res = await runTextInference({ model, prompt: prompts[mode], ...params }, abortRef.current.signal)
             setResult(getResponseText(res))
         } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') return
             setError(err instanceof Error ? err.message : 'Code inference failed')
         } finally {
+            abortRef.current = null
             setLoading(false)
         }
     }
@@ -296,12 +447,12 @@ function CodeStudio({ model, params }: { model: string; params: InferenceParams 
         <div className="space-y-4">
             {/* Mode + Language */}
             <div className="flex flex-wrap items-center gap-3">
-                <div className="flex bg-gray-100 rounded-xl p-1 gap-0.5">
+                <div className="flex bg-gray-100 dark:bg-gray-800 rounded-xl p-1 gap-0.5">
                     {MODES.map((m) => (
                         <button
                             key={m.key}
                             onClick={() => setMode(m.key)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${mode === m.key ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${mode === m.key ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}
                         >
                             {m.label}
                         </button>
@@ -310,7 +461,7 @@ function CodeStudio({ model, params }: { model: string; params: InferenceParams 
                 <select
                     value={language}
                     onChange={(e) => setLanguage(e.target.value)}
-                    className="px-3 py-1.5 rounded-lg bg-gray-100 text-xs font-medium text-gray-700 border-0 focus:ring-2 focus:ring-brand-500"
+                    className="px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 text-xs font-medium text-gray-700 dark:text-gray-300 border-0 focus:ring-2 focus:ring-brand-500"
                 >
                     {LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
                 </select>
@@ -326,24 +477,31 @@ function CodeStudio({ model, params }: { model: string; params: InferenceParams 
                     className="w-full px-4 py-3 bg-gray-900 text-green-400 rounded-xl text-sm font-mono placeholder:text-gray-600 resize-none focus:outline-none focus:ring-2 focus:ring-brand-500 leading-relaxed"
                     onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); handleRun() } }}
                 />
-                <span className="absolute top-2 right-3 text-[10px] font-mono text-gray-600">{language}</span>
+                <span className="absolute top-2 right-3 text-[10px] font-mono text-gray-500 dark:text-gray-400">{language}</span>
             </div>
 
             {/* Run button */}
             <div className="flex items-center justify-between">
-                <p className="text-xs text-gray-400">Ctrl+Enter to run</p>
-                <Button icon={<Sparkles className="w-4 h-4" />} onClick={handleRun} loading={loading} disabled={!code.trim()}>
-                    {MODES.find((m) => m.key === mode)?.label}
-                </Button>
+                <p className="text-xs text-gray-400 dark:text-gray-500">Ctrl+Enter to run</p>
+                <div className="flex items-center gap-2">
+                    {loading && (
+                        <Button variant="ghost" onClick={handleCancel}>
+                            Cancel
+                        </Button>
+                    )}
+                    <Button icon={<Sparkles className="w-4 h-4" />} onClick={handleRun} loading={loading} disabled={!code.trim()}>
+                        {MODES.find((m) => m.key === mode)?.label}
+                    </Button>
+                </div>
             </div>
 
             {/* Output */}
             {(result || error || loading) && (
                 <div className="relative">
                     <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-medium text-gray-500">Output</span>
+                        <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Output</span>
                         {result && (
-                            <button onClick={handleCopy} className="text-xs text-gray-400 hover:text-gray-700 flex items-center gap-1 transition-colors">
+                            <button onClick={handleCopy} className="text-xs text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 flex items-center gap-1 transition-colors">
                                 {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                                 {copied ? 'Copied!' : 'Copy'}
                             </button>
@@ -379,6 +537,9 @@ function VisionStudio({ model, params }: { model: string; params: InferenceParam
     const [error, setError] = useState<string | null>(null)
     const [dragOver, setDragOver] = useState(false)
     const fileRef = useRef<HTMLInputElement>(null)
+    const abortRef = useRef<AbortController | null>(null)
+
+    const handleCancel = () => { abortRef.current?.abort(); abortRef.current = null; setLoading(false) }
 
     const handleFile = useCallback((file: File) => {
         if (!file.type.startsWith('image/')) return
@@ -398,12 +559,15 @@ function VisionStudio({ model, params }: { model: string; params: InferenceParam
     const handleAnalyze = async () => {
         if (!image || loading) return
         setLoading(true); setError(null); setResult(null)
+        abortRef.current = new AbortController()
         try {
-            const res = await runVisionInference(model, image, prompt || 'Describe this image in detail', params)
+            const res = await runVisionInference(model, image, prompt || 'Describe this image in detail', params, abortRef.current.signal)
             setResult(getResponseText(res))
         } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') return
             setError(err instanceof Error ? err.message : 'Vision inference failed')
         } finally {
+            abortRef.current = null
             setLoading(false)
         }
     }
@@ -422,23 +586,23 @@ function VisionStudio({ model, params }: { model: string; params: InferenceParam
                     className={`
             relative flex flex-col items-center justify-center gap-4 py-16 rounded-2xl border-2 border-dashed cursor-pointer transition-all duration-200
             ${dragOver
-                            ? 'border-purple-400 bg-purple-50 scale-[1.01]'
-                            : 'border-gray-200 bg-gray-50/60 hover:border-purple-300 hover:bg-purple-50/40'
+                            ? 'border-purple-400 bg-purple-50 dark:bg-purple-900/20 scale-[1.01]'
+                            : 'border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-800/60 hover:border-purple-300 hover:bg-purple-50/40 dark:hover:bg-purple-900/10'
                         }
           `}
                 >
-                    <div className={`w-16 h-16 rounded-2xl flex items-center justify-center transition-colors ${dragOver ? 'bg-purple-100' : 'bg-gray-100'}`}>
-                        <ImageIcon className={`w-8 h-8 ${dragOver ? 'text-purple-500' : 'text-gray-400'}`} />
+                    <div className={`w-16 h-16 rounded-2xl flex items-center justify-center transition-colors ${dragOver ? 'bg-purple-100 dark:bg-purple-900/30' : 'bg-gray-100 dark:bg-gray-700'}`}>
+                        <ImageIcon className={`w-8 h-8 ${dragOver ? 'text-purple-500' : 'text-gray-400 dark:text-gray-500'}`} />
                     </div>
                     <div className="text-center">
-                        <p className="text-sm font-medium text-gray-700">Drop an image here or <span className="text-purple-600">browse</span></p>
-                        <p className="text-xs text-gray-400 mt-1">Supports PNG, JPG, WEBP • Max 10MB</p>
+                        <p className="text-sm font-medium text-gray-700 dark:text-gray-300">Drop an image here or <span className="text-purple-600 dark:text-purple-400">browse</span></p>
+                        <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">Supports PNG, JPG, WEBP • Max 10MB</p>
                     </div>
                     <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f) }} />
                 </div>
             ) : (
                 <div className="relative group">
-                    <img src={preview} alt="Uploaded" className="w-full max-h-[400px] object-contain rounded-2xl border border-gray-200 bg-gray-50" />
+                    <img src={preview} alt="Uploaded" className="w-full max-h-[400px] object-contain rounded-2xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800" />
                     <button onClick={clearImage} className="absolute top-3 right-3 w-8 h-8 bg-black/50 backdrop-blur rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/70">
                         <X className="w-4 h-4" />
                     </button>
@@ -454,9 +618,14 @@ function VisionStudio({ model, params }: { model: string; params: InferenceParam
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
                     placeholder="Ask something about the image... (optional)"
-                    className="flex-1 px-4 py-2.5 bg-white rounded-xl border border-gray-200 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                    className="flex-1 px-4 py-2.5 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500"
                     onKeyDown={(e) => { if (e.key === 'Enter') handleAnalyze() }}
                 />
+                {loading && (
+                    <Button variant="ghost" onClick={handleCancel}>
+                        Cancel
+                    </Button>
+                )}
                 <Button icon={<Eye className="w-4 h-4" />} onClick={handleAnalyze} loading={loading} disabled={!image}>
                     Analyze
                 </Button>
@@ -464,12 +633,12 @@ function VisionStudio({ model, params }: { model: string; params: InferenceParam
 
             {/* Result */}
             {(result || error || loading) && (
-                <Card padding="md" className="bg-purple-50/30 border-purple-200/30">
-                    <label className="text-xs font-medium text-purple-600 mb-2 block">AI Analysis</label>
+                <Card padding="md" className="bg-purple-50/30 dark:bg-purple-900/10 border-purple-200/30 dark:border-purple-800/30">
+                    <label className="text-xs font-medium text-purple-600 dark:text-purple-400 mb-2 block">AI Analysis</label>
                     {loading && <div className="flex items-center justify-center py-8"><Spinner size="lg" /></div>}
                     {!loading && error && <p className="text-sm text-red-500">{error}</p>}
                     {!loading && result && (
-                        <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-sm text-gray-800 leading-relaxed whitespace-pre-wrap">
+                        <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-sm text-gray-800 dark:text-gray-200 leading-relaxed whitespace-pre-wrap">
                             {result}
                         </motion.p>
                     )}
@@ -489,13 +658,17 @@ function AudioStudio({ model, params }: { model: string; params: InferenceParams
     const [dragOver, setDragOver] = useState(false)
     const fileRef = useRef<HTMLInputElement>(null)
     const [audioUrl, setAudioUrl] = useState<string | null>(null)
+    const abortRef = useRef<AbortController | null>(null)
+
+    const handleCancel = () => { abortRef.current?.abort(); abortRef.current = null; setLoading(false) }
 
     const handleFile = useCallback((file: File) => {
         if (!file.type.startsWith('audio/') && !file.name.match(/\.(wav|mp3|ogg|flac|m4a|webm)$/i)) return
+        if (audioUrl) URL.revokeObjectURL(audioUrl)
         setAudio(file)
         setAudioUrl(URL.createObjectURL(file))
         setResult(null); setError(null)
-    }, [])
+    }, [audioUrl])
 
     const handleDrop = (e: React.DragEvent) => {
         e.preventDefault(); setDragOver(false)
@@ -506,17 +679,21 @@ function AudioStudio({ model, params }: { model: string; params: InferenceParams
     const handleTranscribe = async () => {
         if (!audio || loading) return
         setLoading(true); setError(null); setResult(null)
+        abortRef.current = new AbortController()
         try {
-            const res = await runAudioInference(model, audio, params)
+            const res = await runAudioInference(model, audio, params, abortRef.current.signal)
             setResult(res.transcription ?? getResponseText(res))
         } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') return
             setError(err instanceof Error ? err.message : 'Transcription failed')
         } finally {
+            abortRef.current = null
             setLoading(false)
         }
     }
 
     const clearAudio = () => {
+        if (audioUrl) URL.revokeObjectURL(audioUrl)
         setAudio(null); setAudioUrl(null); setResult(null); setError(null)
     }
 
@@ -532,33 +709,33 @@ function AudioStudio({ model, params }: { model: string; params: InferenceParams
                     className={`
             relative flex flex-col items-center justify-center gap-4 py-16 rounded-2xl border-2 border-dashed cursor-pointer transition-all duration-200
             ${dragOver
-                            ? 'border-amber-400 bg-amber-50 scale-[1.01]'
-                            : 'border-gray-200 bg-gray-50/60 hover:border-amber-300 hover:bg-amber-50/40'
+                            ? 'border-amber-400 bg-amber-50 dark:bg-amber-900/20 scale-[1.01]'
+                            : 'border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-800/60 hover:border-amber-300 hover:bg-amber-50/40 dark:hover:bg-amber-900/10'
                         }
           `}
                 >
-                    <div className={`w-16 h-16 rounded-2xl flex items-center justify-center transition-colors ${dragOver ? 'bg-amber-100' : 'bg-gray-100'}`}>
-                        <FileAudio className={`w-8 h-8 ${dragOver ? 'text-amber-500' : 'text-gray-400'}`} />
+                    <div className={`w-16 h-16 rounded-2xl flex items-center justify-center transition-colors ${dragOver ? 'bg-amber-100 dark:bg-amber-900/30' : 'bg-gray-100 dark:bg-gray-700'}`}>
+                        <FileAudio className={`w-8 h-8 ${dragOver ? 'text-amber-500' : 'text-gray-400 dark:text-gray-500'}`} />
                     </div>
                     <div className="text-center">
-                        <p className="text-sm font-medium text-gray-700">Drop an audio file here or <span className="text-amber-600">browse</span></p>
-                        <p className="text-xs text-gray-400 mt-1">Supports WAV, MP3, OGG, FLAC, M4A</p>
+                        <p className="text-sm font-medium text-gray-700 dark:text-gray-300">Drop an audio file here or <span className="text-amber-600 dark:text-amber-400">browse</span></p>
+                        <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">Supports WAV, MP3, OGG, FLAC, M4A</p>
                     </div>
                     <input ref={fileRef} type="file" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f) }} />
                 </div>
             ) : (
-                <Card padding="md" className="bg-amber-50/30 border-amber-200/30">
+                <Card padding="md" className="bg-amber-50/30 dark:bg-amber-900/10 border-amber-200/30 dark:border-amber-800/30">
                     <div className="flex items-center justify-between mb-3">
                         <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center">
                                 <FileAudio className="w-5 h-5 text-white" />
                             </div>
                             <div>
-                                <p className="text-sm font-medium text-gray-900 truncate max-w-[200px]">{audio.name}</p>
-                                <p className="text-xs text-gray-500">{(audio.size / 1024).toFixed(0)} KB</p>
+                                <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate max-w-[200px]">{audio.name}</p>
+                                <p className="text-xs text-gray-500 dark:text-gray-400">{(audio.size / 1024).toFixed(0)} KB</p>
                             </div>
                         </div>
-                        <button onClick={clearAudio} className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors">
+                        <button onClick={clearAudio} className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors">
                             <X className="w-4 h-4" />
                         </button>
                     </div>
@@ -569,7 +746,12 @@ function AudioStudio({ model, params }: { model: string; params: InferenceParams
             )}
 
             {/* Transcribe button */}
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
+                {loading && (
+                    <Button variant="ghost" onClick={handleCancel}>
+                        Cancel
+                    </Button>
+                )}
                 <Button icon={<Mic className="w-4 h-4" />} onClick={handleTranscribe} loading={loading} disabled={!audio}>
                     Transcribe
                 </Button>
@@ -577,11 +759,11 @@ function AudioStudio({ model, params }: { model: string; params: InferenceParams
 
             {/* Result */}
             {(result || error || loading) && (
-                <Card padding="md" className="bg-amber-50/30 border-amber-200/30">
+                <Card padding="md" className="bg-amber-50/30 dark:bg-amber-900/10 border-amber-200/30 dark:border-amber-800/30">
                     <div className="flex items-center justify-between mb-2">
-                        <label className="text-xs font-medium text-amber-600">Transcription</label>
+                        <label className="text-xs font-medium text-amber-600 dark:text-amber-400">Transcription</label>
                         {result && (
-                            <button onClick={() => copyToClipboard(result)} className="text-xs text-gray-400 hover:text-gray-700 flex items-center gap-1">
+                            <button onClick={() => copyToClipboard(result)} className="text-xs text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 flex items-center gap-1">
                                 <Copy className="w-3 h-3" /> Copy
                             </button>
                         )}
@@ -589,7 +771,7 @@ function AudioStudio({ model, params }: { model: string; params: InferenceParams
                     {loading && <div className="flex items-center justify-center py-8"><Spinner size="lg" /></div>}
                     {!loading && error && <p className="text-sm text-red-500">{error}</p>}
                     {!loading && result && (
-                        <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-sm text-gray-800 leading-relaxed whitespace-pre-wrap">
+                        <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-sm text-gray-800 dark:text-gray-200 leading-relaxed whitespace-pre-wrap">
                             {result}
                         </motion.p>
                     )}
@@ -606,17 +788,21 @@ function ClassificationStudio({ model, params }: { model: string; params: Infere
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [labels, setLabels] = useState<Array<{ label: string; score: number }>>([])
+    const abortRef = useRef<AbortController | null>(null)
+
+    const handleCancel = () => { abortRef.current?.abort(); abortRef.current = null; setLoading(false) }
 
     const handleClassify = async () => {
         if (!text.trim() || loading) return
         setLoading(true); setError(null); setLabels([])
+        abortRef.current = new AbortController()
 
         try {
             const res = await runClassifyInference({
                 model,
                 prompt: text.trim(),
                 ...params,
-            })
+            }, abortRef.current.signal)
 
             // Handle various response formats
             if (res.labels && Array.isArray(res.labels)) {
@@ -629,8 +815,10 @@ function ClassificationStudio({ model, params }: { model: string; params: Infere
                 setLabels([{ label: responseText, score: 1 }])
             }
         } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') return
             setError(err instanceof Error ? err.message : 'Classification failed')
         } finally {
+            abortRef.current = null
             setLoading(false)
         }
     }
@@ -648,35 +836,42 @@ function ClassificationStudio({ model, params }: { model: string; params: Infere
         <div className="space-y-4">
             {/* Text input */}
             <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Text to Classify</label>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Text to Classify</label>
                 <textarea
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     rows={5}
                     placeholder="Enter text to classify...\n\nExamples:\n• 'I love this product! It's amazing!' → Sentiment\n• 'The server is down and we can't access the database' → Category"
-                    className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-sm placeholder:text-gray-400 resize-none focus:outline-none focus:ring-2 focus:ring-rose-500 leading-relaxed"
+                    className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 resize-none focus:outline-none focus:ring-2 focus:ring-rose-500 leading-relaxed"
                     onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); handleClassify() } }}
                 />
             </div>
 
             <div className="flex items-center justify-between">
-                <p className="text-xs text-gray-400">Ctrl+Enter to classify</p>
-                <Button icon={<Tag className="w-4 h-4" />} onClick={handleClassify} loading={loading} disabled={!text.trim()}>
-                    Classify
-                </Button>
+                <p className="text-xs text-gray-400 dark:text-gray-500">Ctrl+Enter to classify</p>
+                <div className="flex items-center gap-2">
+                    {loading && (
+                        <Button variant="ghost" onClick={handleCancel}>
+                            Cancel
+                        </Button>
+                    )}
+                    <Button icon={<Tag className="w-4 h-4" />} onClick={handleClassify} loading={loading} disabled={!text.trim()}>
+                        Classify
+                    </Button>
+                </div>
             </div>
 
             {/* Results */}
             {error && (
-                <div className="flex items-center gap-2 p-3 bg-red-50 rounded-xl border border-red-200/50">
+                <div className="flex items-center gap-2 p-3 bg-red-50 dark:bg-red-900/20 rounded-xl border border-red-200/50 dark:border-red-800/30">
                     <AlertTriangle className="w-4 h-4 text-red-500" />
-                    <p className="text-sm text-red-600">{error}</p>
+                    <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
                 </div>
             )}
 
             {labels.length > 0 && (
-                <Card padding="md" className="bg-rose-50/20 border-rose-200/30">
-                    <label className="text-xs font-medium text-rose-600 mb-4 block">Classification Results</label>
+                <Card padding="md" className="bg-rose-50/20 dark:bg-rose-900/10 border-rose-200/30 dark:border-rose-800/30">
+                    <label className="text-xs font-medium text-rose-600 dark:text-rose-400 mb-4 block">Classification Results</label>
                     <div className="space-y-3">
                         {labels.map((item, i) => (
                             <motion.div
@@ -687,10 +882,10 @@ function ClassificationStudio({ model, params }: { model: string; params: Infere
                                 className="space-y-1.5"
                             >
                                 <div className="flex items-center justify-between">
-                                    <span className="text-sm font-semibold text-gray-800">{item.label}</span>
-                                    <span className="text-sm font-mono font-bold text-gray-600">{(item.score * 100).toFixed(1)}%</span>
+                                    <span className="text-sm font-semibold text-gray-800 dark:text-gray-200">{item.label}</span>
+                                    <span className="text-sm font-mono font-bold text-gray-600 dark:text-gray-400">{(item.score * 100).toFixed(1)}%</span>
                                 </div>
-                                <div className="w-full h-3 bg-gray-100 rounded-full overflow-hidden">
+                                <div className="w-full h-3 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
                                     <motion.div
                                         initial={{ width: 0 }}
                                         animate={{ width: `${item.score * 100}%` }}
@@ -717,12 +912,14 @@ function ClassificationStudio({ model, params }: { model: string; params: Infere
 
 export default function Playground() {
     const navigate = useNavigate()
+    const [searchParams] = useSearchParams()
     const [activeStudio, setActiveStudio] = useState<StudioType>('llm')
-    const [model, setModel] = useState('')
+    const [model, setModel] = useState(searchParams.get('model') || '')
     const [params, setParams] = useState<InferenceParams>({
         temperature: 0.7,
         top_p: 0.9,
         max_tokens: 512,
+        repetition_penalty: 1.15,
     })
 
     const studio = STUDIOS.find((s) => s.key === activeStudio)!
@@ -753,7 +950,7 @@ export default function Playground() {
                 flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all duration-200
                 ${active
                                     ? 'bg-gradient-to-r text-white shadow-lg shadow-current/20 ' + s.gradient
-                                    : 'bg-white border border-gray-200 text-gray-600 hover:border-gray-300 hover:shadow-sm'
+                                    : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600 hover:shadow-sm'
                                 }
               `}
                         >
@@ -769,11 +966,10 @@ export default function Playground() {
                 key={activeStudio}
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                className={`flex items-center gap-3 px-5 py-3 rounded-xl mb-6 bg-gradient-to-r ${studio.gradient} bg-opacity-10`}
-                style={{ background: `linear-gradient(135deg, ${studio.gradient.includes('emerald') ? '#ecfdf5' : studio.gradient.includes('blue') ? '#eff6ff' : studio.gradient.includes('purple') ? '#faf5ff' : studio.gradient.includes('amber') ? '#fffbeb' : '#fff1f2'} 0%, white 100%)` }}
+                className={`flex items-center gap-3 px-5 py-3 rounded-xl mb-6 ${studio.banner}`}
             >
                 <studio.icon className={`w-5 h-5 ${studio.color}`} />
-                <p className="text-sm text-gray-700">{studio.desc}</p>
+                <p className="text-sm text-gray-700 dark:text-gray-300">{studio.desc}</p>
             </motion.div>
 
             {/* Main layout */}
@@ -786,7 +982,7 @@ export default function Playground() {
 
                         {/* Model selector */}
                         <div className="mb-6">
-                            <label className="block text-xs font-medium text-gray-500 mb-2">Model</label>
+                            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">Model</label>
                             <ModelInput value={model} onChange={setModel} />
                         </div>
 
@@ -815,11 +1011,11 @@ export default function Playground() {
 
                     {/* Quick tips */}
                     <Card padding="md">
-                        <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
+                        <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-200 mb-3 flex items-center gap-2">
                             <Sparkles className="w-4 h-4 text-brand-500" />
                             Quick Tips
                         </h3>
-                        <ul className="space-y-2 text-xs text-gray-500">
+                        <ul className="space-y-2 text-xs text-gray-500 dark:text-gray-400">
                             {activeStudio === 'llm' && (
                                 <>
                                     <li className="flex items-start gap-2"><span className="text-brand-500 mt-0.5">•</span>Press Enter to send messages</li>

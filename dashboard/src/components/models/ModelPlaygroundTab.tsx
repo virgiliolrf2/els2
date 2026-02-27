@@ -6,7 +6,7 @@ import Button from '@/components/ui/Button'
 import Slider from '@/components/ui/Slider'
 import Spinner from '@/components/ui/Spinner'
 import type { RegistryModel } from '@/api/registry'
-import { api } from '@/api/client'
+import { runTextInference } from '@/api/inference'
 
 interface ModelPlaygroundTabProps {
   model: RegistryModel
@@ -48,16 +48,13 @@ export default function ModelPlaygroundTab({ model }: ModelPlaygroundTabProps) {
     const startTime = performance.now()
 
     try {
-      const result = await api.post<{ response?: string; text?: string; output?: string }>(
-        '/inference',
-        {
-          model: model.name,
-          prompt: prompt.trim(),
-          temperature,
-          top_p: topP,
-          max_tokens: maxTokens,
-        },
-      )
+      const result = await runTextInference({
+        model: model.name,
+        prompt: prompt.trim(),
+        temperature,
+        top_p: topP,
+        max_tokens: maxTokens,
+      })
 
       const endTime = performance.now()
       const latencyMs = Math.round(endTime - startTime)

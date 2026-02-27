@@ -1628,8 +1628,11 @@ def api_task_complete():
 
                 wallet_id = job_data.get('wallet_id')
                 credits_already = float(job_data.get('credits_deducted', 0) or 0)
-                if wallet_id and credits_already <= 0 and actual_gpu_hours > 0:
-                    # No upfront deduction — charge based on actual usage
+                estimated_hours = float(job_data.get('estimated_gpu_hours', 0) or 0)
+                estimated_cost = float(job_data.get('estimated_cost', 0) or 0)
+
+                if wallet_id and actual_gpu_hours > 0:
+                    # Look up user rate for actual cost calculation
                     user = DB.get_user_by_wallet(wallet_id) if hasattr(DB, 'get_user_by_wallet') else None
                     if not user:
                         try:
@@ -1640,12 +1643,34 @@ def api_task_complete():
                             user = None
                     rate = get_user_rate(user) if user else BILLING_RATES.get('free', 0.60)
                     actual_cost = round(actual_gpu_hours * rate, 4)
-                    if actual_cost > 0:
-                        if deduct_credits(wallet_id, actual_cost, job_id, f"Training completed ({actual_gpu_hours:.2f}h)"):
-                            CLIENT_JOBS[job_id]['credits_deducted'] = actual_cost
-                            log_master(f"💳 Completion billing: ${actual_cost:.4f} for {actual_gpu_hours:.2f}h on job {job_id[:16]}")
-                        else:
-                            log_master(f"⚠️ Completion billing failed for job {job_id[:16]} (${actual_cost:.4f})", type="WARN")
+
+                    if credits_already > 0:
+                        # Already charged upfront — record completion note
+                        DB.record_transaction(wallet_id, 0,
+                            f"Training completed: {job_id} ({actual_gpu_hours:.2f}h, ${actual_cost:.4f})")
+                        log_master(f"💳 Completion recorded: ${actual_cost:.4f} for {actual_gpu_hours:.2f}h on job {job_id[:16]}")
+                    elif estimated_cost > 0:
+                        # Plan-covered job — record the plan usage
+                        DB.record_transaction(wallet_id, 0,
+                            f"Training completed: {job_id} ({actual_gpu_hours:.2f}h, plan hours)")
+                        log_master(f"💳 Plan completion recorded: {actual_gpu_hours:.2f}h on job {job_id[:16]}")
+                    else:
+                        # No upfront, no plan — charge actual
+                        if actual_cost > 0:
+                            if deduct_credits(wallet_id, actual_cost, job_id, f"Training completed ({actual_gpu_hours:.2f}h)"):
+                                CLIENT_JOBS[job_id]['credits_deducted'] = actual_cost
+                                log_master(f"💳 Completion billing: ${actual_cost:.4f} for {actual_gpu_hours:.2f}h on job {job_id[:16]}")
+                            else:
+                                log_master(f"⚠️ Completion billing failed for job {job_id[:16]} (${actual_cost:.4f})", type="WARN")
+
+                    # Correct subscription usage: estimated → actual
+                    if estimated_hours > 0:
+                        delta = actual_gpu_hours - estimated_hours
+                        if abs(delta) > 0.001:
+                            try:
+                                DB.update_subscription_usage(wallet_id, delta)
+                            except Exception:
+                                pass
             except Exception as e:
                 log_master(f"⚠️ Billing reconciliation error: {e}", type="ERROR")
 
@@ -1663,6 +1688,11 @@ def api_task_complete():
                     hook_into_completion(tracker, job_id, gpu_hours=actual_gpu_hours)
             except Exception:
                 pass
+
+            # Clean up DiLoCo state for completed job
+            with DILOCO_LOCK:
+                for store in (DILOCO_GRADIENTS, DILOCO_OUTER_STEP, DILOCO_AGGREGATED, DILOCO_ENGINE_STATE, DILOCO_ENGINE_STATE_STEP):
+                    store.pop(job_id, None)
 
     return jsonify({"status": "ok"})
 
@@ -1748,6 +1778,11 @@ def api_job_complete():
             log_master(f"[EXPERIMENT] Finalized experiment for job {job_id}")
     except Exception as e:
         log_master(f"[EXPERIMENT] Failed to finalize for {job_id}: {e}")
+
+    # Clean up DiLoCo state for completed job
+    with DILOCO_LOCK:
+        for store in (DILOCO_GRADIENTS, DILOCO_OUTER_STEP, DILOCO_AGGREGATED, DILOCO_ENGINE_STATE, DILOCO_ENGINE_STATE_STEP):
+            store.pop(job_id, None)
 
     # Log inference for monitoring (if monitor worker is active)
     try:
@@ -2492,6 +2527,305 @@ def api_gradient_hierarchical():
         "direct_to_master": True
     })
 
+# ============================================================================
+# DiLoCo Distributed Pre-Training Orchestration
+# ============================================================================
+#
+# Server-side aggregation for DiLoCo outer loop.
+# Workers train H steps locally (inner loop) then sync pseudo-gradients.
+# Master aggregates using trimmed mean (Byzantine-resilient) and returns
+# the aggregated pseudo-gradient for workers to apply Nesterov outer update.
+
+# Per-job DiLoCo state: {job_id: {outer_step: {worker_id: gradient_bytes}}}
+DILOCO_GRADIENTS = {}
+# Per-job outer step tracking: {job_id: current_outer_step}
+DILOCO_OUTER_STEP = {}
+# Per-job aggregated results cache: {job_id: {outer_step: aggregated_bytes}}
+DILOCO_AGGREGATED = {}
+# Per-job engine state (global params + momentum): {job_id: state_bytes}
+DILOCO_ENGINE_STATE = {}
+# Per-job engine state outer_step tracker for first-writer-wins
+DILOCO_ENGINE_STATE_STEP = {}
+# Thread safety for concurrent DiLoCo state access
+import threading
+DILOCO_LOCK = threading.Lock()
+
+@app.route('/api/diloco/sync', methods=['POST'])
+def api_diloco_sync():
+    """
+    Receive pseudo-gradient from a DiLoCo worker and aggregate.
+
+    Workers send int8-compressed pseudo-gradients after H inner steps.
+    When enough workers have submitted for the same outer_step, we
+    aggregate (trimmed mean) and return the result.
+
+    Request JSON:
+        worker_id: str
+        job_id: str
+        outer_step: int
+        gradient_b64: str (base64-encoded compressed pseudo-gradient)
+
+    Response JSON:
+        status: 'aggregated' | 'waiting'
+        workers_received: int
+        workers_needed: int
+        aggregated_gradient_b64: str | null
+    """
+    # --- Auth: require worker token or API key ---
+    wid_auth, err = verify_worker(require_token=False)
+    if err:
+        return err
+
+    import base64
+    d = request.json or {}
+    worker_id = d.get('worker_id', '') or wid_auth or ''
+    job_id = d.get('job_id', '')
+    outer_step = int(d.get('outer_step', 0))
+    gradient_b64 = d.get('gradient_b64', '')
+
+    if not job_id or not gradient_b64:
+        return jsonify({"error": "Missing job_id or gradient_b64"}), 400
+
+    with DILOCO_LOCK:
+        # Validate outer_step is not too stale
+        current_step = DILOCO_OUTER_STEP.get(job_id, 0)
+        if outer_step < current_step - 1:
+            return jsonify({
+                "error": "Stale outer_step",
+                "submitted": outer_step,
+                "current": current_step,
+            }), 409
+
+        # Initialize per-job state
+        if job_id not in DILOCO_GRADIENTS:
+            DILOCO_GRADIENTS[job_id] = {}
+        if job_id not in DILOCO_OUTER_STEP:
+            DILOCO_OUTER_STEP[job_id] = 0
+        if job_id not in DILOCO_AGGREGATED:
+            DILOCO_AGGREGATED[job_id] = {}
+
+        # Store this worker's gradient for the outer_step
+        if outer_step not in DILOCO_GRADIENTS[job_id]:
+            DILOCO_GRADIENTS[job_id][outer_step] = {}
+        DILOCO_GRADIENTS[job_id][outer_step][worker_id] = gradient_b64
+
+        workers_received = len(DILOCO_GRADIENTS[job_id][outer_step])
+
+        # Determine how many workers are needed for aggregation
+        job_data = CLIENT_JOBS.get(job_id, {})
+        min_workers = max(1, int(job_data.get('diloco_min_workers', 1)))
+
+        log_master(
+            f"🔄 DiLoCo sync: job={job_id[:16]} outer_step={outer_step} "
+            f"worker={worker_id[:12]} ({workers_received}/{min_workers})"
+        )
+
+        # Check if we already have an aggregated result for this step
+        if outer_step in DILOCO_AGGREGATED.get(job_id, {}):
+            return jsonify({
+                "status": "aggregated",
+                "workers_received": workers_received,
+                "workers_needed": min_workers,
+                "aggregated_gradient_b64": DILOCO_AGGREGATED[job_id][outer_step],
+            })
+
+        # Need more workers?
+        if workers_received < min_workers:
+            return jsonify({
+                "status": "waiting",
+                "workers_received": workers_received,
+                "workers_needed": min_workers,
+            })
+
+        # ---- Aggregate pseudo-gradients ----
+        try:
+            from training.diloco_compression import (
+                deserialize_compressed_gradient,
+                quantize_int8,
+                serialize_compressed_gradient,
+            )
+
+            # Deserialize all workers' gradients (skip corrupt ones)
+            all_grads = []
+            for wid, gb64 in DILOCO_GRADIENTS[job_id][outer_step].items():
+                try:
+                    grad_bytes = base64.b64decode(gb64)
+                    grad_dict, meta = deserialize_compressed_gradient(grad_bytes, device="cpu")
+                    all_grads.append(grad_dict)
+                except Exception as decode_err:
+                    log_master(f"⚠️ DiLoCo: corrupt gradient from {wid[:12]}: {decode_err}", type="WARN")
+                    continue
+
+            if not all_grads:
+                return jsonify({"status": "error", "error": "No valid gradients after decoding"}), 500
+
+            # Trimmed-mean aggregation (Byzantine-resilient)
+            import torch
+            aggregated = {}
+            param_names = all_grads[0].keys()
+
+            for name in param_names:
+                tensors = [g[name] for g in all_grads if name in g]
+                if not tensors:
+                    continue
+
+                if len(tensors) == 1:
+                    aggregated[name] = tensors[0]
+                elif len(tensors) <= 3:
+                    # Simple mean for small worker counts
+                    aggregated[name] = torch.stack(tensors).mean(dim=0)
+                else:
+                    # Trimmed mean: drop top/bottom 10% by L2 norm
+                    stacked = torch.stack(tensors)
+                    norms = stacked.reshape(len(tensors), -1).norm(dim=1)
+                    sorted_idx = norms.argsort()
+                    trim = max(1, len(tensors) // 10)
+                    kept_idx = sorted_idx[trim:-trim] if trim < len(tensors) // 2 else sorted_idx
+                    aggregated[name] = stacked[kept_idx].mean(dim=0)
+
+            # Compress aggregated result
+            quantized, scales = quantize_int8(aggregated)
+            shapes = {name: tuple(t.shape) for name, t in aggregated.items()}
+            agg_compressed = serialize_compressed_gradient(
+                quantized, scales, shapes,
+                metadata={"outer_step": outer_step, "num_workers": workers_received},
+            )
+            agg_b64 = base64.b64encode(agg_compressed).decode('ascii')
+
+            # Cache result for late-arriving workers
+            DILOCO_AGGREGATED[job_id][outer_step] = agg_b64
+
+            # Advance outer step and clean old data
+            DILOCO_OUTER_STEP[job_id] = outer_step + 1
+            # Keep only last 3 outer steps in memory
+            for old_step in list(DILOCO_GRADIENTS[job_id].keys()):
+                if old_step < outer_step - 2:
+                    del DILOCO_GRADIENTS[job_id][old_step]
+            for old_step in list(DILOCO_AGGREGATED[job_id].keys()):
+                if old_step < outer_step - 2:
+                    del DILOCO_AGGREGATED[job_id][old_step]
+
+            log_master(
+                f"✅ DiLoCo aggregation: job={job_id[:16]} outer_step={outer_step} "
+                f"workers={workers_received} agg_size={len(agg_compressed)/1024:.0f}KB",
+                type="SUCCESS"
+            )
+
+            return jsonify({
+                "status": "aggregated",
+                "workers_received": workers_received,
+                "workers_needed": min_workers,
+                "aggregated_gradient_b64": agg_b64,
+            })
+
+        except Exception as e:
+            log_master(f"❌ DiLoCo aggregation error: {e}", type="ERROR")
+            import traceback; traceback.print_exc()
+            return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route('/api/diloco/sync_status', methods=['GET'])
+def api_diloco_sync_status():
+    """
+    Poll for aggregation result (used by workers in waiting state).
+    Workers call this to check if aggregation has completed for their outer_step.
+    """
+    wid_auth, err = verify_worker(require_token=False)
+    if err:
+        return err
+
+    job_id = request.args.get('job_id', '')
+    outer_step = int(request.args.get('outer_step', 0))
+
+    if not job_id:
+        return jsonify({"error": "Missing job_id"}), 400
+
+    with DILOCO_LOCK:
+        cached = DILOCO_AGGREGATED.get(job_id, {}).get(outer_step)
+        if cached:
+            return jsonify({
+                "status": "aggregated",
+                "aggregated_gradient_b64": cached,
+            })
+        workers_received = len(DILOCO_GRADIENTS.get(job_id, {}).get(outer_step, {}))
+        min_workers = max(1, int(CLIENT_JOBS.get(job_id, {}).get('diloco_min_workers', 1)))
+        return jsonify({
+            "status": "waiting",
+            "workers_received": workers_received,
+            "workers_needed": min_workers,
+        })
+
+
+@app.route('/api/diloco/params/<job_id>', methods=['GET'])
+def api_diloco_params(job_id):
+    """
+    Serve global DiLoCo engine state for workers joining/resuming.
+
+    Returns the serialized DiLoCoEngine state_dict (global params,
+    momentum buffers, counters) so workers start from the correct state.
+    """
+    wid_auth, err = verify_worker(require_token=False)
+    if err:
+        return err
+
+    with DILOCO_LOCK:
+        if job_id in DILOCO_ENGINE_STATE:
+            return flask.Response(
+                DILOCO_ENGINE_STATE[job_id],
+                mimetype='application/octet-stream',
+            )
+    return jsonify({"error": "No global params for this job"}), 404
+
+
+@app.route('/api/diloco/params/<job_id>', methods=['POST'])
+def api_diloco_params_upload(job_id):
+    """
+    Worker uploads engine state after outer update for persistence.
+    Only accepted from the first worker that completes each outer step (first-writer-wins).
+    """
+    wid_auth, err = verify_worker(require_token=False)
+    if err:
+        return err
+
+    # Size limit: 500MB
+    if len(request.data) > 500_000_000:
+        return jsonify({"error": "Engine state too large (>500MB)"}), 413
+
+    # Extract outer_step from query param or header
+    upload_step = int(request.args.get('outer_step', 0))
+
+    with DILOCO_LOCK:
+        prev_step = DILOCO_ENGINE_STATE_STEP.get(job_id, -1)
+        if upload_step <= prev_step:
+            return jsonify({"status": "skipped", "reason": "newer state already stored"}), 200
+
+        DILOCO_ENGINE_STATE[job_id] = request.data
+        DILOCO_ENGINE_STATE_STEP[job_id] = upload_step
+
+    log_master(f"📦 DiLoCo engine state saved for {job_id[:16]} step={upload_step} ({len(request.data)/1024:.0f}KB)")
+    return jsonify({"status": "ok"})
+
+
+@app.route('/api/diloco/stats/<job_id>', methods=['GET'])
+def api_diloco_stats(job_id):
+    """Return DiLoCo training statistics for dashboard."""
+    wid_auth, err = verify_worker(require_token=False)
+    if err:
+        return err
+
+    with DILOCO_LOCK:
+        return jsonify({
+            "job_id": job_id,
+            "current_outer_step": DILOCO_OUTER_STEP.get(job_id, 0),
+            "pending_workers": {
+                step: list(workers.keys())
+                for step, workers in DILOCO_GRADIENTS.get(job_id, {}).items()
+            },
+            "aggregated_steps": list(DILOCO_AGGREGATED.get(job_id, {}).keys()),
+            "has_engine_state": job_id in DILOCO_ENGINE_STATE,
+        })
+
+
 # --- GPU HOURLY RATE (Market-Based Pricing in ELYS/hour) ---
 GPU_HOURLY_RATE = {
     # Tier 1: Sovereign (RTX 50 series) - Blackwell architecture
@@ -2928,6 +3262,24 @@ def api_heartbeat():
             existing = COORDINATOR_TOPOLOGY.get_coordinator(region)
             if not existing:
                 _try_elect_coordinator(region)
+    # Register inference worker in mesh if applicable
+    worker_mode = d.get('worker_mode', 'training')
+    if worker_mode in ('inference', 'both') and d.get('worker_id'):
+        try:
+            _mesh = app.config.get('INFERENCE_MESH')
+            if _mesh:
+                inf_port = d.get('inference_port', 8080)
+                inf_models = d.get('inference_models', [])
+                inf_capacity = d.get('inference_capacity', 0.0)
+                # Build worker URL from request IP
+                worker_ip = request.remote_addr or '127.0.0.1'
+                inference_url = f"http://{worker_ip}:{inf_port}"
+                _mesh.register_inference_worker(
+                    d['worker_id'], inf_models, inference_url, inf_capacity
+                )
+        except Exception as e:
+            log_master(f"Inference mesh registration error: {e}", type="WARN")
+
     # Return peers from any active mission
     peers = CURRENT_MISSION.get("initial_peers", [])
     active_jid = get_any_active_job_id()
@@ -4423,6 +4775,37 @@ def deduct_credits(wallet_id, amount, job_id, description="Training"):
         log_master(f"💳 DEDUCT ERROR: {e}", type="ERROR")
         return False
 
+def deduct_inference_credits(wallet_id, cost, model_id, db=None):
+    """Deduct inference credits using atomic SQL (same pattern as deduct_credits)."""
+    if cost <= 0:
+        return True
+    _db = db or DB
+    try:
+        with _db.get_cursor(commit=True) as cur:
+            cur.execute(_db._fix_query(
+                "UPDATE users SET balance = balance - %s WHERE wallet_id=%s AND balance >= %s"
+            ), (cost, wallet_id, cost))
+            if cur.rowcount == 0:
+                return False
+            cur.execute(_db._fix_query(
+                "INSERT INTO transactions (wallet_id, amount, timestamp, description) VALUES (%s, %s, %s, %s)"
+            ), (wallet_id, -cost, time.time(), f"Inference (model: {model_id})"))
+        return True
+    except Exception as e:
+        log_master(f"Inference deduct error: {e}", type="ERROR")
+        return False
+
+
+def credit_inference_worker(worker_id, amount):
+    """Credit a worker for serving inference (70% of revenue)."""
+    if amount <= 0:
+        return
+    try:
+        DB.update_worker_credit(worker_id, 0, amount)
+    except Exception as e:
+        log_master(f"Inference worker credit error: {e}", type="ERROR")
+
+
 def refund_credits(wallet_id, amount, reason="Refund"):
     """Refund credits to user account with transaction logging."""
     if amount <= 0:
@@ -4762,7 +5145,7 @@ def api_client_jobs():
         max_steps = int(data.get('max_steps', 100))
 
         # Optimizer & Precision
-        optimizer = data.get('optimizer', 'adamw_8bit')
+        optimizer = data.get('optimizer', 'adamw_torch')
         precision = data.get('precision', 'auto')
         weight_decay = float(data.get('weight_decay', 0.01))
         scheduler = data.get('scheduler', 'cosine')
@@ -4783,6 +5166,26 @@ def api_client_jobs():
         # DPO-specific parameters
         dpo_beta = float(data.get('dpo_beta', 0.1)) if data.get('dpo_beta') else None
         max_prompt_length = int(data.get('max_prompt_length', 512)) if data.get('max_prompt_length') else None
+
+        # Execution mode: work_stealing (default) or diloco (distributed pre-training)
+        execution_mode = data.get('mode', 'work_stealing')
+        if execution_mode not in ('work_stealing', 'diloco', 'diloco_ws', 'swarm_pipeline', 'legacy'):
+            execution_mode = 'work_stealing'
+
+        # DiLoCo-specific parameters (only used when mode == 'diloco' or 'diloco_ws')
+        diloco_inner_steps = int(data.get('inner_steps', 500))
+        diloco_outer_lr = float(data.get('outer_lr', 0.7))
+        diloco_outer_momentum = float(data.get('outer_momentum', 0.9))
+        diloco_galore_rank = int(data.get('galore_rank', 128))
+        diloco_galore_update_freq = int(data.get('galore_update_freq', 200))
+        diloco_min_workers = int(data.get('min_workers', 2))
+
+        # Validate DiLoCo mode parameters
+        if execution_mode in ('diloco', 'diloco_ws'):
+            if max_steps <= 0:
+                return jsonify({'error': 'max_steps must be > 0 for DiLoCo mode'}), 400
+            if max_steps < diloco_inner_steps:
+                return jsonify({'error': 'max_steps must be >= inner_steps for DiLoCo mode'}), 400
 
         # Privacy level (standard | high | maximum)
         privacy_level = data.get('privacy_level', 'standard')
@@ -4852,7 +5255,12 @@ def api_client_jobs():
              DB.update_subscription_usage(wallet_id, estimated_hours)
         except Exception as e:
              log_master(f"⚠️ Failed to update usage: {e}")
-        
+
+        # 3.6 Record transaction for plan-covered jobs (deduct_credits skips when pay_amount=0)
+        if pay_amount <= 0 and estimated_cost > 0:
+            DB.record_transaction(wallet_id, 0,
+                f"Training {model.split('/')[-1]} — ${estimated_cost:.4f} (plan hours) (job: {job_id})")
+
         # ============================================
         # CREATE JOB (after credit validation passed)
         # ============================================
@@ -4902,6 +5310,15 @@ def api_client_jobs():
             'rate_per_step': round((estimated_cost * WORKER_POOL_FRACTION) / max(max_steps, 1), 8),
             'total_steps_completed': 0,
             'worker_contributions': {},
+            # Execution mode
+            'mode': execution_mode,
+            # DiLoCo parameters (stored even if not diloco, for potential mode switch)
+            'inner_steps': diloco_inner_steps,
+            'outer_lr': diloco_outer_lr,
+            'outer_momentum': diloco_outer_momentum,
+            'galore_rank': diloco_galore_rank,
+            'galore_update_freq': diloco_galore_update_freq,
+            'diloco_min_workers': diloco_min_workers,
         }
 
         CLIENT_JOBS[job_id] = job
@@ -4999,7 +5416,16 @@ def api_client_jobs():
                 "dp_max_grad_norm": dp_max_grad_norm if privacy_level in ('high', 'maximum') else None,
 
                 # Execution mode
-                "mode": "work_stealing"
+                "mode": execution_mode,
+
+                # DiLoCo params (used when mode == 'diloco')
+                **({"inner_steps": diloco_inner_steps,
+                    "outer_lr": diloco_outer_lr,
+                    "outer_momentum": diloco_outer_momentum,
+                    "galore_rank": diloco_galore_rank,
+                    "galore_update_freq": diloco_galore_update_freq,
+                    "min_workers": diloco_min_workers,
+                } if execution_mode == 'diloco' else {}),
             }
         }
 
@@ -5140,8 +5566,13 @@ def api_cancel_job(job_id):
         refund_credits(wallet_id, refund_amount, f"Cancelled job {job_id[:16]}")
         job['logs'].append(f"[{time.strftime('%H:%M:%S')}] Refunded ${refund_amount:.2f}")
 
+    # Clean up DiLoCo state for cancelled job
+    with DILOCO_LOCK:
+        for store in (DILOCO_GRADIENTS, DILOCO_OUTER_STEP, DILOCO_AGGREGATED, DILOCO_ENGINE_STATE, DILOCO_ENGINE_STATE_STEP):
+            store.pop(job_id, None)
+
     log_master(f"🛑 Job {job_id[:16]} cancelled. Refunded ${refund_amount:.2f} to {wallet_id[:8]}")
-    
+
     return jsonify({
         'success': True,
         'refund': refund_amount,
@@ -6003,7 +6434,7 @@ OPENAPI_SPEC = {
                     "batch_size": {"type": "integer", "default": 2, "minimum": 1, "maximum": 64},
                     "learning_rate": {"type": "number", "default": 0.0002},
                     "max_steps": {"type": "integer", "default": 100},
-                    "optimizer": {"type": "string", "enum": ["adamw_8bit", "adamw_torch", "paged_adamw_8bit", "sgd", "adafactor", "lion_8bit", "prodigy"], "default": "adamw_8bit"},
+                    "optimizer": {"type": "string", "enum": ["adamw_torch", "adamw_8bit", "paged_adamw_8bit", "sgd", "adafactor", "lion_8bit", "prodigy"], "default": "adamw_torch"},
                     "precision": {"type": "string", "enum": ["auto", "fp16", "bf16", "fp32", "fp8"], "default": "auto"},
                     "weight_decay": {"type": "number", "default": 0.01},
                     "scheduler": {"type": "string", "enum": ["cosine", "linear", "cosine_with_restarts", "polynomial", "constant", "constant_with_warmup"], "default": "cosine"},
@@ -6943,7 +7374,7 @@ def api_v1_jobs():
         max_steps = int(data.get('max_steps', 100))
 
         # Optimizer & Precision
-        optimizer = data.get('optimizer', 'adamw_8bit')
+        optimizer = data.get('optimizer', 'adamw_torch')
         precision = data.get('precision', 'auto')
         weight_decay = float(data.get('weight_decay', 0.01))
         scheduler = data.get('scheduler', 'cosine')
@@ -6964,6 +7395,26 @@ def api_v1_jobs():
         # DPO-specific
         dpo_beta = float(data.get('dpo_beta', 0.1)) if data.get('dpo_beta') else None
         max_prompt_length = int(data.get('max_prompt_length', 512)) if data.get('max_prompt_length') else None
+
+        # Execution mode: work_stealing (default) or diloco (distributed pre-training)
+        execution_mode = data.get('mode', 'work_stealing')
+        if execution_mode not in ('work_stealing', 'diloco', 'diloco_ws', 'swarm_pipeline', 'legacy'):
+            execution_mode = 'work_stealing'
+
+        # DiLoCo-specific parameters
+        diloco_inner_steps = int(data.get('inner_steps', 500))
+        diloco_outer_lr = float(data.get('outer_lr', 0.7))
+        diloco_outer_momentum = float(data.get('outer_momentum', 0.9))
+        diloco_galore_rank = int(data.get('galore_rank', 128))
+        diloco_galore_update_freq = int(data.get('galore_update_freq', 200))
+        diloco_min_workers = int(data.get('min_workers', 2))
+
+        # Validate DiLoCo mode parameters
+        if execution_mode in ('diloco', 'diloco_ws'):
+            if max_steps <= 0:
+                return jsonify({'error': 'max_steps must be > 0 for DiLoCo mode'}), 400
+            if max_steps < diloco_inner_steps:
+                return jsonify({'error': 'max_steps must be >= inner_steps for DiLoCo mode'}), 400
 
         # ---- CREDIT VALIDATION ----
         dataset_path = None
@@ -7012,6 +7463,11 @@ def api_v1_jobs():
         except Exception as e:
             log_master(f"⚠️ Failed to update usage: {e}")
 
+        # Record transaction for plan-covered jobs (deduct_credits skips when pay_amount=0)
+        if pay_amount <= 0 and estimated_cost > 0:
+            DB.record_transaction(wallet_id, 0,
+                f"Training {model.split('/')[-1]} — ${estimated_cost:.4f} (plan hours) (job: {job_id})")
+
         # ---- CREATE JOB ----
         job = {
             'job_id': job_id,
@@ -7057,6 +7513,15 @@ def api_v1_jobs():
             'rate_per_step': round((estimated_cost * WORKER_POOL_FRACTION) / max(max_steps, 1), 8),
             'total_steps_completed': 0,
             'worker_contributions': {},
+            # Execution mode
+            'mode': execution_mode,
+            # DiLoCo parameters
+            'inner_steps': diloco_inner_steps,
+            'outer_lr': diloco_outer_lr,
+            'outer_momentum': diloco_outer_momentum,
+            'galore_rank': diloco_galore_rank,
+            'galore_update_freq': diloco_galore_update_freq,
+            'diloco_min_workers': diloco_min_workers,
         }
 
         CLIENT_JOBS[job_id] = job
@@ -7129,7 +7594,16 @@ def api_v1_jobs():
                 "seed": seed,
                 "dpo_beta": dpo_beta,
                 "max_prompt_length": max_prompt_length,
-                "mode": "work_stealing"
+                "mode": execution_mode,
+
+                # DiLoCo params (used when mode == 'diloco')
+                **({"inner_steps": diloco_inner_steps,
+                    "outer_lr": diloco_outer_lr,
+                    "outer_momentum": diloco_outer_momentum,
+                    "galore_rank": diloco_galore_rank,
+                    "galore_update_freq": diloco_galore_update_freq,
+                    "min_workers": diloco_min_workers,
+                } if execution_mode == 'diloco' else {}),
             }
         }
         job['spec'] = spec
@@ -7924,6 +8398,11 @@ def api_v1_cancel_job(job_id):
         refund_credits(wallet_id, refund_amount, f"Cancelled job {job_id[:16]}")
         job['logs'].append(f"[{time.strftime('%H:%M:%S')}] Refunded ${refund_amount:.2f}")
 
+    # Clean up DiLoCo state for cancelled job
+    with DILOCO_LOCK:
+        for store in (DILOCO_GRADIENTS, DILOCO_OUTER_STEP, DILOCO_AGGREGATED, DILOCO_ENGINE_STATE, DILOCO_ENGINE_STATE_STEP):
+            store.pop(job_id, None)
+
     log_master(f"🛑 API Job {job_id[:16]} cancelled. Refunded ${refund_amount:.2f} to {wallet_id[:8]}", job_id=job_id)
 
     return jsonify({
@@ -8497,10 +8976,13 @@ def execute_client_job(job_id):
             'dp_max_grad_norm': float(training_params.get('dp_max_grad_norm', 1.0)),
         }
 
+    # Determine execution mode from job spec or default
+    job_mode = job.get('mode') or (job.get('spec', {}).get('HyperParameters', {}).get('mode')) or 'work_stealing'
+
     # Create job config for workers
     job_config = {
         'job_id': job_id,
-        'mode': 'work_stealing',  # Default to work_stealing (not legacy)
+        'mode': job_mode,
         'model_name': job['model'],
         'model_id': job['model'],
         'model_type': training_params.get('model_type', job.get('model_type', 'llm')),
@@ -8530,7 +9012,15 @@ def execute_client_job(job_id):
             'max_seq_length': training_params.get('max_seq_length', 2048),
             'gradient_accumulation_steps': training_params.get('gradient_accumulation', 4),
             **dp_config,
-            **{k: v for k, v in training_params.items() if k not in ('hf_token',) and v is not None}
+            **{k: v for k, v in training_params.items() if k not in ('hf_token',) and v is not None},
+            # DiLoCo params (injected when mode == 'diloco')
+            **({"inner_steps": job.get('inner_steps', 500),
+                "outer_lr": job.get('outer_lr', 0.7),
+                "outer_momentum": job.get('outer_momentum', 0.9),
+                "galore_rank": job.get('galore_rank', 128),
+                "galore_update_freq": job.get('galore_update_freq', 200),
+                "min_workers": job.get('diloco_min_workers', 2),
+            } if job_mode == 'diloco' else {}),
         }
     }
 
@@ -8569,7 +9059,7 @@ def execute_client_job(job_id):
                 "epochs": job.get('epochs', 1),
                 "batch_size": job.get('batch_size', 4),
                 "learning_rate": job.get('learning_rate', 2e-5),
-                "mode": "work_stealing",
+                "mode": job_mode,
                 **{k: v for k, v in training_params.items() if v is not None}
             }
         }
@@ -8602,6 +9092,10 @@ def execute_client_job(job_id):
         if strategy == 'swarm_pipeline' or job_config.get('mode') == 'swarm_pipeline':
             SCHEDULER.schedule_pipeline_job(spec)
             DB.add_job_log(job_id, "Pipeline job dispatched to SWARM scheduler")
+        elif job_config.get('mode') == 'diloco':
+            SCHEDULER.schedule_job(spec)
+            DB.add_job_log(job_id, f"DiLoCo job dispatched (H={job.get('inner_steps', 500)}, "
+                           f"outer_lr={job.get('outer_lr', 0.7)}, GaLore rank={job.get('galore_rank', 128)})")
         else:
             SCHEDULER.schedule_job(spec)
             DB.add_job_log(job_id, "Job dispatched to scheduler swarm")
@@ -8804,15 +9298,18 @@ def api_client_job_progress():
 
     # If completed, reconcile billing and check for output files
     if status == 'COMPLETED':
-        # Billing reconciliation: charge actual GPU hours if no upfront deduction
+        # Billing reconciliation on completion
         try:
             job_data = CLIENT_JOBS.get(job_id, {})
             wallet_id_job = job_data.get('wallet_id')
             credits_already = float(job_data.get('credits_deducted', 0) or 0)
+            estimated_hours = float(job_data.get('estimated_gpu_hours', 0) or 0)
+            estimated_cost = float(job_data.get('estimated_cost', 0) or 0)
             total_gpu_hours = float(data.get('total_gpu_hours', 0) or 0)
             if not total_gpu_hours and job_data.get('started_at'):
                 total_gpu_hours = (time.time() - job_data['started_at']) / 3600
-            if wallet_id_job and credits_already <= 0 and total_gpu_hours > 0:
+
+            if wallet_id_job and total_gpu_hours > 0:
                 user_billing = None
                 try:
                     with DB.get_cursor() as _cur:
@@ -8822,11 +9319,33 @@ def api_client_job_progress():
                     pass
                 rate = get_user_rate(user_billing) if user_billing else BILLING_RATES.get('free', 0.60)
                 actual_cost = round(total_gpu_hours * rate, 4)
-                if actual_cost > 0:
-                    if deduct_credits(wallet_id_job, actual_cost, job_id, f"Training completed ({total_gpu_hours:.2f}h)"):
-                        if job_id in CLIENT_JOBS:
-                            CLIENT_JOBS[job_id]['credits_deducted'] = actual_cost
-                        log_master(f"💳 Client-progress completion billing: ${actual_cost:.4f} for {total_gpu_hours:.2f}h")
+
+                if credits_already > 0:
+                    # Already charged upfront — record completion note
+                    DB.record_transaction(wallet_id_job, 0,
+                        f"Training completed: {job_id} ({total_gpu_hours:.2f}h, ${actual_cost:.4f})")
+                    log_master(f"💳 Client-progress completion recorded: ${actual_cost:.4f} for {total_gpu_hours:.2f}h")
+                elif estimated_cost > 0:
+                    # Plan-covered job — record the plan usage
+                    DB.record_transaction(wallet_id_job, 0,
+                        f"Training completed: {job_id} ({total_gpu_hours:.2f}h, plan hours)")
+                    log_master(f"💳 Client-progress plan completion recorded: {total_gpu_hours:.2f}h")
+                else:
+                    # No upfront, no plan — charge actual
+                    if actual_cost > 0:
+                        if deduct_credits(wallet_id_job, actual_cost, job_id, f"Training completed ({total_gpu_hours:.2f}h)"):
+                            if job_id in CLIENT_JOBS:
+                                CLIENT_JOBS[job_id]['credits_deducted'] = actual_cost
+                            log_master(f"💳 Client-progress completion billing: ${actual_cost:.4f} for {total_gpu_hours:.2f}h")
+
+                # Correct subscription usage: estimated → actual
+                if estimated_hours > 0:
+                    delta = total_gpu_hours - estimated_hours
+                    if abs(delta) > 0.001:
+                        try:
+                            DB.update_subscription_usage(wallet_id_job, delta)
+                        except Exception:
+                            pass
         except Exception as e:
             log_master(f"⚠️ Client-progress billing error: {e}", type="ERROR")
 
@@ -8959,6 +9478,47 @@ if __name__ == "__main__":
     if HAS_INFERENCE:
         elysium_inference.init_inference_routes(app, DB, ab_router=AB_ROUTER)
         print("[BOOT] Inference API routes registered (with A/B routing).")
+
+    # ─── Inference Mesh ──────────────────────────────────────────────
+    INFERENCE_MESH = None
+    try:
+        from services.inference_mesh import InferenceMesh
+        from routes.inference_mesh import init_inference_mesh_routes
+
+        # Initialize DB schema for inference mesh
+        DB.init_inference_mesh()
+
+        # Optional: semantic cache
+        _sem_cache = None
+        try:
+            from services.semantic_cache import SemanticCache
+            _sem_cache = SemanticCache(max_entries=10_000, ttl_seconds=3600, similarity_threshold=0.92)
+            print("[BOOT] Semantic cache initialized.")
+        except Exception as e:
+            print(f"[BOOT] Semantic cache skipped: {e}")
+
+        # Optional: cascade router
+        _cascade = None
+        try:
+            from services.cascade_router import CascadeRouter
+            _cascade = CascadeRouter()
+            print("[BOOT] Cascade router initialized.")
+        except Exception as e:
+            print(f"[BOOT] Cascade router skipped: {e}")
+
+        INFERENCE_MESH = InferenceMesh(DB, log_fn=log_master, semantic_cache=_sem_cache, cascade_router=_cascade)
+        init_inference_mesh_routes(
+            app, DB, INFERENCE_MESH,
+            log_fn=log_master,
+            deduct_fn=deduct_inference_credits,
+            credit_worker_fn=credit_inference_worker,
+        )
+        INFERENCE_MESH.health_check_loop()
+        app.config['INFERENCE_MESH'] = INFERENCE_MESH
+        print("[BOOT] Inference Mesh initialized (gateway + health checks + optimizations).")
+    except Exception as e:
+        print(f"[BOOT] Inference Mesh skipped: {e}")
+
     # Register export routes
     if HAS_EXPORT:
         elysium_export.init_export_routes(app, DB, STORAGE_DIR)

@@ -36,14 +36,14 @@ const PLANS = [
     tagline: 'For individuals getting started with GPU compute',
     price: 0,
     priceLabel: 'Free',
-    gpu_hours: 5,
+    gpu_hours: 0,
     ctaCurrent: 'Current Plan',
     ctaAction: 'Get Started',
     icon: Zap,
     color: 'text-gray-600',
     bg: 'bg-gray-50',
     features: [
-      '5 GPU hours per month',
+      'Pay-per-use GPU hours',
       'LoRA fine-tuning',
       'Models up to 7B',
       'Community support',
@@ -103,10 +103,10 @@ const COMPARISON_GROUPS: { category: string; rows: ComparisonRow[] }[] = [
   {
     category: 'Compute',
     rows: [
-      { feature: 'GPU hours included',  starter: '5 / mo',   pro: '50 / mo',   enterprise: '250 / mo' },
+      { feature: 'GPU hours included',  starter: 'Pay per use',   pro: '50 / mo',   enterprise: '250 / mo' },
       { feature: 'Priority GPU access', starter: false,       pro: true,         enterprise: true },
       { feature: 'Dedicated clusters',  starter: false,       pro: false,        enterprise: true },
-      { feature: 'Extra training rate', starter: '—',         pro: '$0.45 / h',  enterprise: '$0.35 / h' },
+      { feature: 'Extra training rate', starter: '$0.50 / h',  pro: '$0.45 / h',  enterprise: '$0.35 / h' },
     ],
   },
   {

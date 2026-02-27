@@ -23,8 +23,8 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
         'free': {
             'name': 'Starter',
             'amount': 0,
-            'gpu_hours_included': 5,
-            'price_per_extra_hour': 0.60,
+            'gpu_hours_included': 0,
+            'price_per_extra_hour': 0.50,
         },
         'pro': {
             'name': 'Pro',

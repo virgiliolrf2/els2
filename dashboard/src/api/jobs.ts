@@ -9,11 +9,25 @@ export interface JobWorker {
   vram_gb: number
   region: string
   status: string
+  gpu_utilization?: number | null
 }
 
 export interface CostCheckpoint {
   step: number
   cost: number
+}
+
+export interface JobUsage {
+  job_gpu_hours: number
+  plan: string
+  plan_name: string
+  gpu_hours_included: number
+  gpu_hours_used: number
+  gpu_hours_remaining: number
+  extra_hours: number
+  extra_rate: number
+  extra_cost: number
+  price_monthly: number
 }
 
 export interface Job {
@@ -36,6 +50,7 @@ export interface Job {
   cost_per_step?: number
   cost_checkpoints?: CostCheckpoint[]
   cost_interval?: number
+  usage?: JobUsage
   lora_r?: number
   lora_alpha?: number
   max_steps?: number
@@ -43,6 +58,22 @@ export interface Job {
   precision?: string
   quantization?: string
   scheduler?: string
+  // Pay-per-work billing
+  pool_payout?: number
+  worker_rate_per_step?: number
+  total_steps_completed?: number
+  cost_accrued?: number
+  platform_margin?: number
+  worker_contributions?: Record<string, number>
+  // Execution mode & DiLoCo
+  mode?: 'work_stealing' | 'diloco' | 'diloco_ws' | 'swarm_pipeline' | 'legacy'
+  inner_steps?: number
+  outer_lr?: number
+  outer_momentum?: number
+  galore_rank?: number
+  galore_update_freq?: number
+  diloco_min_workers?: number
+  diloco_outer_step?: number
 }
 
 export interface JobMetrics {
@@ -87,6 +118,14 @@ interface CreateJobPayload {
   hf_dataset_id?: string
   hf_dataset_config?: string
   preset?: string
+  // Execution mode & DiLoCo
+  mode?: 'work_stealing' | 'diloco' | 'diloco_ws' | 'swarm_pipeline'
+  inner_steps?: number
+  outer_lr?: number
+  outer_momentum?: number
+  galore_rank?: number
+  galore_update_freq?: number
+  min_workers?: number
 }
 
 interface EstimateResponse {
@@ -110,11 +149,24 @@ export function useJob(id: string) {
     queryKey: ['job', id],
     queryFn: async () => {
       const res = await api.get<{ job: Job } | Job>(`/v1/jobs/${id}`)
-      return res && 'job' in res ? res.job : res
+      const job = res && 'job' in res ? res.job : res
+      // Normalize backend field names
+      if (job && !job.created_at && (job as Record<string, unknown>).created) {
+        job.created_at = (job as Record<string, unknown>).created as number
+      }
+      if (job && !job.dataset && (job as Record<string, unknown>).hf_dataset_id) {
+        job.dataset = (job as Record<string, unknown>).hf_dataset_id as string
+      }
+      if (job && !job.step) {
+        job.step = (job as Record<string, unknown>).total_steps_completed as number ?? 0
+      }
+      return job
     },
     refetchInterval: (query) => {
       const status = query.state.data?.status
-      return status === 'ACTIVE' || status === 'QUEUED' || status === 'PENDING' ? 10000 : false
+      if (status === 'ACTIVE') return 3000
+      if (status === 'QUEUED' || status === 'PENDING') return 5000
+      return false
     },
     enabled: !!id,
   })
@@ -124,7 +176,7 @@ export function useJobMetrics(id: string, enabled: boolean) {
   return useQuery({
     queryKey: ['job-metrics', id],
     queryFn: () => api.get<JobMetrics>(`/job/metrics?job_id=${id}`),
-    refetchInterval: enabled ? 15000 : false,
+    refetchInterval: enabled ? 5000 : false,
     enabled: !!id && enabled,
   })
 }
@@ -175,6 +227,9 @@ export function useJobSSE(jobId: string, onUpdate?: (data: Record<string, unknow
               ...(data.step != null && { step: data.step }),
               ...(data.current_loss != null && { current_loss: data.current_loss }),
               ...(data.current_lr != null && { current_lr: data.current_lr }),
+              ...(data.tokens_per_sec != null && { tokens_per_sec: data.tokens_per_sec as number }),
+              ...(data.cost_accrued != null && { cost_accrued: data.cost_accrued as number }),
+              ...(data.total_steps_completed != null && { total_steps_completed: data.total_steps_completed as number }),
             }
           })
         }
@@ -187,6 +242,15 @@ export function useJobSSE(jobId: string, onUpdate?: (data: Record<string, unknow
               lr: [...old.lr, data.lr as number],
               steps: [...old.steps, data.step as number],
               timestamps: [...old.timestamps, Date.now() / 1000],
+            }
+          })
+          // Update tokens/sec and step in job data from metrics events
+          qc.setQueryData(['job', jobId], (old: Job | undefined) => {
+            if (!old) return old
+            return {
+              ...old,
+              ...(data.tokens_per_sec != null && { tokens_per_sec: data.tokens_per_sec as number }),
+              ...(data.step != null && { step: data.step as number }),
             }
           })
         }
@@ -203,8 +267,9 @@ export function useJobSSE(jobId: string, onUpdate?: (data: Record<string, unknow
     es.onerror = () => {
       es.close()
       retriesRef.current++
-      if (retriesRef.current < 3) {
-        setTimeout(connect, 3000 * retriesRef.current)
+      if (retriesRef.current < 10) {
+        const delay = Math.min(30000, 2000 * Math.pow(1.5, retriesRef.current))
+        setTimeout(connect, delay)
       }
     }
   }, [jobId, token, qc, onUpdate])
@@ -252,8 +317,9 @@ export function useJobsSSE() {
     es.onerror = () => {
       es.close()
       retriesRef.current++
-      if (retriesRef.current < 3) {
-        setTimeout(connect, 3000 * retriesRef.current)
+      if (retriesRef.current < 10) {
+        const delay = Math.min(30000, 2000 * Math.pow(1.5, retriesRef.current))
+        setTimeout(connect, delay)
       }
     }
   }, [token, qc])

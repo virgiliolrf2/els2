@@ -49,12 +49,16 @@ def load_model(
     dtype: Optional[torch.dtype] = None,
     device_map: str = "auto",
     trust_remote_code: bool = True,
+    bitnet: bool = False,
+    bitnet_config: Optional[Dict[str, Any]] = None,
+    cpu_only: bool = False,
 ) -> Tuple[Any, Any]:
     """
-    Load a language model and tokenizer with optional 4-bit quantization.
-    
+    Load a language model and tokenizer with optional quantization.
+
     Tries to use unsloth for optimized loading, falls back to transformers + bitsandbytes.
-    
+    Supports BitNet 1.58-bit conversion for extreme VRAM reduction.
+
     Args:
         model_name: HuggingFace model ID or local path
         max_seq_length: Maximum sequence length for tokenizer
@@ -62,12 +66,16 @@ def load_model(
         dtype: Data type (auto-detected if None)
         device_map: Device mapping strategy
         trust_remote_code: Allow remote code execution
-        
+        bitnet: If True, convert model to BitNet 1.58-bit after loading
+        bitnet_config: Configuration dict for BitNet conversion
+        cpu_only: If True, force CPU-only mode with optimizations
+
     Returns:
         Tuple of (model, tokenizer)
-        
+
     Example:
         >>> model, tokenizer = els.llm.load_model("unsloth/llama-3-8b-bnb-4bit")
+        >>> model, tokenizer = els.llm.load_model("meta-llama/Llama-3-8B", bitnet=True)
     """
     
     # Try unsloth first (optimized for LoRA training)
@@ -268,8 +276,25 @@ def load_model(
         tokenizer.pad_token = tokenizer.eos_token
     
     tokenizer.model_max_length = max_seq_length
-    
+
     logger.info(f"Loaded model via Transformers: {model_name}")
+
+    # Apply BitNet 1.58-bit conversion if requested
+    if bitnet:
+        from .bitnet import convert_to_bitnet, BitNetConfig, estimate_bitnet_savings
+        bc = BitNetConfig(**(bitnet_config or {}))
+        model = convert_to_bitnet(model, bc)
+        savings = estimate_bitnet_savings(model)
+        logger.info(
+            f"[BitNet] Compression: {savings['compression_ratio']:.1f}x, "
+            f"savings: {savings['savings_pct']:.0f}%"
+        )
+
+    # Apply CPU optimizations if requested
+    if cpu_only:
+        from .cpu_training import optimize_for_cpu, CPUTrainingConfig
+        model = optimize_for_cpu(model, CPUTrainingConfig())
+
     return model, tokenizer
 
 
@@ -491,7 +516,7 @@ def load_model_layers(
     return model, tokenizer
 
 
-def auto_batch_size(max_seq_length: int = 2048) -> int:
+def auto_batch_size(max_seq_length: int = 2048, bitnet: bool = False) -> int:
     """
     Detect free VRAM and suggest an optimal per-device batch size.
 
@@ -502,13 +527,14 @@ def auto_batch_size(max_seq_length: int = 2048) -> int:
       - 8-16 GB     -> batch 8
       - >16 GB      -> batch 16
 
-    Longer sequences reduce the viable batch size proportionally.
+    With BitNet enabled, forward pass uses ~10x less memory,
+    allowing 3-5x larger batch sizes.
 
     Returns:
         Suggested batch size (int, minimum 1)
     """
     if not torch.cuda.is_available():
-        return 2  # CPU fallback
+        return 4 if bitnet else 2  # CPU: BitNet enables larger batches
 
     try:
         free_mem = torch.cuda.mem_get_info()[0] / (1024 ** 3)  # free VRAM in GB
@@ -529,8 +555,13 @@ def auto_batch_size(max_seq_length: int = 2048) -> int:
     else:
         base = 16
 
-    batch = max(2, int(base * seq_factor))  # Minimum batch_size=2 to avoid noisy gradients
-    logger.info(f"Auto batch size: {batch} (free VRAM: {free_mem:.1f} GB, seq_len: {max_seq_length})")
+    batch = max(2, int(base * seq_factor))
+
+    # BitNet: forward pass uses ~10x less activation memory
+    if bitnet:
+        batch = min(batch * 4, 64)
+
+    logger.info(f"Auto batch size: {batch} (free VRAM: {free_mem:.1f} GB, seq_len: {max_seq_length}, bitnet: {bitnet})")
     return batch
 
 
@@ -601,6 +632,20 @@ def setup_trainer(
     # Enable GPU performance flags
     setup_gpu_optimizations()
 
+    # Check for GaLore optimizer request
+    requested_optim = kwargs.pop('optim', None)
+    use_galore = (requested_optim == 'galore')
+    galore_rank = kwargs.pop('galore_rank', 128)
+    galore_update_freq = kwargs.pop('galore_update_freq', 200)
+    galore_scale = kwargs.pop('galore_scale', 1.0)
+
+    if use_galore:
+        # GaLore uses a custom optimizer passed to Trainer — set optim to
+        # a placeholder that won't create a second optimizer.
+        optim_str = "adamw_torch"
+    else:
+        optim_str = requested_optim or ("adamw_torch_fused" if torch.cuda.is_available() else "adamw_torch")
+
     training_args = TrainingArguments(
         output_dir=output_dir,
         per_device_train_batch_size=per_device_batch_size,
@@ -612,7 +657,7 @@ def setup_trainer(
         bf16=bf16,
         logging_steps=logging_steps,
         save_steps=save_steps,
-        optim=kwargs.pop('optim', "adamw_torch_fused" if torch.cuda.is_available() else "adamw_torch"),
+        optim=optim_str,
         weight_decay=kwargs.pop('weight_decay', 0.01),
         lr_scheduler_type=kwargs.pop('lr_scheduler_type', "cosine"),
         seed=kwargs.pop('seed', 42),
@@ -660,29 +705,53 @@ def setup_trainer(
     
     class MetricsReporterCallback(TrainerCallback):
         """Reports training metrics to Elysium Master with global step tracking."""
-        
+
         def __init__(self, master_url="http://127.0.0.1:5000"):
+            import time as _time
             self.master_url = master_url
             self.job_id = os.environ.get("ELYSIUM_JOB_ID", "unknown")
-            # Step offset for global step tracking across tasks
-            self.step_offset = int(os.environ.get("ELYSIUM_STEP_OFFSET", "0"))
-        
+            self.worker_id = os.environ.get("ELYSIUM_WORKER_ID", "unknown")
+            self._start_time = _time.time()
+            self._batch_size = per_device_batch_size
+            self._seq_length = max_seq_length
+
+        def on_train_begin(self, args, state, control, **kwargs):
+            import time as _time
+            self._start_time = _time.time()
+
         def on_log(self, args, state, control, logs=None, **kwargs):
             if logs is None:
                 return
-            
-            # Calculate global step (offset + local step)
-            global_step = self.step_offset + state.global_step
-            
+
+            # Skip non-training log entries (runtime stats, summaries) that have no loss
+            loss = logs.get("loss")
+            if loss is None:
+                return
+
+            # Re-read step offset each call (changes between tasks in work-stealing loop)
+            step_offset = int(os.environ.get("ELYSIUM_STEP_OFFSET", "0"))
+            global_step = step_offset + state.global_step
+
+            # Estimate throughput: tokens/sec
+            import time as _time
+            elapsed = _time.time() - self._start_time
+            throughput = 0
+            if elapsed > 0 and state.global_step > 0:
+                throughput = round(
+                    (state.global_step * self._batch_size * self._seq_length) / elapsed, 1
+                )
+
             try:
                 import requests
                 requests.post(
                     f"{self.master_url}/api/job/metrics",
                     json={
                         "job_id": self.job_id,
+                        "worker_id": self.worker_id,
                         "step": global_step,
-                        "loss": logs.get("loss", 0.0),
-                        "learning_rate": logs.get("learning_rate", 0.0)
+                        "loss": loss,
+                        "learning_rate": logs.get("learning_rate", 0.0),
+                        "throughput": throughput
                     },
                     timeout=2
                 )
@@ -739,16 +808,56 @@ def setup_trainer(
             )
 
     callbacks = [MetricsReporterCallback(), TrainingDiagnosticsCallback()]
-    
+
+    # Build GaLore optimizer if requested
+    galore_optimizer = None
+    galore_scheduler = None
+    if use_galore:
+        try:
+            from training.galore import make_galore_optimizer
+            galore_optimizer = make_galore_optimizer(
+                model,
+                lr=learning_rate,
+                rank=galore_rank,
+                update_proj_freq=galore_update_freq,
+                weight_decay=training_args.weight_decay,
+                scale=galore_scale,
+            )
+            # Create a linear warmup + cosine scheduler
+            from transformers import get_scheduler
+            num_training_steps = max_steps if max_steps > 0 else 1000
+            galore_scheduler = get_scheduler(
+                "cosine",
+                optimizer=galore_optimizer,
+                num_warmup_steps=warmup_steps,
+                num_training_steps=num_training_steps,
+            )
+            logger.info(
+                f"GaLore optimizer enabled: rank={galore_rank}, "
+                f"update_freq={galore_update_freq}, scale={galore_scale}"
+            )
+            savings = galore_optimizer.get_memory_savings()
+            logger.info(
+                f"GaLore memory savings: {savings['savings_percent']:.1f}% "
+                f"({savings['galore_params']}/{savings['total_params']} params projected)"
+            )
+        except Exception as e:
+            logger.warning(f"GaLore init failed, falling back to AdamW: {e}")
+            galore_optimizer = None
+            galore_scheduler = None
+
     trainer = Trainer(
         model=model,
         args=training_args,
         train_dataset=tokenized_dataset,
         data_collator=data_collator,
         callbacks=callbacks,
+        optimizers=(galore_optimizer, galore_scheduler) if galore_optimizer else (None, None),
     )
-    
+
     logger.info(f"Trainer configured (max_steps={max_steps}, lr={learning_rate})")
+    if galore_optimizer:
+        logger.info("GaLore memory-efficient training ACTIVE")
     logger.info("Metrics reporting enabled")
     return trainer
 

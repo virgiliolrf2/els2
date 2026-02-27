@@ -324,7 +324,7 @@ def finalize_job(job_id, db, worker_id=None, final_loss=0.0,
                         pass
                     hourly_rate = get_gpu_rate(gpu_name)
                     # 10% platform fee, /6 = 10-minute fraction of hourly rate
-                    PLATFORM_FEE = 0.10
+                    PLATFORM_FEE = 0.30
                     CREDIT_PERIOD_FRACTION = 6  # 60min / 6 = 10min per credit
                     credit_amount = (hourly_rate * (1 - PLATFORM_FEE)) / CREDIT_PERIOD_FRACTION
                     db.update_user_balance(wallet_id, credit_amount)

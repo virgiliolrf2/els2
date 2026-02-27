@@ -948,10 +948,16 @@ def handle_serve(args):
     import torch
 
     try:
-        from flask import Flask, request, jsonify
+        from flask import Flask, request, jsonify, Response
     except ImportError:
         print("❌ Flask not installed. Install with: pip install flask")
         return
+
+    try:
+        from transformers import TextIteratorStreamer
+        _has_streamer = True
+    except ImportError:
+        _has_streamer = False
 
     model_path = args.model
     host = args.host
@@ -1012,12 +1018,72 @@ def handle_serve(args):
 
     print("✅ Model loaded!")
 
+    # --- KV Prefix Cache for system prompts ---
+    class PrefixCacheManager:
+        """Caches KV states for common system prompts to skip prefill."""
+
+        def __init__(self, model_ref, tokenizer_ref, max_entries=32):
+            self._model = model_ref
+            self._tokenizer = tokenizer_ref
+            self._cache = {}  # hash → (past_key_values, token_count)
+            self._max = max_entries
+            self._hits = 0
+            self._misses = 0
+
+        def _hash_prefix(self, text):
+            import hashlib
+            return hashlib.md5(text.encode()).hexdigest()
+
+        def get_or_compute(self, system_prompt):
+            """
+            Return cached KV state for system prompt, or compute and cache it.
+            Returns (past_key_values, prefix_token_count) or (None, 0) if no system prompt.
+            """
+            if not system_prompt:
+                return None, 0
+
+            key = self._hash_prefix(system_prompt)
+            if key in self._cache:
+                self._hits += 1
+                return self._cache[key]
+
+            self._misses += 1
+            try:
+                prefix_text = f"<|system|>\n{system_prompt}\n"
+                inputs = self._tokenizer(prefix_text, return_tensors="pt", truncation=True, max_length=512)
+                input_ids = inputs["input_ids"].to(self._model.device)
+
+                with torch.no_grad():
+                    outputs = self._model(input_ids, use_cache=True)
+                    past_kv = outputs.past_key_values
+
+                token_count = input_ids.shape[1]
+                self._cache[key] = (past_kv, token_count)
+
+                # Evict oldest if over capacity
+                if len(self._cache) > self._max:
+                    oldest = next(iter(self._cache))
+                    del self._cache[oldest]
+
+                return past_kv, token_count
+            except Exception:
+                return None, 0
+
+        @property
+        def stats(self):
+            return {"entries": len(self._cache), "hits": self._hits, "misses": self._misses}
+
+    prefix_cache = PrefixCacheManager(model, tokenizer) if model_type == "llm" else None
+
     # --- Create Flask app ---
     app = Flask(__name__)
 
     @app.route("/health", methods=["GET"])
     def health():
-        return jsonify({"status": "ok", "model": model_path, "type": model_type})
+        resp = {"status": "ok", "model": model_path, "type": model_type}
+        if prefix_cache:
+            resp["prefix_cache"] = prefix_cache.stats
+        return jsonify(resp)
 
     if model_type == "llm":
         @app.route("/v1/chat/completions", methods=["POST"])
@@ -1030,6 +1096,7 @@ def handle_serve(args):
             max_tokens = int(body.get("max_tokens", 256))
             temperature = float(body.get("temperature", 0.7))
             top_p = float(body.get("top_p", 0.9))
+            stream = body.get("stream", False)
 
             # Format messages to prompt (ChatML-like)
             parts = []
@@ -1047,7 +1114,53 @@ def handle_serve(args):
                 attention_mask = attention_mask.to(model.device)
 
             prompt_tokens = input_ids.shape[1]
+            completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
 
+            # --- Streaming ---
+            if stream and _has_streamer:
+                streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
+
+                gen_kwargs = {
+                    "input_ids": input_ids,
+                    "max_new_tokens": max_tokens,
+                    "do_sample": temperature > 0,
+                    "top_p": top_p,
+                    "pad_token_id": tokenizer.pad_token_id,
+                    "streamer": streamer,
+                }
+                if attention_mask is not None:
+                    gen_kwargs["attention_mask"] = attention_mask
+                if temperature > 0:
+                    gen_kwargs["temperature"] = temperature
+
+                import threading as _thr
+                _thr.Thread(target=lambda: model.generate(**gen_kwargs), daemon=True).start()
+
+                def sse_gen():
+                    comp_tokens = 0
+                    for text in streamer:
+                        if text:
+                            comp_tokens += 1
+                            chunk = {
+                                "id": completion_id, "object": "chat.completion.chunk",
+                                "created": int(time.time()), "model": model_path,
+                                "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}],
+                            }
+                            yield f"data: {json.dumps(chunk)}\n\n"
+                    # Final chunk
+                    final = {
+                        "id": completion_id, "object": "chat.completion.chunk",
+                        "created": int(time.time()), "model": model_path,
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": comp_tokens, "total_tokens": prompt_tokens + comp_tokens},
+                    }
+                    yield f"data: {json.dumps(final)}\n\n"
+                    yield "data: [DONE]\n\n"
+
+                return Response(sse_gen(), mimetype="text/event-stream",
+                                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+            # --- Non-streaming ---
             gen_kwargs = {
                 "input_ids": input_ids,
                 "max_new_tokens": max_tokens,
@@ -1068,7 +1181,7 @@ def handle_serve(args):
             completion_tokens = len(new_tokens)
 
             response = {
-                "id": f"chatcmpl-{uuid.uuid4().hex[:24]}",
+                "id": completion_id,
                 "object": "chat.completion",
                 "created": int(time.time()),
                 "model": model_path,

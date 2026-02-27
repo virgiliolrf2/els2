@@ -61,6 +61,9 @@ parser.add_argument("--max_ram", type=int, default=0, help="Max RAM in MB (0=aut
 parser.add_argument("--timeout", type=int, default=3600, help="Max execution time in seconds")
 parser.add_argument("--max_gpu_percent", type=int, default=95, help="Max GPU utilization percent before pausing")
 parser.add_argument("--idle_threshold", type=int, default=15, help="External GPU usage percent to trigger pause")
+parser.add_argument("--mode", type=str, choices=["training", "inference", "both"], default="training", help="Worker mode")
+parser.add_argument("--inference_port", type=int, default=8080, help="Port for local inference server")
+parser.add_argument("--inference_model", type=str, default=None, help="Model path or HF ID to serve for inference")
 args = parser.parse_args()
 
 # --- AUTO-DETECT RAM ---
@@ -600,6 +603,7 @@ class ResourceWatchdog(threading.Thread):
         self.idle_threshold = int(os.environ.get('ELYSIUM_IDLE_THRESHOLD', str(args.idle_threshold)))
         self.training_paused = False
         self._training_pid = None
+        self._inference_pid = None
 
     def _check_external_gpu_usage(self):
         """Check if non-Elysium processes are using significant GPU."""
@@ -608,9 +612,34 @@ class ResourceWatchdog(threading.Thread):
         try:
             pynvml.nvmlInit()
             handle = pynvml.nvmlDeviceGetHandleByIndex(0)
-            util = pynvml.nvmlDeviceGetUtilizationRates(handle)
-            pynvml.nvmlShutdown()
-            return util.gpu
+            # Get per-process GPU usage to exclude our own training/inference processes
+            our_pids = set()
+            for pid in (self._training_pid, self._inference_pid):
+                if pid:
+                    our_pids.add(pid)
+                    try:
+                        parent = psutil.Process(pid)
+                        for child in parent.children(recursive=True):
+                            our_pids.add(child.pid)
+                    except Exception:
+                        pass
+            # Sum GPU memory used by non-Elysium processes
+            external_mem = 0
+            try:
+                procs = pynvml.nvmlDeviceGetComputeRunningProcesses(handle)
+                total_mem = pynvml.nvmlDeviceGetMemoryInfo(handle).total
+                for p in procs:
+                    if p.pid not in our_pids:
+                        external_mem += (p.usedGpuMemory or 0)
+                pynvml.nvmlShutdown()
+                # Return external usage as percentage of total VRAM
+                if total_mem > 0:
+                    return int(external_mem / total_mem * 100)
+                return 0
+            except Exception:
+                # Fallback: if per-process query fails, never pause
+                pynvml.nvmlShutdown()
+                return 0
         except Exception:
             return 0
 
@@ -639,8 +668,12 @@ class ResourceWatchdog(threading.Thread):
             print(f"[WATCHDOG] Failed to resume training: {e}", flush=True)
 
     def set_training_pid(self, pid):
-        """Set the PID of the current training process for pause/resume."""
+        """Set the PID of the current training/inference process for pause/resume."""
         self._training_pid = pid
+
+    def set_inference_pid(self, pid):
+        """Set the PID of the inference server process."""
+        self._inference_pid = pid
 
     def run(self):
         while True:
@@ -677,6 +710,105 @@ class ResourceWatchdog(threading.Thread):
                     self._training_pid = None
             time.sleep(2)
 
+# --- INFERENCE SERVER ---
+class InferenceServer:
+    """Manages a local `els serve` subprocess for inference workloads."""
+
+    def __init__(self, python_exec, port=8080):
+        self.python_exec = python_exec
+        self.port = port
+        self.process = None
+        self.model_id = None
+        self._healthy = False
+
+    def start(self, model_path):
+        """Launch `els serve --model <path> --port <port>` as subprocess."""
+        if self.process and self.process.poll() is None:
+            print(f"[INFERENCE] Server already running on port {self.port}", flush=True)
+            return True
+
+        self.model_id = os.path.basename(model_path) if os.path.sep in str(model_path) else str(model_path)
+        cmd = [
+            self.python_exec, "-m", "els", "serve",
+            "--model", str(model_path),
+            "--port", str(self.port),
+            "--host", "0.0.0.0",
+        ]
+        env = os.environ.copy()
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+
+        print(f"[INFERENCE] Starting server: {' '.join(cmd)}", flush=True)
+        try:
+            self.process = subprocess.Popen(
+                cmd, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, bufsize=1,
+            )
+            # Wait a bit for startup
+            time.sleep(3)
+            if self.process.poll() is not None:
+                out = self.process.stdout.read() if self.process.stdout else ""
+                print(f"[INFERENCE] Server exited immediately: {out[:500]}", flush=True)
+                self.process = None
+                return False
+            print(f"[INFERENCE] Server started (PID {self.process.pid}) on port {self.port}", flush=True)
+            return True
+        except Exception as e:
+            print(f"[INFERENCE] Failed to start server: {e}", flush=True)
+            self.process = None
+            return False
+
+    def stop(self):
+        """Kill the inference subprocess."""
+        if self.process:
+            try:
+                parent = psutil.Process(self.process.pid)
+                for child in parent.children(recursive=True):
+                    child.kill()
+                parent.kill()
+            except (psutil.NoSuchProcess, Exception):
+                pass
+            self.process = None
+            self._healthy = False
+            print("[INFERENCE] Server stopped.", flush=True)
+
+    def health_check(self):
+        """GET /health on localhost:port — returns True if healthy."""
+        if not self.process or self.process.poll() is not None:
+            self._healthy = False
+            return False
+        try:
+            r = requests.get(f"http://127.0.0.1:{self.port}/health", timeout=3)
+            self._healthy = r.status_code == 200
+            return self._healthy
+        except Exception:
+            self._healthy = False
+            return False
+
+    @property
+    def is_running(self):
+        return self.process is not None and self.process.poll() is None
+
+    @property
+    def pid(self):
+        return self.process.pid if self.process else None
+
+    def drain_output(self):
+        """Read and print any available output from the inference process."""
+        if self.process and self.process.stdout:
+            try:
+                import select
+                # Non-blocking read
+                while True:
+                    line = self.process.stdout.readline()
+                    if not line:
+                        break
+                    print(f"[INFERENCE] {line.strip()}", flush=True)
+            except Exception:
+                pass
+
+
 # --- MAIN ---
 def main():
     print("--- ELYSIUM NODE (INVISIBLE RUNTIME) ---", flush=True)
@@ -690,7 +822,20 @@ def main():
     runtime = RuntimeManager()
     watchdog = ResourceWatchdog(runtime)
     watchdog.start()
-    
+
+    # 2.1 Inference Server (if mode is inference or both)
+    inference_server = None
+    if args.mode in ("inference", "both") and args.inference_model:
+        inference_server = InferenceServer(runtime.python_exec, port=args.inference_port)
+        if inference_server.start(args.inference_model):
+            print(f"[NODE] Inference server started for model: {args.inference_model}", flush=True)
+            # Track inference PID in watchdog for GPU yield
+            if inference_server.pid:
+                watchdog.set_training_pid(inference_server.pid)
+        else:
+            print("[NODE] WARNING: Inference server failed to start, falling back to training-only", flush=True)
+            inference_server = None
+
     # 2.5 P2P DHT Initialization
     # Start a DHT node on localhost. Initial peers would be a known bootstrap node.
     # For this MVP, we might run a separate DHT process or just init locally.
@@ -787,100 +932,106 @@ def main():
         try:
             poll_count += 1
             if poll_count % 10 == 1:  # Show every 10 polls
-                print(f"[NODE] 📡 Polling... ({poll_count})", flush=True)
-            
-            # Poll
-            r = requests.get(f"{args.master_url}/api/job/current", headers=_auth_headers(), timeout=5)
-            if r.status_code != 200 and poll_count % 10 == 1:
-                print(f"[NODE] ⚠️ Poll returned {r.status_code}: {r.text[:100]}", flush=True)
-            if r.status_code == 200:
-                meta = r.json().get('meta', {})
-                jid = meta.get('job_id')
-                status = meta.get('status')
-                
-                # Check Config Assignment
-                if status == 'ACTIVE' and jid != last_job:
-                    conf = requests.get(f"{args.master_url}/api/job/config/{wid}",
-                                        headers=_auth_headers())
-                    if conf.status_code == 200 and conf.json().get('status') == 'ASSIGNED':
-                        print(f"[NODE] 🆕 Job Assigned: {jid}")
+                mode_label = f" [{args.mode}]" if args.mode != "training" else ""
+                print(f"[NODE] 📡 Polling...{mode_label} ({poll_count})", flush=True)
+
+            # Drain inference server output
+            if inference_server and inference_server.is_running:
+                inference_server.drain_output()
+
+            # Training poll — skip if inference-only mode
+            if args.mode != "inference":
+                r = requests.get(f"{args.master_url}/api/job/current", headers=_auth_headers(), timeout=5)
+                if r.status_code != 200 and poll_count % 10 == 1:
+                    print(f"[NODE] ⚠️ Poll returned {r.status_code}: {r.text[:100]}", flush=True)
+                if r.status_code == 200:
+                    meta = r.json().get('meta', {})
+                    jid = meta.get('job_id')
+                    status = meta.get('status')
+
+                    # Check Config Assignment
+                    if status == 'ACTIVE' and jid != last_job:
+                        conf = requests.get(f"{args.master_url}/api/job/config/{wid}",
+                                            headers=_auth_headers())
+                        if conf.status_code == 200 and conf.json().get('status') == 'ASSIGNED':
+                            print(f"[NODE] 🆕 Job Assigned: {jid}")
+                            runtime.stop_job()
+
+                            # Use the specific worker config assigned by Master
+                            spec = conf.json().get('config')
+
+                            # Determine Entry Point
+                            entry_point = "train.py"
+                            algo_spec = spec.get('AlgorithmSpecification', {})
+                            if 'ContainerEntrypoint' in algo_spec:
+                                ep = algo_spec['ContainerEntrypoint']
+                                if isinstance(ep, list) and len(ep) > 0:
+                                    entry_point = ep[0]
+                                elif isinstance(ep, str):
+                                    entry_point = ep
+
+                            # Determine URL (Config or Code)
+                            target_url = spec.get('ConfigUrl') or spec.get('CodeUrl')
+
+                            # Prepare Env variables based on Spec
+                            run_env = {
+                                "ELYSIUM_JOB_ID": jid,
+                                "ELYSIUM_WORKER_ID": wid,
+                                "SHARD_START": str(spec.get('HyperParameters', {}).get('shard_start', 0)),
+                                "SHARD_END": str(spec.get('HyperParameters', {}).get('shard_end', 0)),
+                                "SHARD_TOTAL": str(spec.get('HyperParameters', {}).get('shard_total', 0)),
+                                "PYTHONUNBUFFERED": "1",
+                                "PYTHONIOENCODING": "utf-8",
+                            }
+
+                            # Pass master URL so runner connects to the correct port
+                            run_env["ELYSIUM_MASTER_URL"] = args.master_url
+
+                            # Pass worker auth token so runner can authenticate with master
+                            if worker_token:
+                                run_env["ELYSIUM_WORKER_TOKEN"] = worker_token
+                                run_env["ELYSIUM_WORKER_AUTH_ID"] = wid
+
+                            # Pass HF Token from environment dictionary
+                            if "Environment" in spec and "HF_TOKEN" in spec["Environment"]:
+                                run_env["HF_TOKEN"] = spec["Environment"]["HF_TOKEN"]
+                            elif os.environ.get("HF_TOKEN"):
+                                run_env["HF_TOKEN"] = os.environ.get("HF_TOKEN")
+
+                            # Pipeline-parallel: pass stage assignment via environment
+                            if "Environment" in spec:
+                                for env_key in ("ELYSIUM_PIPELINE_STAGE",
+                                                "ELYSIUM_P2P_PORT"):
+                                    if env_key in spec["Environment"]:
+                                        run_env[env_key] = spec["Environment"][env_key]
+
+                            started = runtime.run_job(jid, target_url, run_env, entry_point=entry_point, data_url=spec.get('DataUrl'))
+                            if started and runtime.active_process:
+                                watchdog.set_training_pid(runtime.active_process.pid)
+                            last_job = jid
+
+                    # Global Stop
+                    if status != 'ACTIVE' and runtime.active_process:
                         runtime.stop_job()
-                        
-                        # Use the specific worker config assigned by Master
-                        spec = conf.json().get('config')
-                        
-                        # Determine Entry Point
-                        entry_point = "train.py"
-                        algo_spec = spec.get('AlgorithmSpecification', {})
-                        if 'ContainerEntrypoint' in algo_spec:
-                            ep = algo_spec['ContainerEntrypoint']
-                            if isinstance(ep, list) and len(ep) > 0:
-                                entry_point = ep[0]
-                            elif isinstance(ep, str):
-                                entry_point = ep
+                        last_job = None
 
-                        # Determine URL (Config or Code)
-                        target_url = spec.get('ConfigUrl') or spec.get('CodeUrl')
+                # Stream Output
+                if runtime.active_process:
+                    # If piping is disabled (None), checking stdout will fail or be None
+                    if runtime.active_process.stdout:
+                        line = runtime.active_process.stdout.readline()
+                        if line: print(f"[JOB] {line.strip()}", flush=True)
 
-                        # Prepare Env variables based on Spec
-                        run_env = {
-                            "ELYSIUM_JOB_ID": jid,
-                            "ELYSIUM_WORKER_ID": wid,
-                            "SHARD_START": str(spec.get('HyperParameters', {}).get('shard_start', 0)),
-                            "SHARD_END": str(spec.get('HyperParameters', {}).get('shard_end', 0)),
-                            "SHARD_TOTAL": str(spec.get('HyperParameters', {}).get('shard_total', 0)),
-                            "PYTHONUNBUFFERED": "1",
-                            "PYTHONIOENCODING": "utf-8",
-                        }
-
-                        # Pass master URL so runner connects to the correct port
-                        run_env["ELYSIUM_MASTER_URL"] = args.master_url
-
-                        # Pass worker auth token so runner can authenticate with master
-                        if worker_token:
-                            run_env["ELYSIUM_WORKER_TOKEN"] = worker_token
-                            run_env["ELYSIUM_WORKER_AUTH_ID"] = wid
-
-                        # Pass HF Token from environment dictionary
-                        if "Environment" in spec and "HF_TOKEN" in spec["Environment"]:
-                            run_env["HF_TOKEN"] = spec["Environment"]["HF_TOKEN"]
-                        elif os.environ.get("HF_TOKEN"):
-                            run_env["HF_TOKEN"] = os.environ.get("HF_TOKEN")
-
-                        # Pipeline-parallel: pass stage assignment via environment
-                        if "Environment" in spec:
-                            for env_key in ("ELYSIUM_PIPELINE_STAGE",
-                                            "ELYSIUM_P2P_PORT"):
-                                if env_key in spec["Environment"]:
-                                    run_env[env_key] = spec["Environment"][env_key]
-
-                        started = runtime.run_job(jid, target_url, run_env, entry_point=entry_point, data_url=spec.get('DataUrl'))
-                        if started and runtime.active_process:
-                            watchdog.set_training_pid(runtime.active_process.pid)
-                        last_job = jid
-                
-                # Global Stop
-                if status != 'ACTIVE' and runtime.active_process:
-                    runtime.stop_job()
-                    last_job = None
-            
-            # Stream Output
-            if runtime.active_process:
-                # If piping is disabled (None), checking stdout will fail or be None
-                if runtime.active_process.stdout:
-                    line = runtime.active_process.stdout.readline()
-                    if line: print(f"[JOB] {line.strip()}", flush=True)
-                    
-                    if runtime.active_process.poll() is not None:
-                         # Drain
-                        remaining = runtime.active_process.stdout.read()
-                        if remaining: print(f"[JOB] {remaining.strip()}", flush=True)
-                        runtime.active_process = None
-                else:
-                    # Not piping, just check if dead
-                    if runtime.active_process.poll() is not None:
-                         print(f"[JOB] 🏁 Process exited with code {runtime.active_process.returncode}", flush=True)
-                         runtime.active_process = None
+                        if runtime.active_process.poll() is not None:
+                             # Drain
+                            remaining = runtime.active_process.stdout.read()
+                            if remaining: print(f"[JOB] {remaining.strip()}", flush=True)
+                            runtime.active_process = None
+                    else:
+                        # Not piping, just check if dead
+                        if runtime.active_process.poll() is not None:
+                             print(f"[JOB] 🏁 Process exited with code {runtime.active_process.returncode}", flush=True)
+                             runtime.active_process = None
             
             # Heartbeat - include wallet_id so worker gets credited
             hw = get_hardware_profile() # Defined in previous versions, assumed present or simplified here
@@ -893,13 +1044,29 @@ def main():
             except (json.JSONDecodeError, IOError) as cfg_err:
                 logger.warning(f"Failed to read config file: {cfg_err}")
 
+            # Build heartbeat payload
+            heartbeat_data = {
+                "worker_id": wid,
+                "public_key": pub,
+                "hardware": hw,
+                "wallet_id": wallet_id,
+                "worker_mode": args.mode,
+            }
+
+            # Add inference info if running
+            if inference_server and inference_server.is_running:
+                heartbeat_data["inference_port"] = args.inference_port
+                heartbeat_data["inference_models"] = [inference_server.model_id] if inference_server.model_id else []
+                heartbeat_data["inference_capacity"] = 0.0  # TODO: measure tokens/sec
+                # Periodically check health
+                if poll_count % 5 == 0:
+                    if not inference_server.health_check():
+                        print("[NODE] Inference server health check failed, restarting...", flush=True)
+                        inference_server.stop()
+                        inference_server.start(args.inference_model)
+
             requests.post(f"{args.master_url}/api/job/heartbeat",
-                          json={
-                              "worker_id": wid,
-                              "public_key": pub,
-                              "hardware": hw,
-                              "wallet_id": wallet_id
-                          },
+                          json=heartbeat_data,
                           headers=_auth_headers())
             
             time.sleep(2)

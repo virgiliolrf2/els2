@@ -460,22 +460,36 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
                         current_mission['status'] = 'COMPLETED'
                         update_cache_fn()
 
-            # Credit worker
+            # Credit worker (pay-per-work model)
             if steps > 0:
-                hw = db.get_worker_hardware(worker_id) if hasattr(db, 'get_worker_hardware') else '{}'
-                try:
-                    hw_data = json.loads(hw) if isinstance(hw, str) else (hw or {})
-                except Exception:
-                    hw_data = {}
-                gpu_name = hw_data.get('gpu_name', 'CPU')
-                try:
-                    from services.state import get_gpu_rate
-                    rate = get_gpu_rate(gpu_name)
-                except ImportError:
-                    rate = 0.05
-                hours_worked = steps / 3600
-                earnings = rate * hours_worked
+                from services.state import CLIENT_JOBS as _cj_credit
+                job_data = _cj_credit.get(job_id, {})
+                rps = job_data.get('rate_per_step', 0)
+                if rps > 0:
+                    earnings = rps * steps
+                else:
+                    # Fallback for legacy jobs
+                    hw = db.get_worker_hardware(worker_id) if hasattr(db, 'get_worker_hardware') else '{}'
+                    try:
+                        hw_data = json.loads(hw) if isinstance(hw, str) else (hw or {})
+                    except Exception:
+                        hw_data = {}
+                    gpu_name = hw_data.get('gpu_name', 'CPU')
+                    try:
+                        from services.state import get_gpu_rate
+                        rate = get_gpu_rate(gpu_name)
+                    except ImportError:
+                        rate = 0.05
+                    earnings = rate * (1 - 0.30) * steps / 3600
                 db.update_worker_credit(worker_id, steps, earnings)
+
+                # Track per-job worker contributions
+                if job_id in _cj_credit:
+                    _cj_credit[job_id].setdefault('worker_contributions', {})
+                    _cj_credit[job_id]['worker_contributions'][worker_id] = \
+                        _cj_credit[job_id]['worker_contributions'].get(worker_id, 0) + steps
+                    _cj_credit[job_id]['total_steps_completed'] = \
+                        _cj_credit[job_id].get('total_steps_completed', 0) + steps
 
         return jsonify({"status": "ok"})
 
@@ -647,6 +661,18 @@ def init_worker_routes(app, db, scheduler, current_mission, log_fn, update_cache
                 metric_entry['loss'], metric_entry['lr'],
                 metric_entry['throughput']
             )
+        except Exception:
+            pass
+
+        # Push SSE metrics event for real-time chart updates
+        try:
+            notify_fn = flask.current_app.config.get('NOTIFY_JOB_UPDATE')
+            if notify_fn and job_id:
+                notify_fn(job_id, 'metrics', {
+                    'step': metric_entry['step'],
+                    'loss': metric_entry['loss'],
+                    'lr': metric_entry['lr'],
+                })
         except Exception:
             pass
 

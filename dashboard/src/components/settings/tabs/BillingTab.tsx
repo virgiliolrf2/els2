@@ -25,7 +25,7 @@ const PLAN_PRICES: Record<string, number> = {
 }
 
 const PLAN_HOURS: Record<string, number> = {
-  free: 5,
+  free: 0,
   pro: 50,
   enterprise: 250,
 }

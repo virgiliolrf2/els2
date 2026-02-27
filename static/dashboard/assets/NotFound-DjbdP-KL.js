@@ -1,6 +1,0 @@
-import{e,j as t,m as a,bh as n}from"./index-R5cdnsfp.js";/**
- * @license lucide-react v0.468.0 - ISC
- *
- * This source code is licensed under the ISC license.
- * See the LICENSE file in the root directory of this source tree.
- */const s=e("MapPinOff",[["path",{d:"M12.75 7.09a3 3 0 0 1 2.16 2.16",key:"1d4wjd"}],["path",{d:"M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568",key:"12yil7"}],["path",{d:"m2 2 20 20",key:"1ooewy"}],["path",{d:"M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533",key:"lhrkcz"}],["path",{d:"M9.13 9.13a3 3 0 0 0 3.74 3.74",key:"13wojd"}]]);function o(){return t.jsxs(a.div,{initial:{opacity:0,y:8},animate:{opacity:1,y:0},exit:{opacity:0,y:-8},transition:{duration:.25},className:"flex flex-col items-center justify-center py-32 text-center",children:[t.jsx("div",{className:"w-16 h-16 rounded-2xl bg-gray-100 flex items-center justify-center mb-6",children:t.jsx(s,{className:"w-8 h-8 text-gray-400"})}),t.jsx("h1",{className:"text-4xl font-display font-bold text-gray-900 mb-2",children:"404"}),t.jsx("p",{className:"text-gray-500 mb-8",children:"Page not found"}),t.jsx(n,{to:"/",className:"px-5 py-2.5 bg-brand-600 text-white rounded-xl text-sm font-medium hover:bg-brand-700 transition-colors",children:"Go to Dashboard"})]})}export{o as default};

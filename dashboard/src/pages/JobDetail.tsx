@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Download, XCircle, Trash2, Terminal, ChevronDown, Cpu, DollarSign } from 'lucide-react'
+import { ArrowLeft, Download, XCircle, Trash2, Terminal, ChevronDown, Cpu, DollarSign, Clock, Zap, FlaskConical } from 'lucide-react'
 import PageShell from '@/components/layout/PageShell'
 import Card from '@/components/ui/Card'
 import Badge from '@/components/ui/Badge'
@@ -34,7 +34,7 @@ export default function JobDetail() {
   const { id = '' } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { data: job, isLoading } = useJob(id)
-  const isActive = job?.status === 'ACTIVE' || job?.status === 'QUEUED' || job?.status === 'PENDING'
+  const isActive = job?.status === 'ACTIVE'
   const { data: metrics, isLoading: metricsLoading } = useJobMetrics(id, isActive || job?.status === 'COMPLETED')
   const cancel = useCancelJob()
   const deleteJob = useDeleteJob()
@@ -103,13 +103,22 @@ export default function JobDetail() {
             </Button>
           )}
           {job.status === 'COMPLETED' && (
-            <Button
-              icon={<Download className="w-4 h-4" />}
-              onClick={() => api.download(`/v1/jobs/${job.job_id}/download`, `model_${job.job_id}.zip`)
-                .catch((err) => showError(err instanceof Error ? err.message : 'Download failed'))}
-            >
-              Download
-            </Button>
+            <>
+              <Button
+                variant="ghost"
+                icon={<FlaskConical className="w-4 h-4" />}
+                onClick={() => navigate(`/models/playground?model=${job.job_id}`)}
+              >
+                Test
+              </Button>
+              <Button
+                icon={<Download className="w-4 h-4" />}
+                onClick={() => api.download(`/v1/jobs/${job.job_id}/download`, `model_${job.job_id}.zip`)
+                  .catch((err) => showError(err instanceof Error ? err.message : 'Download failed'))}
+              >
+                Download
+              </Button>
+            </>
           )}
         </div>
       }
@@ -209,23 +218,45 @@ export default function JobDetail() {
               {job.workers.map((w, i) => (
                 <div
                   key={w.worker_id || i}
-                  className="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100"
+                  className="flex flex-col p-3 rounded-xl bg-gray-50 border border-gray-100"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-purple-100 flex items-center justify-center">
-                      <Cpu className="w-4 h-4 text-purple-600" />
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-lg bg-purple-100 flex items-center justify-center">
+                        <Cpu className="w-4 h-4 text-purple-600" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-gray-900">{w.gpu}</p>
+                        <p className="text-xs text-gray-500">
+                          {w.vram_gb > 0 ? `${w.vram_gb} GB VRAM` : ''}{w.region ? ` · ${w.region.toUpperCase()}` : ''}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-sm font-medium text-gray-900">{w.gpu}</p>
-                      <p className="text-xs text-gray-500">
-                        {w.vram_gb > 0 ? `${w.vram_gb} GB VRAM` : ''}{w.region ? ` · ${w.region}` : ''}
-                      </p>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                      <span className="text-xs text-emerald-600 font-medium">{w.status}</span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span className="text-xs text-emerald-600 font-medium">{w.status}</span>
-                  </div>
+                  {w.gpu_utilization != null && (
+                    <div className="mt-2 ml-11">
+                      <div className="flex items-center justify-between text-xs mb-1">
+                        <span className="text-gray-500">GPU Utilization</span>
+                        <span className={`font-mono font-medium ${
+                          w.gpu_utilization > 90 ? 'text-emerald-600' :
+                          w.gpu_utilization > 50 ? 'text-amber-600' : 'text-gray-600'
+                        }`}>{w.gpu_utilization}%</span>
+                      </div>
+                      <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${
+                            w.gpu_utilization > 90 ? 'bg-emerald-500' :
+                            w.gpu_utilization > 50 ? 'bg-amber-500' : 'bg-gray-400'
+                          }`}
+                          style={{ width: `${Math.min(w.gpu_utilization, 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

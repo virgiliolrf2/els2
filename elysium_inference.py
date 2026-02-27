@@ -29,6 +29,13 @@ except ImportError:
     AutoTokenizer = None
     TRANSFORMERS_AVAILABLE = False
 
+try:
+    from transformers import TextIteratorStreamer
+    HAS_STREAMER = True
+except ImportError:
+    TextIteratorStreamer = None
+    HAS_STREAMER = False
+
 # Storage directory for trained model outputs
 ELYSIUM_STORAGE_DIR = Path.home() / ".elysium_storage" / "jobs"
 
@@ -174,8 +181,10 @@ class InferenceEngine:
         if temperature > 0:
             gen_kwargs["temperature"] = temperature
 
+        t0 = time.time()
         with torch.no_grad():
             output_ids = self.model.generate(**gen_kwargs)
+        latency = (time.time() - t0) * 1000  # ms
 
         # Decode only the newly generated tokens
         new_tokens = output_ids[0][prompt_token_count:]
@@ -186,7 +195,56 @@ class InferenceEngine:
             "text": completion_text,
             "prompt_tokens": prompt_token_count,
             "completion_tokens": completion_token_count,
+            "latency": latency,
         }
+
+    def generate_stream(self, prompt, max_tokens=256, temperature=0.7, top_p=0.9):
+        """
+        Generator that yields tokens as they are produced.
+        Requires TextIteratorStreamer from transformers.
+        Yields dicts: {"token": str, "prompt_tokens": int, "finish_reason": None|"stop"}
+        """
+        if not HAS_STREAMER:
+            raise RuntimeError("TextIteratorStreamer not available. Update transformers.")
+        if self.model is None or self.tokenizer is None:
+            raise RuntimeError("No model loaded. Call load_model() first.")
+
+        inputs = self.tokenizer(prompt, return_tensors="pt", truncation=True, max_length=2048)
+        input_ids = inputs["input_ids"].to(self.model.device)
+        attention_mask = inputs.get("attention_mask")
+        if attention_mask is not None:
+            attention_mask = attention_mask.to(self.model.device)
+
+        prompt_token_count = input_ids.shape[1]
+
+        streamer = TextIteratorStreamer(self.tokenizer, skip_prompt=True, skip_special_tokens=True)
+
+        gen_kwargs = {
+            "input_ids": input_ids,
+            "max_new_tokens": max_tokens,
+            "do_sample": temperature > 0,
+            "top_p": top_p,
+            "pad_token_id": self.tokenizer.pad_token_id,
+            "streamer": streamer,
+        }
+        if attention_mask is not None:
+            gen_kwargs["attention_mask"] = attention_mask
+        if temperature > 0:
+            gen_kwargs["temperature"] = temperature
+
+        # Run generation in background thread
+        gen_thread = threading.Thread(target=lambda: self.model.generate(**gen_kwargs), daemon=True)
+        gen_thread.start()
+
+        completion_tokens = 0
+        for text in streamer:
+            if text:
+                completion_tokens += 1
+                yield {"token": text, "prompt_tokens": prompt_token_count, "completion_tokens": completion_tokens, "finish_reason": None}
+
+        # Final signal
+        yield {"token": "", "prompt_tokens": prompt_token_count, "completion_tokens": completion_tokens, "finish_reason": "stop"}
+        gen_thread.join(timeout=5)
 
     def unload(self):
         """Free model from memory."""
@@ -286,7 +344,7 @@ def init_inference_routes(app, db, ab_router=None):
     :param db: ElysiumDB instance
     :param ab_router: Optional ABRouter for A/B test traffic splitting
     """
-    from flask import request, jsonify
+    from flask import request, jsonify, Response
 
     # ------------------------------------------------------------------
     # Helper: extract wallet_id from request (header or session)
@@ -366,10 +424,7 @@ def init_inference_routes(app, db, ab_router=None):
         max_tokens = body.get("max_tokens", 256)
         temperature = body.get("temperature", 0.7)
         top_p = body.get("top_p", 0.9)
-        # 'stream' acknowledged but not implemented in this version
         stream = body.get("stream", False)
-        if stream:
-            return jsonify({"error": "Streaming is not yet supported."}), 501
 
         # Build prompt from messages
         prompt = _format_messages_to_prompt(messages)
@@ -380,6 +435,56 @@ def init_inference_routes(app, db, ab_router=None):
         if engine is None:
             return jsonify({"error": f"Engine for model '{model_id}' not found."}), 500
 
+        # --- Streaming response ---
+        if stream:
+            if not HAS_STREAMER:
+                return jsonify({"error": "Streaming is not supported (transformers too old)."}), 501
+
+            completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
+
+            def generate_sse():
+                t0 = time.time()
+                try:
+                    for chunk in engine.generate_stream(
+                        prompt=prompt,
+                        max_tokens=int(max_tokens),
+                        temperature=float(temperature),
+                        top_p=float(top_p),
+                    ):
+                        if chunk["finish_reason"] == "stop":
+                            # Final chunk with usage
+                            final = {
+                                "id": completion_id,
+                                "object": "chat.completion.chunk",
+                                "created": int(time.time()),
+                                "model": model_id,
+                                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                                "usage": {
+                                    "prompt_tokens": chunk["prompt_tokens"],
+                                    "completion_tokens": chunk["completion_tokens"],
+                                    "total_tokens": chunk["prompt_tokens"] + chunk["completion_tokens"],
+                                },
+                            }
+                            yield f"data: {json.dumps(final)}\n\n"
+                        else:
+                            delta = {
+                                "id": completion_id,
+                                "object": "chat.completion.chunk",
+                                "created": int(time.time()),
+                                "model": model_id,
+                                "choices": [{"index": 0, "delta": {"content": chunk["token"]}, "finish_reason": None}],
+                            }
+                            yield f"data: {json.dumps(delta)}\n\n"
+                    yield "data: [DONE]\n\n"
+                except Exception as e:
+                    err = {"error": {"message": str(e)}}
+                    yield f"data: {json.dumps(err)}\n\n"
+                    yield "data: [DONE]\n\n"
+
+            return Response(generate_sse(), mimetype="text/event-stream",
+                            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+        # --- Non-streaming response ---
         try:
             result = engine.generate(
                 prompt=prompt,

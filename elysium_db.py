@@ -1013,6 +1013,215 @@ class ElysiumDB:
                 "UPDATE user_subscriptions SET gpu_hours_used=0 WHERE wallet_id=%s AND status='active'"
             ), (wallet_id,))
 
+    # --- Inference Mesh Columns & Tables ---
+
+    def _ensure_inference_columns(self, cur):
+        """Ensure inference mesh columns exist on workers table."""
+        for col, col_type, default in [
+            ('worker_mode', 'TEXT', "'training'"),
+            ('inference_port', 'INTEGER', 'NULL'),
+            ('inference_models', 'TEXT', 'NULL'),
+            ('inference_capacity', 'REAL', '0.0'),
+        ]:
+            try:
+                cur.execute(self._fix_query(
+                    f"ALTER TABLE workers ADD COLUMN {col} {col_type} DEFAULT {default}"
+                ))
+            except Exception:
+                pass
+
+    def _ensure_inference_tables(self, cur):
+        """Create inference mesh tables if they don't exist."""
+        cur.execute(self._fix_query("""
+            CREATE TABLE IF NOT EXISTS inference_deployments (
+                model_id TEXT PRIMARY KEY,
+                model_path TEXT,
+                model_size_params REAL DEFAULT 0,
+                quantization TEXT DEFAULT 'none',
+                worker_ids TEXT DEFAULT '[]',
+                status TEXT DEFAULT 'pending',
+                created_at REAL,
+                owner_wallet_id TEXT,
+                config TEXT DEFAULT '{}'
+            )
+        """))
+        cur.execute(self._fix_query("""
+            CREATE TABLE IF NOT EXISTS inference_usage (
+                id %s,
+                wallet_id TEXT,
+                model_id TEXT,
+                prompt_tokens INTEGER DEFAULT 0,
+                completion_tokens INTEGER DEFAULT 0,
+                total_tokens INTEGER DEFAULT 0,
+                cost REAL DEFAULT 0.0,
+                worker_id TEXT,
+                latency_ms REAL DEFAULT 0.0,
+                cached INTEGER DEFAULT 0,
+                timestamp REAL
+            )
+        """ % ("SERIAL PRIMARY KEY" if self.type == "POSTGRES" else "INTEGER PRIMARY KEY AUTOINCREMENT")))
+
+    def init_inference_mesh(self):
+        """Initialize inference mesh schema (safe to call multiple times)."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                self._ensure_inference_columns(cur)
+                self._ensure_inference_tables(cur)
+        except Exception as e:
+            print(f"[DB] Inference mesh schema init error: {e}")
+
+    # --- Inference Mesh DB Methods ---
+
+    def get_inference_workers(self, timeout=300):
+        """Get workers configured for inference, seen within timeout."""
+        try:
+            with self.get_cursor() as cur:
+                self._ensure_inference_columns(cur)
+                cur.execute(self._fix_query(
+                    "SELECT * FROM workers WHERE worker_mode IN ('inference','both') AND last_seen > %s"
+                ), (time.time() - timeout,))
+                return cur.fetchall()
+        except Exception as e:
+            print(f"[DB] get_inference_workers error: {e}")
+            return []
+
+    def get_inference_workers_for_model(self, model_id, timeout=300):
+        """Get active inference workers that have a specific model loaded."""
+        try:
+            with self.get_cursor() as cur:
+                self._ensure_inference_columns(cur)
+                cur.execute(self._fix_query(
+                    "SELECT * FROM workers WHERE worker_mode IN ('inference','both') AND last_seen > %s AND inference_models LIKE %s"
+                ), (time.time() - timeout, f'%"{model_id}"%'))
+                return cur.fetchall()
+        except Exception as e:
+            print(f"[DB] get_inference_workers_for_model error: {e}")
+            return []
+
+    def update_worker_inference_info(self, worker_id, worker_mode, inference_port=None, inference_models=None, inference_capacity=0.0):
+        """Update worker's inference capability fields."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                self._ensure_inference_columns(cur)
+                cur.execute(self._fix_query(
+                    "UPDATE workers SET worker_mode=%s, inference_port=%s, inference_models=%s, inference_capacity=%s WHERE worker_id=%s"
+                ), (worker_mode, inference_port,
+                    json.dumps(inference_models) if inference_models else None,
+                    inference_capacity, worker_id))
+        except Exception as e:
+            print(f"[DB] update_worker_inference_info error: {e}")
+
+    def record_inference_usage(self, wallet_id, model_id, prompt_tokens, completion_tokens, cost, worker_id=None, latency_ms=0.0, cached=False):
+        """Record a single inference request for billing audit."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                self._ensure_inference_tables(cur)
+                cur.execute(self._fix_query("""
+                    INSERT INTO inference_usage (wallet_id, model_id, prompt_tokens, completion_tokens, total_tokens, cost, worker_id, latency_ms, cached, timestamp)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """), (wallet_id, model_id, prompt_tokens, completion_tokens,
+                       prompt_tokens + completion_tokens, cost, worker_id,
+                       latency_ms, 1 if cached else 0, time.time()))
+        except Exception as e:
+            print(f"[DB] record_inference_usage error: {e}")
+
+    def deploy_model_to_mesh(self, model_id, model_path, owner_wallet_id, worker_ids=None, model_size_params=0, quantization='none', config=None):
+        """Create or update an inference deployment record."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                self._ensure_inference_tables(cur)
+                cur.execute(self._fix_query("""
+                    INSERT INTO inference_deployments (model_id, model_path, model_size_params, quantization, worker_ids, status, created_at, owner_wallet_id, config)
+                    VALUES (%s, %s, %s, %s, %s, 'deploying', %s, %s, %s)
+                """), (model_id, model_path, model_size_params, quantization,
+                       json.dumps(worker_ids or []), time.time(), owner_wallet_id,
+                       json.dumps(config or {})))
+                return True
+        except Exception as e:
+            # May already exist — try update
+            try:
+                with self.get_cursor(commit=True) as cur:
+                    cur.execute(self._fix_query(
+                        "UPDATE inference_deployments SET model_path=%s, worker_ids=%s, status='deploying', config=%s WHERE model_id=%s"
+                    ), (model_path, json.dumps(worker_ids or []), json.dumps(config or {}), model_id))
+                    return True
+            except Exception as e2:
+                print(f"[DB] deploy_model_to_mesh error: {e2}")
+                return False
+
+    def get_inference_deployment(self, model_id):
+        """Get a single deployment by model_id."""
+        try:
+            with self.get_cursor() as cur:
+                self._ensure_inference_tables(cur)
+                cur.execute(self._fix_query(
+                    "SELECT * FROM inference_deployments WHERE model_id=%s"
+                ), (model_id,))
+                return cur.fetchone()
+        except Exception as e:
+            print(f"[DB] get_inference_deployment error: {e}")
+            return None
+
+    def get_all_inference_deployments(self):
+        """Get all inference deployments."""
+        try:
+            with self.get_cursor() as cur:
+                self._ensure_inference_tables(cur)
+                cur.execute("SELECT * FROM inference_deployments ORDER BY created_at DESC")
+                return cur.fetchall()
+        except Exception as e:
+            print(f"[DB] get_all_inference_deployments error: {e}")
+            return []
+
+    def update_inference_deployment_status(self, model_id, status, worker_ids=None):
+        """Update deployment status and optionally worker list."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                if worker_ids is not None:
+                    cur.execute(self._fix_query(
+                        "UPDATE inference_deployments SET status=%s, worker_ids=%s WHERE model_id=%s"
+                    ), (status, json.dumps(worker_ids), model_id))
+                else:
+                    cur.execute(self._fix_query(
+                        "UPDATE inference_deployments SET status=%s WHERE model_id=%s"
+                    ), (status, model_id))
+        except Exception as e:
+            print(f"[DB] update_inference_deployment_status error: {e}")
+
+    def delete_inference_deployment(self, model_id):
+        """Remove an inference deployment."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "DELETE FROM inference_deployments WHERE model_id=%s"
+                ), (model_id,))
+        except Exception as e:
+            print(f"[DB] delete_inference_deployment error: {e}")
+
+    def get_inference_usage_stats(self, wallet_id=None, since=None):
+        """Get aggregated inference usage stats."""
+        try:
+            with self.get_cursor() as cur:
+                self._ensure_inference_tables(cur)
+                conditions = []
+                params = []
+                if wallet_id:
+                    conditions.append("wallet_id=%s")
+                    params.append(wallet_id)
+                if since:
+                    conditions.append("timestamp>%s")
+                    params.append(since)
+                where = " WHERE " + " AND ".join(conditions) if conditions else ""
+                cur.execute(self._fix_query(f"""
+                    SELECT COUNT(*) as requests, COALESCE(SUM(total_tokens),0) as total_tokens,
+                           COALESCE(SUM(cost),0) as total_cost, COALESCE(AVG(latency_ms),0) as avg_latency
+                    FROM inference_usage{where}
+                """), tuple(params))
+                return cur.fetchone()
+        except Exception as e:
+            print(f"[DB] get_inference_usage_stats error: {e}")
+            return {'requests': 0, 'total_tokens': 0, 'total_cost': 0, 'avg_latency': 0}
+
     # --- Stripe Payment Method Storage ---
 
     def _ensure_payment_columns(self, cur):

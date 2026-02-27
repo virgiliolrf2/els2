@@ -236,6 +236,12 @@ def run():
     elif mode == "swarm_pipeline":
         run_swarm_pipeline(config)
 
+    elif mode == "diloco":
+        run_diloco(config)
+
+    elif mode == "diloco_ws":
+        run_diloco_ws(config)
+
     elif mode == "prebuilt" or mode == "legacy":
         # Legacy Static Sharding
         shard_start = int(os.environ.get("SHARD_START", 0))
@@ -659,13 +665,34 @@ def run_work_stealing(config):
             except Exception:
                 pass
 
+            # Auto-detect dataset format: if it has instruction/output columns, use alpaca format
+            # so the text column is created; otherwise use raw (already has text column)
+            dataset_format = params.get('dataset_format', 'auto')
+            if dataset_format == 'auto':
+                # Peek at dataset to detect format
+                try:
+                    _peek = els.data.prepare_text_dataset(
+                        path=dataset_name, name=dataset_config,
+                        split="train", format="raw", max_samples=1, **data_kwargs
+                    )
+                    _cols = set(_peek.column_names) if hasattr(_peek, 'column_names') else set()
+                    if 'instruction' in _cols and ('output' in _cols or 'response' in _cols):
+                        dataset_format = 'alpaca'
+                        print("[INIT] 🔍 Auto-detected Alpaca/instruction format")
+                    elif 'text' in _cols:
+                        dataset_format = 'raw'
+                    else:
+                        dataset_format = 'alpaca'  # default to alpaca for structured data
+                except Exception:
+                    dataset_format = 'raw'
+
             if dataset_size and dataset_size > STREAMING_THRESHOLD:
                 print(f"[INIT] 🌊 Dataset has {dataset_size} samples (>{STREAMING_THRESHOLD}), using STREAMING mode")
                 full_dataset = els.data.prepare_text_dataset_streaming(
                     path=dataset_name,
                     name=dataset_config,
                     split="train",
-                    format="raw",
+                    format=dataset_format,
                     **data_kwargs
                 )
                 is_streaming = True
@@ -674,7 +701,7 @@ def run_work_stealing(config):
                     path=dataset_name,
                     name=dataset_config,
                     split="train",
-                    format="raw",
+                    format=dataset_format,
                     **data_kwargs
                 )
                 if not is_streaming and hasattr(full_dataset, '__len__') and len(full_dataset) > STREAMING_THRESHOLD:
@@ -762,7 +789,25 @@ def run_work_stealing(config):
 
     max_steps = params.get('max_steps', 0)
 
-    print("[WORKER] 🔄 Entering Work Stealing Loop...")
+    # Detect GPU hardware for dashboard display
+    _gpu_name = 'CPU'
+    _gpu_vram_gb = 0
+    try:
+        if torch.cuda.is_available():
+            _gpu_name = torch.cuda.get_device_name(0)
+            _gpu_vram_gb = round(torch.cuda.get_device_properties(0).total_mem / (1024**3), 1)
+    except Exception:
+        pass
+    # Send GPU info to master immediately
+    try:
+        SESSION.post(f"{MASTER_URL}/api/job/client-progress", json={
+            'job_id': job_id, 'worker_id': worker_id, 'status': 'ACTIVE',
+            'gpu_name': _gpu_name, 'gpu_vram_gb': _gpu_vram_gb
+        }, timeout=5)
+    except Exception:
+        pass
+
+    print(f"[WORKER] 🔄 Entering Work Stealing Loop... ({_gpu_name}, {_gpu_vram_gb}GB VRAM)")
 
     while True:
         # Check for graceful shutdown
@@ -1008,8 +1053,8 @@ def run_work_stealing(config):
                 else:
                     trainer.train_dataset = task_dataset
 
-                # Reset max_steps for this task
-                trainer.args.max_steps = tasks_completed * steps_per_task + steps_per_task
+                # Reset max_steps for this task (NOT cumulative — global_step resets on each .train() call)
+                trainer.args.max_steps = steps_per_task
 
             # Train
             trainer.train(resume_from_checkpoint=False if tasks_completed > 0 else None)
@@ -1033,29 +1078,33 @@ def run_work_stealing(config):
                 'steps': steps_per_task
             }, timeout=5)
 
-            # Metrics
-            SESSION.post(f"{MASTER_URL}/api/job/metrics", json={
-                'job_id': job_id,
-                'worker_id': worker_id,
-                'step': tasks_completed * steps_per_task,
-                'loss': task_loss,
-                'learning_rate': learning_rate,
-                'throughput': count / max(time.time() - task_start_time, 0.1)  # samples/sec
-            }, timeout=5)
-
-            # Report loss and progress to dashboard
+            # Report loss, progress, throughput, and GPU utilization to dashboard
+            # (per-step metrics are sent by MetricsReporterCallback in els/llm.py)
             try:
                 avg_loss = total_loss / tasks_completed if tasks_completed > 0 else 0
                 max_steps = params.get('max_steps', 0)
                 current_step = tasks_completed * steps_per_task
                 progress = int((current_step / max_steps) * 100) if max_steps > 0 else 0
                 progress = min(progress, 99)  # Don't report 100% until truly done
-                SESSION.post(f"{MASTER_URL}/api/job/client-progress", json={
+                throughput = count / max(time.time() - task_start_time, 0.1)
+                # Get GPU utilization %
+                _gpu_util = None
+                try:
+                    if torch.cuda.is_available():
+                        _gpu_util = torch.cuda.utilization(0)
+                except Exception:
+                    pass
+                _progress_data = {
                     'job_id': job_id,
+                    'worker_id': worker_id,
                     'status': 'ACTIVE',
                     'loss': avg_loss,
-                    'progress': progress
-                }, timeout=5)
+                    'progress': progress,
+                    'throughput': throughput
+                }
+                if _gpu_util is not None:
+                    _progress_data['gpu_utilization'] = _gpu_util
+                SESSION.post(f"{MASTER_URL}/api/job/client-progress", json=_progress_data, timeout=5)
             except Exception:
                 pass
 
@@ -1407,9 +1456,11 @@ def run_work_stealing(config):
 
     # Report COMPLETED to dashboard (client-progress endpoint)
     try:
+        _total_gpu_hours = (time.time() - task_start_time) / 3600 if task_start_time else 0
         SESSION.post(f"{MASTER_URL}/api/job/client-progress", json={
             'job_id': job_id, 'status': 'COMPLETED', 'progress': 100,
-            'loss': avg_loss, 'message': 'Training completed successfully!'
+            'loss': avg_loss, 'message': 'Training completed successfully!',
+            'total_gpu_hours': round(_total_gpu_hours, 4)
         }, timeout=10)
     except Exception:
         pass
@@ -1434,6 +1485,826 @@ def run_work_stealing(config):
         pass
 
     print("[CLEANUP] Device cleaned. Ready for next job.")
+
+
+# ============================================================================
+# DiLoCo Data-Parallel Mode
+# ============================================================================
+
+def run_diloco(config):
+    """
+    DiLoCo distributed pre-training / full fine-tuning mode.
+
+    Each worker:
+    1. Downloads global parameters from master
+    2. Trains H steps locally using GaLore optimizer (memory-efficient)
+    3. Computes pseudo-gradient (theta_local - theta_global)
+    4. Sends int8-compressed pseudo-gradient to master
+    5. Receives aggregated pseudo-gradient
+    6. Applies Nesterov outer update
+    7. Repeat until done
+
+    Communication: ~28 KB/step effective (vs 28 GB for standard DDP).
+    Memory: 7B model fits on a single RTX 4090 (24GB) via GaLore.
+    """
+    import torch
+    params = config.get('hyperparameters') or config.get('HyperParameters') or config
+    worker_id = os.environ.get("ELYSIUM_WORKER_ID", "unknown")
+    job_id = os.environ.get("ELYSIUM_JOB_ID", config.get("job_id", ""))
+    master_url = os.environ.get("ELYSIUM_MASTER_URL", MASTER_URL)
+
+    # Auth
+    worker_token = os.environ.get("ELYSIUM_WORKER_TOKEN", "")
+    if worker_token:
+        SESSION.headers.update({
+            "X-Worker-ID": worker_id,
+            "X-Worker-Token": worker_token,
+        })
+
+    print(f"[DiLoCo] Worker {worker_id} starting job {job_id}")
+
+    # ---- Model & Dataset Loading ----
+    model_id = config.get('model_id') or config.get('model_name', '')
+    training_method = params.get('training_method', 'pretrain')
+    max_seq_length = params.get('max_seq_length', 2048)
+    quantization = params.get('quantization', 'none')
+    load_in_4bit = (quantization == '4bit')
+
+    print(f"[DiLoCo] Loading model: {model_id} (4bit={load_in_4bit})")
+
+    try:
+        import els.llm
+        model, tokenizer = els.llm.load_model(
+            model_id,
+            max_seq_length=max_seq_length,
+            load_in_4bit=load_in_4bit,
+        )
+    except Exception as e:
+        print(f"[DiLoCo] Model load failed: {e}")
+        import traceback; traceback.print_exc()
+        return
+
+    # Add LoRA adapters if specified (compatible with GaLore on non-LoRA params)
+    lora_r = params.get('lora_r', 0)
+    if lora_r > 0 and training_method != 'pretrain':
+        try:
+            model = els.llm.add_lora_adapters(
+                model,
+                r=lora_r,
+                alpha=params.get('lora_alpha', 32),
+                dropout=params.get('lora_dropout', 0.0),
+            )
+            print(f"[DiLoCo] LoRA adapters added (r={lora_r})")
+        except Exception as e:
+            print(f"[DiLoCo] LoRA failed, using full model: {e}")
+
+    # ---- Dataset ----
+    dataset_name = config.get('dataset') or config.get('dataset_path', '')
+    hf_dataset_id = config.get('hf_dataset_id', '')
+
+    try:
+        import els.data
+        if hf_dataset_id:
+            dataset = els.data.prepare_text_dataset(
+                hf_dataset_id, tokenizer, max_seq_length,
+                config=config.get('hf_dataset_config'),
+            )
+        elif dataset_name:
+            dataset = els.data.prepare_text_dataset(
+                dataset_name, tokenizer, max_seq_length,
+            )
+        else:
+            print("[DiLoCo] No dataset specified!")
+            return
+    except Exception as e:
+        print(f"[DiLoCo] Dataset load failed: {e}")
+        import traceback; traceback.print_exc()
+        return
+
+    print(f"[DiLoCo] Dataset loaded: {len(dataset)} samples")
+
+    # ---- GaLore Optimizer ----
+    galore_rank = params.get('galore_rank', 128)
+    galore_update_freq = params.get('galore_update_freq', 200)
+    learning_rate = float(params.get('learning_rate', 1e-4))
+    weight_decay = float(params.get('weight_decay', 0.01))
+
+    try:
+        from training.galore import make_galore_optimizer, estimate_vram_usage
+        optimizer = make_galore_optimizer(
+            model,
+            lr=learning_rate,
+            rank=galore_rank,
+            update_proj_freq=galore_update_freq,
+            weight_decay=weight_decay,
+        )
+        print(f"[DiLoCo] GaLore optimizer: rank={galore_rank}")
+        vram = estimate_vram_usage(model, rank=galore_rank)
+        print(f"[DiLoCo] VRAM estimate: standard={vram['total_standard_mb']:.0f}MB, "
+              f"galore={vram['total_galore_mb']:.0f}MB "
+              f"({vram['savings_percent']:.0f}% savings)")
+    except Exception as e:
+        print(f"[DiLoCo] GaLore unavailable, falling back to AdamW: {e}")
+        optimizer = torch.optim.AdamW(
+            [p for p in model.parameters() if p.requires_grad],
+            lr=learning_rate,
+            weight_decay=weight_decay,
+        )
+
+    # ---- DiLoCo Engine ----
+    inner_steps = params.get('inner_steps', 500)
+    outer_lr = float(params.get('outer_lr', 0.7))
+    outer_momentum = float(params.get('outer_momentum', 0.9))
+    max_steps = params.get('max_steps', 10000)
+
+    # Input validation
+    if max_steps <= 0:
+        print("[DiLoCo] ERROR: max_steps must be > 0"); return
+    if inner_steps > max_steps:
+        inner_steps = max_steps
+        print(f"[DiLoCo] WARNING: inner_steps clamped to max_steps={max_steps}")
+
+    try:
+        from training.diloco_engine import DiLoCoEngine
+        from training.diloco_compression import (
+            quantize_int8, serialize_compressed_gradient,
+            deserialize_compressed_gradient, compute_compression_stats,
+        )
+    except ImportError as e:
+        print(f"[DiLoCo] Missing training modules: {e}")
+        return
+
+    engine = DiLoCoEngine(
+        model=model,
+        inner_optimizer=optimizer,
+        outer_lr=outer_lr,
+        outer_momentum=outer_momentum,
+        inner_steps=inner_steps,
+        adaptive=True,
+    )
+    print(f"[DiLoCo] Engine: H={inner_steps}, outer_lr={outer_lr}, "
+          f"outer_momentum={outer_momentum}, adaptive=True")
+
+    # ---- Download Global Parameters (if resuming) ----
+    try:
+        resp = SESSION.get(
+            f"{master_url}/api/diloco/params/{job_id}",
+            timeout=120,
+        )
+        if resp.status_code == 200:
+            import io
+            buf = io.BytesIO(resp.content)
+            state = torch.load(buf, map_location="cpu", weights_only=True)
+            engine.load_state_dict(state)
+            print(f"[DiLoCo] Resumed from outer_step={state.get('outer_step_count', 0)}")
+        elif resp.status_code == 404:
+            print("[DiLoCo] No global params yet (first worker), starting fresh")
+        else:
+            print(f"[DiLoCo] Params fetch: status {resp.status_code}")
+    except Exception as e:
+        print(f"[DiLoCo] Global params fetch failed (starting fresh): {e}")
+
+    # ---- DataLoader ----
+    from torch.utils.data import DataLoader
+
+    batch_size = params.get('batch_size', 2)
+    collator = None
+    try:
+        from transformers import DataCollatorForLanguageModeling
+        collator = DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False)
+    except Exception:
+        pass
+
+    dataloader = DataLoader(
+        dataset, batch_size=batch_size, shuffle=True,
+        collate_fn=collator, drop_last=True, num_workers=0,
+    )
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model.to(device)
+    model.train()
+
+    # ---- Main DiLoCo Training Loop ----
+    global_step = 0
+    outer_syncs = 0
+    last_loss = None
+    data_iter = iter(dataloader)
+
+    print(f"[DiLoCo] Starting training: max_steps={max_steps}, batch_size={batch_size}")
+
+    while global_step < max_steps and not _shutdown_requested:
+        # Get next batch (cycle through dataset)
+        try:
+            batch = next(data_iter)
+        except StopIteration:
+            data_iter = iter(dataloader)
+            batch = next(data_iter)
+
+        # Move to device
+        batch = {k: v.to(device) for k, v in batch.items() if isinstance(v, torch.Tensor)}
+
+        # Forward pass
+        outputs = model(**batch)
+        loss = outputs.loss if hasattr(outputs, 'loss') else outputs[0]
+
+        # NaN/Inf detection — skip corrupt batches
+        if torch.isnan(loss) or torch.isinf(loss):
+            print(f"[DiLoCo] WARNING: NaN/Inf loss at step {global_step}, skipping")
+            optimizer.zero_grad()
+            continue
+
+        # Inner step (backward + optimizer.step + zero_grad)
+        engine.inner_step(loss)
+        global_step += 1
+        last_loss = loss.item()
+
+        # Report progress periodically
+        if global_step % 50 == 0:
+            try:
+                stats = engine.get_stats()
+                SESSION.post(
+                    f"{master_url}/api/job/client-progress",
+                    json={
+                        "job_id": job_id,
+                        "worker_id": worker_id,
+                        "status": "ACTIVE",
+                        "loss": last_loss,
+                        "progress": min(100, int(global_step / max(max_steps, 1) * 100)),
+                        "message": (
+                            f"DiLoCo step {global_step}/{max_steps} "
+                            f"H={stats['current_inner_steps_H']} "
+                            f"outer={stats['outer_step_count']} "
+                            f"loss={last_loss:.4f}"
+                        ),
+                    },
+                    timeout=10,
+                )
+            except Exception:
+                pass
+
+        # ---- Outer Sync ----
+        if engine.should_sync():
+            print(f"[DiLoCo] Outer sync #{outer_syncs + 1} at step {global_step} "
+                  f"(H={engine.current_inner_steps})")
+
+            # Compute pseudo-gradient
+            pseudo_grad = engine.compute_pseudo_gradient()
+
+            # Compress to int8
+            quantized, scales = quantize_int8(pseudo_grad)
+            shapes = {name: tuple(t.shape) for name, t in pseudo_grad.items()}
+            compressed = serialize_compressed_gradient(
+                quantized, scales, shapes,
+                metadata={
+                    "worker_id": worker_id,
+                    "job_id": job_id,
+                    "outer_step": engine._outer_step_count,
+                    "inner_steps_done": engine._inner_step_count,
+                    "global_step": global_step,
+                    "loss": loss.item(),
+                },
+            )
+
+            stats = compute_compression_stats(pseudo_grad, compressed)
+            print(f"[DiLoCo] Pseudo-gradient: {stats['original_mb']:.1f}MB → "
+                  f"{stats['compressed_mb']:.1f}MB ({stats['ratio']}x compression)")
+
+            # Free full-size gradient dict to reclaim memory
+            del pseudo_grad
+
+            # Send to master and receive aggregated (with retry + exponential backoff)
+            import base64
+            sync_payload = {
+                "worker_id": worker_id,
+                "job_id": job_id,
+                "outer_step": engine._outer_step_count,
+                "gradient_b64": base64.b64encode(compressed).decode('ascii'),
+            }
+            sync_success = False
+
+            for attempt in range(3):
+                try:
+                    resp = SESSION.post(
+                        f"{master_url}/api/diloco/sync",
+                        json=sync_payload,
+                        timeout=120 + attempt * 60,
+                    )
+
+                    if resp.status_code == 200:
+                        result = resp.json()
+                        if result.get("aggregated_gradient_b64"):
+                            agg_bytes = base64.b64decode(result["aggregated_gradient_b64"])
+                            agg_grad, _meta = deserialize_compressed_gradient(
+                                agg_bytes, device=str(engine.device),
+                            )
+                            engine.apply_outer_update(agg_grad)
+                            outer_syncs += 1
+                            sync_success = True
+                            print(f"[DiLoCo] Outer update applied "
+                                  f"(next H={engine.current_inner_steps})")
+                        elif result.get("status") == "waiting":
+                            # Poll until aggregation completes (peers still syncing)
+                            workers_so_far = result.get("workers_received", 0)
+                            needed = result.get("workers_needed", 2)
+                            print(f"[DiLoCo] Waiting for peers ({workers_so_far}/{needed}), "
+                                  f"polling for aggregation...")
+                            poll_success = False
+                            for wait_i in range(30):  # Max ~5 minutes
+                                time.sleep(min(10, 2 + wait_i * 2))
+                                try:
+                                    poll = SESSION.get(
+                                        f"{master_url}/api/diloco/sync_status",
+                                        params={"job_id": job_id, "outer_step": engine._outer_step_count},
+                                        timeout=30,
+                                    )
+                                    if poll.status_code == 200:
+                                        poll_data = poll.json()
+                                        if poll_data.get("aggregated_gradient_b64"):
+                                            agg_bytes = base64.b64decode(poll_data["aggregated_gradient_b64"])
+                                            agg_grad, _meta = deserialize_compressed_gradient(
+                                                agg_bytes, device=str(engine.device),
+                                            )
+                                            engine.apply_outer_update(agg_grad)
+                                            outer_syncs += 1
+                                            sync_success = True
+                                            poll_success = True
+                                            print(f"[DiLoCo] Outer update applied after waiting "
+                                                  f"(next H={engine.current_inner_steps})")
+                                            break
+                                except Exception:
+                                    pass
+                            if not poll_success:
+                                print("[DiLoCo] Timeout waiting for aggregation, continuing inner loop")
+                                engine._inner_step_count = 0
+                                sync_success = True  # Don't retry the POST
+                        else:
+                            print(f"[DiLoCo] Sync response: {result.get('status', 'unknown')}")
+                            engine._inner_step_count = 0
+                            sync_success = True
+                        break  # Exit retry loop
+
+                    elif resp.status_code == 409:
+                        # Stale outer_step — don't retry, re-sync from master
+                        print(f"[DiLoCo] Stale outer_step, re-syncing from master")
+                        engine._inner_step_count = 0
+                        sync_success = True
+                        break
+
+                    else:
+                        print(f"[DiLoCo] Sync failed: HTTP {resp.status_code}")
+                        if attempt < 2:
+                            time.sleep(5 * (attempt + 1))
+                            continue
+                        engine._inner_step_count = 0
+
+                except Exception as e:
+                    print(f"[DiLoCo] Sync error (attempt {attempt+1}/3): {e}")
+                    if attempt < 2:
+                        time.sleep(5 * (attempt + 1))
+                        continue
+                    # Final failure: reset and continue training
+                    engine._inner_step_count = 0
+
+    # ---- Finalization ----
+    print(f"[DiLoCo] Training complete: {global_step} steps, {outer_syncs} outer syncs")
+    final_stats = engine.get_stats()
+    print(f"[DiLoCo] Stats: {final_stats}")
+
+    # Save final model
+    output_dir = config.get('output_dir', f'./outputs/{job_id}')
+    try:
+        os.makedirs(output_dir, exist_ok=True)
+        model.save_pretrained(output_dir)
+        tokenizer.save_pretrained(output_dir)
+        print(f"[DiLoCo] Model saved to {output_dir}")
+    except Exception as e:
+        print(f"[DiLoCo] Save failed: {e}")
+
+    # Upload final checkpoint
+    try:
+        weights_b64 = _save_lora_checkpoint_bytes(model)
+        if weights_b64:
+            SESSION.post(
+                f"{master_url}/api/job/checkpoint",
+                json={
+                    "job_id": job_id,
+                    "worker_id": worker_id,
+                    "weights_b64": weights_b64,
+                    "step": "final",
+                    "lora_only": (lora_r > 0),
+                },
+                timeout=60,
+            )
+    except Exception as e:
+        print(f"[DiLoCo] Final checkpoint upload failed: {e}")
+
+    # Notify completion
+    try:
+        SESSION.post(
+            f"{master_url}/api/job/complete",
+            json={
+                "job_id": job_id,
+                "worker_id": worker_id,
+                "status": "SUCCESS",
+                "final_loss": last_loss if last_loss is not None else 0.0,
+            },
+            timeout=30,
+        )
+    except Exception:
+        pass
+
+    # Cleanup
+    try:
+        del model, tokenizer, optimizer, engine
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def run_diloco_ws(config):
+    """
+    Hybrid DiLoCo + Work-Stealing mode.
+
+    Inner loop: fetch unique task shards via work-stealing API.
+    Outer loop: sync pseudo-gradients with DiLoCo.
+
+    Combines the dynamic task allocation of work-stealing with the
+    communication-efficient pseudo-gradient synchronization of DiLoCo.
+    """
+    import base64
+
+    params = config.get('hyperparameters') or config.get('HyperParameters', {})
+    job_id = config.get('job_id', 'unknown')
+    worker_id = config.get('worker_id', 'unknown')
+    master_url = config.get('master_url', 'http://127.0.0.1:5000')
+
+    model_id = config.get('model_id') or config.get('model_name') or params.get('model_id') or params.get('model_name')
+    dataset_name = config.get('dataset') or config.get('dataset_path') or params.get('dataset')
+
+    if not model_id or not dataset_name:
+        print("[DiLoCo-WS] ERROR: Missing model_id or dataset"); return
+
+    # ---- Model & Tokenizer (same as run_diloco) ----
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    lora_r = int(params.get('lora_r', 0))
+    learning_rate = float(params.get('learning_rate', 5e-5))
+    weight_decay = float(params.get('weight_decay', 0.01))
+
+    print(f"[DiLoCo-WS] Loading model: {model_id}")
+    tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    model_kwargs = {"torch_dtype": torch.float16}
+    try:
+        import bitsandbytes
+        model_kwargs["load_in_4bit"] = True
+    except ImportError:
+        pass
+
+    model = AutoModelForCausalLM.from_pretrained(model_id, trust_remote_code=True, **model_kwargs)
+
+    if lora_r > 0:
+        try:
+            from peft import get_peft_model, LoraConfig, TaskType
+            lora_config = LoraConfig(
+                r=lora_r,
+                lora_alpha=int(params.get('lora_alpha', 16)),
+                lora_dropout=float(params.get('lora_dropout', 0.05)),
+                task_type=TaskType.CAUSAL_LM,
+                target_modules=["q_proj", "v_proj", "k_proj", "o_proj"],
+            )
+            model = get_peft_model(model, lora_config)
+            print(f"[DiLoCo-WS] LoRA r={lora_r}")
+        except ImportError:
+            print("[DiLoCo-WS] PEFT not available, training full model")
+
+    # ---- Dataset ----
+    try:
+        from datasets import load_dataset as hf_load_dataset
+        if 'wikitext' in dataset_name.lower():
+            raw_ds = hf_load_dataset('wikitext', 'wikitext-2-raw-v1', split='train', streaming=False)
+        else:
+            raw_ds = hf_load_dataset(dataset_name, split='train', streaming=False)
+    except Exception as e:
+        print(f"[DiLoCo-WS] Dataset load error: {e}"); return
+
+    max_seq = int(params.get('max_seq_length', 512))
+    def tokenize_fn(examples):
+        return tokenizer(examples.get('text', examples.get('content', [''])),
+                         truncation=True, max_length=max_seq, padding='max_length')
+    dataset = raw_ds.map(tokenize_fn, batched=True, remove_columns=raw_ds.column_names)
+    dataset.set_format('torch', columns=['input_ids', 'attention_mask'])
+
+    # ---- Optimizer (GaLore or AdamW) ----
+    try:
+        from training.galore_optimizer import create_galore_optimizer, estimate_galore_vram
+        galore_rank = int(params.get('galore_rank', 128))
+        galore_update_freq = int(params.get('galore_update_freq', 200))
+        optimizer = create_galore_optimizer(
+            model, lr=learning_rate, weight_decay=weight_decay,
+            rank=galore_rank, update_proj_gap=galore_update_freq,
+        )
+        print(f"[DiLoCo-WS] GaLore optimizer: rank={galore_rank}")
+    except Exception as e:
+        print(f"[DiLoCo-WS] GaLore unavailable, falling back to AdamW: {e}")
+        optimizer = torch.optim.AdamW(
+            [p for p in model.parameters() if p.requires_grad],
+            lr=learning_rate, weight_decay=weight_decay,
+        )
+
+    # ---- DiLoCo Engine ----
+    inner_steps = params.get('inner_steps', 500)
+    outer_lr = float(params.get('outer_lr', 0.7))
+    outer_momentum = float(params.get('outer_momentum', 0.9))
+    max_steps = params.get('max_steps', 10000)
+
+    if max_steps <= 0:
+        print("[DiLoCo-WS] ERROR: max_steps must be > 0"); return
+    if inner_steps > max_steps:
+        inner_steps = max_steps
+
+    try:
+        from training.diloco_engine import DiLoCoEngine
+        from training.diloco_compression import (
+            quantize_int8, serialize_compressed_gradient,
+            deserialize_compressed_gradient, compute_compression_stats,
+        )
+    except ImportError as e:
+        print(f"[DiLoCo-WS] Missing training modules: {e}"); return
+
+    engine = DiLoCoEngine(
+        model=model, inner_optimizer=optimizer,
+        outer_lr=outer_lr, outer_momentum=outer_momentum,
+        inner_steps=inner_steps, adaptive=True,
+    )
+
+    # ---- Download Global Parameters (if resuming) ----
+    try:
+        resp = SESSION.get(f"{master_url}/api/diloco/params/{job_id}", timeout=120)
+        if resp.status_code == 200:
+            import io
+            buf = io.BytesIO(resp.content)
+            state = torch.load(buf, map_location="cpu", weights_only=True)
+            engine.load_state_dict(state)
+            print(f"[DiLoCo-WS] Resumed from outer_step={state.get('outer_step_count', 0)}")
+        elif resp.status_code == 404:
+            print("[DiLoCo-WS] No global params yet (first worker), starting fresh")
+    except Exception as e:
+        print(f"[DiLoCo-WS] Global params fetch failed: {e}")
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model.to(device)
+    model.train()
+
+    from torch.utils.data import DataLoader
+    from transformers import DataCollatorForLanguageModeling
+    batch_size = params.get('batch_size', 2)
+    try:
+        collator = DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False)
+    except Exception:
+        collator = None
+
+    # ---- Main Hybrid Training Loop ----
+    global_step = 0
+    outer_syncs = 0
+    last_loss = None
+
+    print(f"[DiLoCo-WS] Starting hybrid training: max_steps={max_steps}, "
+          f"inner_steps={inner_steps}, batch_size={batch_size}")
+
+    while global_step < max_steps and not _shutdown_requested:
+        # === INNER LOOP: Work-stealing tasks ===
+        while not engine.should_sync() and global_step < max_steps and not _shutdown_requested:
+            # Fetch task shard from master via work-stealing API
+            task = None
+            try:
+                resp = SESSION.post(
+                    f"{master_url}/api/job/task",
+                    json={"job_id": job_id, "worker_id": worker_id},
+                    timeout=30,
+                )
+                if resp.status_code == 200:
+                    task = resp.json()
+                elif resp.status_code == 204:
+                    # No tasks available, try stealing
+                    try:
+                        steal_resp = SESSION.post(
+                            f"{master_url}/api/job/steal",
+                            json={"job_id": job_id, "worker_id": worker_id},
+                            timeout=30,
+                        )
+                        if steal_resp.status_code == 200:
+                            task = steal_resp.json()
+                    except Exception:
+                        pass
+            except Exception as e:
+                print(f"[DiLoCo-WS] Task fetch error: {e}")
+
+            if task is None:
+                time.sleep(2)
+                continue
+
+            # Train on the shard
+            shard_start = task.get('start', 0)
+            shard_count = task.get('count', len(dataset))
+            task_id = task.get('task_id', '')
+
+            shard_end = min(shard_start + shard_count, len(dataset))
+            shard_dataset = dataset.select(range(shard_start, shard_end)) if shard_end > shard_start else dataset
+            shard_loader = DataLoader(
+                shard_dataset, batch_size=batch_size, shuffle=True,
+                collate_fn=collator, drop_last=True, num_workers=0,
+            )
+
+            shard_steps = 0
+            for batch in shard_loader:
+                if global_step >= max_steps or _shutdown_requested:
+                    break
+                if engine.should_sync():
+                    break
+
+                batch = {k: v.to(device) for k, v in batch.items() if isinstance(v, torch.Tensor)}
+                outputs = model(**batch)
+                loss = outputs.loss if hasattr(outputs, 'loss') else outputs[0]
+
+                if torch.isnan(loss) or torch.isinf(loss):
+                    optimizer.zero_grad()
+                    continue
+
+                engine.inner_step(loss)
+                global_step += 1
+                shard_steps += 1
+                last_loss = loss.item()
+
+            # Report task completion
+            if task_id and shard_steps > 0:
+                try:
+                    SESSION.post(
+                        f"{master_url}/api/job/task_complete",
+                        json={
+                            "job_id": job_id,
+                            "task_id": task_id,
+                            "worker_id": worker_id,
+                            "steps": shard_steps,
+                        },
+                        timeout=10,
+                    )
+                except Exception:
+                    pass
+
+            # Progress report
+            if global_step % 50 == 0 and last_loss is not None:
+                try:
+                    stats = engine.get_stats()
+                    SESSION.post(
+                        f"{master_url}/api/job/client-progress",
+                        json={
+                            "job_id": job_id,
+                            "worker_id": worker_id,
+                            "status": "ACTIVE",
+                            "loss": last_loss,
+                            "progress": min(100, int(global_step / max(max_steps, 1) * 100)),
+                            "message": (
+                                f"DiLoCo-WS step {global_step}/{max_steps} "
+                                f"H={stats['current_inner_steps_H']} "
+                                f"outer={stats['outer_step_count']} "
+                                f"loss={last_loss:.4f}"
+                            ),
+                        },
+                        timeout=10,
+                    )
+                except Exception:
+                    pass
+
+        # === OUTER SYNC: DiLoCo pseudo-gradient ===
+        if engine.should_sync() and global_step < max_steps:
+            print(f"[DiLoCo-WS] Outer sync #{outer_syncs + 1} at step {global_step}")
+
+            pseudo_grad = engine.compute_pseudo_gradient()
+            quantized, scales = quantize_int8(pseudo_grad)
+            shapes = {name: tuple(t.shape) for name, t in pseudo_grad.items()}
+            compressed = serialize_compressed_gradient(
+                quantized, scales, shapes,
+                metadata={
+                    "worker_id": worker_id, "job_id": job_id,
+                    "outer_step": engine._outer_step_count,
+                    "global_step": global_step,
+                    "loss": last_loss or 0.0,
+                },
+            )
+            del pseudo_grad  # Free memory
+
+            sync_payload = {
+                "worker_id": worker_id, "job_id": job_id,
+                "outer_step": engine._outer_step_count,
+                "gradient_b64": base64.b64encode(compressed).decode('ascii'),
+            }
+
+            for attempt in range(3):
+                try:
+                    resp = SESSION.post(
+                        f"{master_url}/api/diloco/sync",
+                        json=sync_payload,
+                        timeout=120 + attempt * 60,
+                    )
+                    if resp.status_code == 200:
+                        result = resp.json()
+                        if result.get("aggregated_gradient_b64"):
+                            agg_bytes = base64.b64decode(result["aggregated_gradient_b64"])
+                            agg_grad, _meta = deserialize_compressed_gradient(
+                                agg_bytes, device=str(engine.device),
+                            )
+                            engine.apply_outer_update(agg_grad)
+                            outer_syncs += 1
+                            print(f"[DiLoCo-WS] Outer update applied")
+                        elif result.get("status") == "waiting":
+                            # Poll for aggregation
+                            poll_ok = False
+                            for wait_i in range(30):
+                                time.sleep(min(10, 2 + wait_i * 2))
+                                try:
+                                    poll = SESSION.get(
+                                        f"{master_url}/api/diloco/sync_status",
+                                        params={"job_id": job_id, "outer_step": engine._outer_step_count},
+                                        timeout=30,
+                                    )
+                                    if poll.status_code == 200 and poll.json().get("aggregated_gradient_b64"):
+                                        agg_bytes = base64.b64decode(poll.json()["aggregated_gradient_b64"])
+                                        agg_grad, _meta = deserialize_compressed_gradient(
+                                            agg_bytes, device=str(engine.device),
+                                        )
+                                        engine.apply_outer_update(agg_grad)
+                                        outer_syncs += 1
+                                        poll_ok = True
+                                        break
+                                except Exception:
+                                    pass
+                            if not poll_ok:
+                                engine._inner_step_count = 0
+                        else:
+                            engine._inner_step_count = 0
+                        break
+                    elif resp.status_code == 409:
+                        engine._inner_step_count = 0
+                        break
+                    else:
+                        if attempt < 2:
+                            time.sleep(5 * (attempt + 1))
+                            continue
+                        engine._inner_step_count = 0
+                except Exception as e:
+                    print(f"[DiLoCo-WS] Sync error (attempt {attempt+1}/3): {e}")
+                    if attempt < 2:
+                        time.sleep(5 * (attempt + 1))
+                        continue
+                    engine._inner_step_count = 0
+
+    # ---- Finalization ----
+    print(f"[DiLoCo-WS] Training complete: {global_step} steps, {outer_syncs} outer syncs")
+
+    output_dir = config.get('output_dir', f'./outputs/{job_id}')
+    try:
+        os.makedirs(output_dir, exist_ok=True)
+        model.save_pretrained(output_dir)
+        tokenizer.save_pretrained(output_dir)
+    except Exception as e:
+        print(f"[DiLoCo-WS] Save failed: {e}")
+
+    try:
+        weights_b64 = _save_lora_checkpoint_bytes(model)
+        if weights_b64:
+            SESSION.post(
+                f"{master_url}/api/job/checkpoint",
+                json={"job_id": job_id, "worker_id": worker_id,
+                      "weights_b64": weights_b64, "step": "final",
+                      "lora_only": (lora_r > 0)},
+                timeout=60,
+            )
+    except Exception as e:
+        print(f"[DiLoCo-WS] Final checkpoint upload failed: {e}")
+
+    try:
+        SESSION.post(
+            f"{master_url}/api/job/complete",
+            json={"job_id": job_id, "worker_id": worker_id,
+                  "status": "SUCCESS",
+                  "final_loss": last_loss if last_loss is not None else 0.0},
+            timeout=30,
+        )
+    except Exception:
+        pass
+
+    try:
+        del model, tokenizer, optimizer, engine
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
 
 def run_prebuilt_legacy(config, start, count):
     # ... (Keep existing code for rollback/hybrid support) ...
@@ -1557,22 +2428,33 @@ def run_prebuilt_legacy(config, start, count):
 
     # Custom callback to report progress during training
     from transformers import TrainerCallback
+    _train_start_time = time.time()
+
     class ProgressCallback(TrainerCallback):
         def on_step_end(self, args, state, control, **kwargs):
             if state.max_steps > 0:
                 progress = int((state.global_step / state.max_steps) * 100)
                 loss = None
                 lr = None
+                throughput = 0
                 if state.log_history:
                     for entry in reversed(state.log_history):
                         if 'loss' in entry:
                             loss = entry['loss']
                             lr = entry.get('learning_rate')
                             break
+                # Estimate throughput: tokens/sec from elapsed time and step count
+                elapsed = time.time() - _train_start_time
+                if elapsed > 0 and state.global_step > 0:
+                    # Approximate: batch_size * seq_length * steps / elapsed
+                    seq_len = params.get('max_seq_length', 512)
+                    bs = params.get('batch_size', 4)
+                    throughput = round((state.global_step * bs * seq_len) / elapsed, 1)
                 try:
                     SESSION.post(f"{MASTER_URL}/api/job/client-progress", json={
                         'job_id': job_id, 'status': 'ACTIVE',
-                        'progress': progress, 'loss': loss
+                        'progress': progress, 'loss': loss,
+                        'throughput': throughput
                     }, timeout=5)
                 except Exception:
                     pass
@@ -1581,9 +2463,11 @@ def run_prebuilt_legacy(config, start, count):
                     try:
                         SESSION.post(f"{MASTER_URL}/api/job/metrics", json={
                             'job_id': job_id,
+                            'worker_id': worker_id,
                             'step': state.global_step,
                             'loss': loss,
-                            'learning_rate': lr or 0.0
+                            'learning_rate': lr or 0.0,
+                            'throughput': throughput
                         }, timeout=5)
                     except Exception:
                         pass

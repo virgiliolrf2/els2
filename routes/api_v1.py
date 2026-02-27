@@ -285,12 +285,22 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
             log_master(f"API Job: {job_id} by {wallet_id[:8]}")
             return jsonify({'success': True, 'job': job})
 
-        user_jobs = [j for j in CLIENT_JOBS.values() if j.get('wallet_id') == wallet_id]
-        # Ensure created_at on all jobs
-        for j in user_jobs:
+        # Merge in-memory jobs with DB (DB has completed/historical jobs)
+        user_jobs = {j['job_id']: j for j in CLIENT_JOBS.values() if j.get('wallet_id') == wallet_id}
+        try:
+            db_jobs = db.get_user_jobs(wallet_id) if hasattr(db, 'get_user_jobs') else []
+            for dj in (db_jobs or []):
+                dj_dict = dict(dj)
+                jid = dj_dict.get('job_id')
+                if jid and jid not in user_jobs:
+                    user_jobs[jid] = dj_dict
+        except Exception:
+            pass
+        jobs_list = list(user_jobs.values())
+        for j in jobs_list:
             if 'created_at' not in j:
                 j['created_at'] = j.get('created', 0)
-        return jsonify({'jobs': user_jobs})
+        return jsonify({'jobs': jobs_list})
 
     @app.route('/api/v1/jobs/<job_id>', methods=['GET', 'DELETE'])
     def api_v1_job_detail(job_id):
@@ -338,21 +348,37 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
         # Enrich with worker/GPU data
         try:
             from services.state import GPU_HOURLY_RATE
+            assigned_worker = job.get('assigned_worker_id')
             active_workers = db.get_active_workers(timeout=300)
             workers_list = []
             for w in (active_workers or []):
+                w_id = w.get('worker_id', '')
+                # Filter to job-specific worker if assigned
+                if assigned_worker and w_id != assigned_worker:
+                    continue
                 hw_raw = w.get('hardware_specs', '{}')
                 specs = json.loads(hw_raw) if isinstance(hw_raw, str) else (hw_raw or {})
                 gpu_name = specs.get('gpu_name') or specs.get('gpu_model', 'Unknown')
                 vram_mb = specs.get('vram_mb', 0)
                 vram_gb = round(vram_mb / 1024, 1) if vram_mb else specs.get('vram_gb', 0)
                 workers_list.append({
-                    'worker_id': w.get('worker_id', ''),
+                    'worker_id': w_id,
                     'gpu': gpu_name,
                     'vram_gb': vram_gb,
                     'region': w.get('region', 'GLOBAL'),
-                    'status': 'active'
+                    'status': 'training' if w_id == assigned_worker else 'active'
                 })
+
+            # Synthetic fallback: job is active with assigned worker but worker not in DB yet
+            if not workers_list and job.get('status') in ('ACTIVE', 'TRAINING') and assigned_worker:
+                workers_list.append({
+                    'worker_id': assigned_worker,
+                    'gpu': job.get('gpu_name', 'GPU'),
+                    'vram_gb': 0,
+                    'region': 'LOCAL',
+                    'status': 'training'
+                })
+
             job_response['workers'] = workers_list
 
             # Cost tracking
@@ -387,6 +413,63 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
             job_response['cost_interval'] = interval
         except Exception as e:
             log_master(f"Worker enrichment failed: {e}", type="WARN")
+
+        # Enrich with usage/billing data
+        try:
+            from routes.dashboard_api import BILLING_PLAN_CATALOG
+
+            user = db.get_user_by_wallet(wallet_id) if hasattr(db, 'get_user_by_wallet') else None
+            plan = user.get('plan', 'free') if user else 'free'
+            catalog = BILLING_PLAN_CATALOG.get(plan, BILLING_PLAN_CATALOG['free'])
+
+            # Calculate GPU hours for this job from elapsed time
+            created_at = job.get('created_at', job.get('created', time.time()))
+            if isinstance(created_at, str):
+                try:
+                    import datetime
+                    created_at = datetime.datetime.fromisoformat(created_at).timestamp()
+                except Exception:
+                    created_at = time.time()
+            if job.get('status') in ('ACTIVE', 'TRAINING'):
+                elapsed_seconds = time.time() - created_at
+            else:
+                completed_at = job.get('completed_at', time.time())
+                if isinstance(completed_at, str):
+                    try:
+                        import datetime
+                        completed_at = datetime.datetime.fromisoformat(completed_at).timestamp()
+                    except Exception:
+                        completed_at = time.time()
+                elapsed_seconds = completed_at - created_at
+            job_gpu_hours = round(max(0, elapsed_seconds) / 3600, 4)
+
+            # Get plan-level usage
+            sub = db.get_user_subscription(wallet_id) if hasattr(db, 'get_user_subscription') else None
+            gpu_hours_included = catalog['gpu_hours_included']
+            if sub:
+                total_gpu_hours_used = float(sub.get('gpu_hours_used', 0) or 0)
+                gpu_hours_included = float(sub.get('gpu_hours_included', gpu_hours_included))
+            else:
+                total_gpu_hours_used = job_gpu_hours
+
+            gpu_hours_remaining = max(0, gpu_hours_included - total_gpu_hours_used)
+            extra_hours = max(0, total_gpu_hours_used - gpu_hours_included)
+            extra_rate = catalog.get('price_per_extra_hour', 0.50)
+
+            job_response['usage'] = {
+                'job_gpu_hours': job_gpu_hours,
+                'plan': plan,
+                'plan_name': catalog.get('name', 'Free Plan'),
+                'gpu_hours_included': gpu_hours_included,
+                'gpu_hours_used': round(total_gpu_hours_used, 2),
+                'gpu_hours_remaining': round(gpu_hours_remaining, 2),
+                'extra_hours': round(extra_hours, 2),
+                'extra_rate': extra_rate,
+                'extra_cost': round(extra_hours * extra_rate, 2),
+                'price_monthly': catalog.get('amount', 0) / 100,
+            }
+        except Exception as e:
+            log_master(f"Usage enrichment failed: {e}", type="WARN")
 
         return jsonify({'job': job_response})
 
@@ -424,6 +507,18 @@ def init_api_v1_routes(app, db, log_fn, storage_dir, client_jobs_ref, training_m
 
         if not model_dir:
             return jsonify({'error': 'Model file not found'}), 404
+
+        # Regenerate README if it's the generic PEFT template
+        readme_path = model_dir / "README.md"
+        try:
+            if readme_path.exists():
+                readme_text = readme_path.read_text(encoding='utf-8', errors='ignore')
+                if '[More Information Needed]' in readme_text:
+                    # Import from master if available
+                    from elysium_master import _generate_model_readme
+                    _generate_model_readme(job_id, model_dir)
+        except Exception:
+            pass
 
         files = [f for f in model_dir.iterdir() if f.is_file()]
         if len(files) == 1:

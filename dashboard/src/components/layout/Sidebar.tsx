@@ -54,6 +54,7 @@ const navGroups: NavGroup[] = [
       { to: '/jobs', icon: ListTodo, label: 'Jobs' },
       { to: '/datasets', icon: Database, label: 'Datasets' },
       { to: '/models', icon: Box, label: 'Models' },
+      { to: '/models/playground', icon: FlaskConical, label: 'Test Studio' },
     ],
   },
   {

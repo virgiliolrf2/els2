@@ -191,7 +191,10 @@ class DiLoCoEngine:
 
         self._inner_step_count += 1
         self._total_inner_steps += 1
-        self._loss_history.append(loss.item())
+
+        loss_val = loss.item()
+        if not (math.isnan(loss_val) or math.isinf(loss_val)):
+            self._loss_history.append(loss_val)
 
         return loss
 
