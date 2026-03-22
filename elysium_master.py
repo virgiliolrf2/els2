@@ -9964,6 +9964,14 @@ if __name__ == "__main__":
         INFERENCE_MESH.health_check_loop()
         app.config['INFERENCE_MESH'] = INFERENCE_MESH
         print("[BOOT] Inference Mesh initialized (gateway + geo-routing + health checks + optimizations).")
+
+        # Commercial API routes (pricing, catalog, analytics)
+        try:
+            from routes.api_commercial import init_api_commercial_routes
+            init_api_commercial_routes(app, DB, INFERENCE_MESH, log_master)
+            print("[BOOT] API commercial routes registered.")
+        except Exception as e:
+            print(f"[BOOT] API commercial routes skipped: {e}")
     except Exception as e:
         print(f"[BOOT] Inference Mesh skipped: {e}")
 

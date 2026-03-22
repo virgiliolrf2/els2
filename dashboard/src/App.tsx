@@ -28,6 +28,7 @@ const Monitoring = lazy(() => import('@/pages/Monitoring'))
 const Pipelines = lazy(() => import('@/pages/Pipelines'))
 const ABTesting = lazy(() => import('@/pages/ABTesting'))
 const Fairness = lazy(() => import('@/pages/Fairness'))
+const ApiHub = lazy(() => import('@/pages/ApiHub'))
 const NotFound = lazy(() => import('@/pages/NotFound'))
 
 function PageFallback() {
@@ -68,6 +69,7 @@ function ProtectedLayout() {
                     <Route path="/pipelines" element={<Pipelines />} />
                     <Route path="/ab-testing" element={<ABTesting />} />
                     <Route path="/fairness" element={<Fairness />} />
+                    <Route path="/api" element={<ApiHub />} />
                     <Route path="/billing" element={<Billing />} />
                     {/* Removed routes redirect to their new homes */}
                     <Route path="/registry" element={<Navigate to="/models" replace />} />

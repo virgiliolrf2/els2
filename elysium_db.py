@@ -1497,6 +1497,86 @@ class ElysiumDB:
             print(f"[DB] get_web_worker_stats error: {e}")
             return None
 
+    def get_inference_usage_daily(self, wallet_id, days=30):
+        """Aggregate inference_usage by day for chart data."""
+        try:
+            since = time.time() - days * 86400
+            with self.get_cursor() as cur:
+                self._ensure_inference_tables(cur)
+                if self.type == "POSTGRES":
+                    date_expr = "to_char(to_timestamp(timestamp), 'YYYY-MM-DD')"
+                else:
+                    date_expr = "date(timestamp, 'unixepoch')"
+                cur.execute(self._fix_query(f"""
+                    SELECT {date_expr} as day,
+                           COUNT(*) as requests,
+                           COALESCE(SUM(prompt_tokens),0) as prompt_tokens,
+                           COALESCE(SUM(completion_tokens),0) as completion_tokens,
+                           COALESCE(SUM(cost),0) as cost,
+                           COALESCE(AVG(latency_ms),0) as avg_latency,
+                           COALESCE(SUM(cached),0) as cache_hits
+                    FROM inference_usage
+                    WHERE wallet_id=%s AND timestamp>%s
+                    GROUP BY {date_expr}
+                    ORDER BY day
+                """), (wallet_id, since))
+                rows = cur.fetchall()
+                return [dict(r) if hasattr(r, 'keys') else {
+                    "day": r[0], "requests": r[1], "prompt_tokens": r[2],
+                    "completion_tokens": r[3], "cost": r[4],
+                    "avg_latency": r[5], "cache_hits": r[6],
+                } for r in rows]
+        except Exception as e:
+            print(f"[DB] get_inference_usage_daily error: {e}")
+            return []
+
+    def get_inference_usage_by_model(self, wallet_id, since=None):
+        """Get per-model usage breakdown."""
+        try:
+            since = since or (time.time() - 30 * 86400)
+            with self.get_cursor() as cur:
+                self._ensure_inference_tables(cur)
+                cur.execute(self._fix_query("""
+                    SELECT model_id,
+                           COUNT(*) as requests,
+                           COALESCE(SUM(total_tokens),0) as tokens,
+                           COALESCE(SUM(cost),0) as cost,
+                           COALESCE(AVG(latency_ms),0) as avg_latency
+                    FROM inference_usage
+                    WHERE wallet_id=%s AND timestamp>%s
+                    GROUP BY model_id
+                    ORDER BY cost DESC
+                """), (wallet_id, since))
+                rows = cur.fetchall()
+                return [dict(r) if hasattr(r, 'keys') else {
+                    "model_id": r[0], "requests": r[1], "tokens": r[2],
+                    "cost": r[3], "avg_latency": r[4],
+                } for r in rows]
+        except Exception as e:
+            print(f"[DB] get_inference_usage_by_model error: {e}")
+            return []
+
+    def get_inference_cache_hit_rate(self, wallet_id, since=None):
+        """Get cache hit rate for a wallet."""
+        try:
+            since = since or (time.time() - 30 * 86400)
+            with self.get_cursor() as cur:
+                self._ensure_inference_tables(cur)
+                cur.execute(self._fix_query("""
+                    SELECT COUNT(*) as total, COALESCE(SUM(cached),0) as hits
+                    FROM inference_usage
+                    WHERE wallet_id=%s AND timestamp>%s
+                """), (wallet_id, since))
+                row = cur.fetchone()
+                if row:
+                    total = row[0] if isinstance(row, (list, tuple)) else row.get("total", 0)
+                    hits = row[1] if isinstance(row, (list, tuple)) else row.get("hits", 0)
+                    return hits / total if total > 0 else 0.0
+                return 0.0
+        except Exception as e:
+            print(f"[DB] get_inference_cache_hit_rate error: {e}")
+            return 0.0
+
     # --- Stripe Payment Method Storage ---
 
     def _ensure_payment_columns(self, cur):

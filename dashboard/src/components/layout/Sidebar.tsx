@@ -19,6 +19,7 @@ import {
   Workflow,
   GitMerge,
   Scale,
+  Plug,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -78,6 +79,7 @@ const navGroups: NavGroup[] = [
   {
     id: 'standalone-bottom',
     items: [
+      { to: '/api', icon: Plug, label: 'API Hub' },
       { to: '/billing', icon: CreditCard, label: 'Billing' },
     ],
   },

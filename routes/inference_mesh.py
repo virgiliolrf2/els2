@@ -15,19 +15,65 @@ import uuid
 from flask import request, jsonify, Response
 
 
-# ── Pricing Constants ────────────────────────────────────────────────
+# ── Tiered Pricing ───────────────────────────────────────────────────
 
-INFERENCE_PRICING = {
-    "input": 5.0,           # $5.00 / 1M input tokens
-    "output": 8.0,          # $8.00 / 1M output tokens
-    "cached_input": 1.0,    # 80% discount for cache hits
+PRICING_TIERS = {
+    "nano": {
+        "label": "Nano", "max_params_b": 3,
+        "input": 0.07, "output": 0.17, "cached_input": 0.014,
+        "examples": "Phi-3, Llama 3.2 1B/3B",
+    },
+    "small": {
+        "label": "Small", "max_params_b": 13,
+        "input": 0.21, "output": 0.50, "cached_input": 0.042,
+        "examples": "Llama 8B, Mistral 7B, Qwen 8B",
+    },
+    "medium": {
+        "label": "Medium", "max_params_b": 70,
+        "input": 0.57, "output": 1.71, "cached_input": 0.114,
+        "examples": "Llama 70B, DeepSeek 67B",
+    },
+    "large": {
+        "label": "Large", "max_params_b": float("inf"),
+        "input": 1.43, "output": 5.00, "cached_input": 0.286,
+        "examples": "Llama 405B, fine-tuned 70B+",
+    },
 }
 
+VOLUME_DISCOUNTS = [
+    {"threshold_tokens": 2_000_000_000, "discount": 0.30, "label": "2B+"},
+    {"threshold_tokens":   500_000_000, "discount": 0.20, "label": "500M+"},
+    {"threshold_tokens":   100_000_000, "discount": 0.10, "label": "100M+"},
+]
 
-def _calculate_cost(prompt_tokens, completion_tokens, cached=False):
-    """Calculate inference cost in dollars."""
-    input_rate = INFERENCE_PRICING["cached_input"] if cached else INFERENCE_PRICING["input"]
-    return (prompt_tokens * input_rate + completion_tokens * INFERENCE_PRICING["output"]) / 1_000_000
+WORKER_SHARE = 0.70  # 70 % of revenue goes to GPU workers
+
+# Optional per-model overrides: model_id -> tier key
+MODEL_TIER_OVERRIDES: dict[str, str] = {}
+
+
+def _resolve_tier(model_id, db=None):
+    """Map a model_id to a pricing tier key."""
+    if model_id in MODEL_TIER_OVERRIDES:
+        return MODEL_TIER_OVERRIDES[model_id]
+    if db:
+        try:
+            dep = db.get_inference_deployment(model_id)
+            if dep:
+                size = dep.get("model_size_params") or 0
+                for key in ("nano", "small", "medium", "large"):
+                    if size <= PRICING_TIERS[key]["max_params_b"]:
+                        return key
+        except Exception:
+            pass
+    return "small"  # safe default
+
+
+def _calculate_cost(prompt_tokens, completion_tokens, model_id="", db=None, cached=False):
+    """Calculate inference cost in dollars using tiered pricing."""
+    tier = PRICING_TIERS[_resolve_tier(model_id, db)]
+    input_rate = tier["cached_input"] if cached else tier["input"]
+    return (prompt_tokens * input_rate + completion_tokens * tier["output"]) / 1_000_000
 
 
 def init_inference_mesh_routes(app, db, mesh, log_fn=None, deduct_fn=None, credit_worker_fn=None):
@@ -43,7 +89,7 @@ def init_inference_mesh_routes(app, db, mesh, log_fn=None, deduct_fn=None, credi
     """
     log = log_fn or (lambda msg, **kw: print(f"[MESH-API] {msg}", flush=True))
 
-    WORKER_POOL_FRACTION = 0.70
+    WORKER_POOL_FRACTION = WORKER_SHARE
 
     def _get_wallet_id():
         """Extract wallet_id from X-API-Key header (uses same hash pattern as master)."""
@@ -129,7 +175,7 @@ def init_inference_mesh_routes(app, db, mesh, log_fn=None, deduct_fn=None, credi
 
                 # Bill after stream completes
                 if total_prompt_tokens or total_completion_tokens:
-                    cost = _calculate_cost(total_prompt_tokens, total_completion_tokens)
+                    cost = _calculate_cost(total_prompt_tokens, total_completion_tokens, model_id, db)
                     if deduct_fn and cost > 0:
                         deduct_fn(wallet_id, cost, model_id, db)
                     if credit_worker_fn and worker_id and cost > 0:
@@ -155,7 +201,7 @@ def init_inference_mesh_routes(app, db, mesh, log_fn=None, deduct_fn=None, credi
             usage = result.get("usage", {})
             prompt_tokens = usage.get("prompt_tokens", 0)
             completion_tokens = usage.get("completion_tokens", 0)
-            cost = _calculate_cost(prompt_tokens, completion_tokens)
+            cost = _calculate_cost(prompt_tokens, completion_tokens, model_id, db)
 
             if deduct_fn and cost > 0:
                 deduct_fn(wallet_id, cost, model_id, db)
