@@ -105,9 +105,14 @@ class StripePaymentProcessor:
     def handle_webhook(self, payload, sig_header):
         """Process Stripe webhook events."""
         try:
-            if self.webhook_secret:
+            if self.webhook_secret and self.webhook_secret != 'whsec_xxx':
                 event = self.stripe.Webhook.construct_event(payload, sig_header, self.webhook_secret)
+            elif self.live_mode:
+                # In live mode, NEVER accept unverified webhooks
+                return False, "Webhook secret not configured in LIVE mode"
             else:
+                # Test mode: allow unverified for local development
+                print("[PAYMENTS] WARNING: Accepting unverified webhook (TEST mode only)")
                 event = json.loads(payload)
         except (ValueError, self.stripe.error.SignatureVerificationError) as e:
             return False, str(e)
@@ -276,8 +281,14 @@ class PolygonUSDTProcessor:
             Transaction hash string or None on failure
         """
         if not self.enabled:
-            print("[POLYGON] Payouts not enabled. Returning simulated tx.")
-            return f"0xsim_{int(time.time())}_{int(amount_usd*100)}"
+            if not self.admin_wallet:
+                print(f"[POLYGON] USDT payout SKIPPED (${amount_usd:.2f} to {to_address[:12]}...): "
+                      "POLYGON_ADMIN_WALLET not configured. Set env vars to enable crypto payouts.")
+            elif not self.admin_key:
+                print(f"[POLYGON] USDT payout SKIPPED: POLYGON_ADMIN_PRIVATE_KEY not configured.")
+            elif not self.w3:
+                print(f"[POLYGON] USDT payout SKIPPED: web3 library not installed (pip install web3).")
+            return None  # Return None instead of fake tx hash to signal failure clearly
 
         try:
             from web3 import Web3

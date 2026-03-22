@@ -199,14 +199,93 @@ except ImportError:
     print("[BOOT] ⚠️ Hivemind not found (Windows?). Running in reduced mode without P2P DHT.")
     hivemind = None
     
-    # Mock DHT for Windows compatibility
+    # Mock DHT — used only when WSL bridge also fails
     class MockDHT:
         def __init__(self, start=False, initial_peers=None, host_maddrs=None):
             pass
         def get_visible_maddrs(self): return []
         def get(self, key, latest=True): return None
-    
-    # Attach Mock to a fake module structure if needed, or just use logic in start_dht_service
+
+    class WSLDHTProxy:
+        """Proxy to hivemind DHT running inside WSL via HTTP bridge."""
+
+        def __init__(self, bridge_port=8401):
+            self.bridge_port = bridge_port
+            self.bridge_url = f"http://127.0.0.1:{bridge_port}"
+            self._process = None
+            self._ready = False
+
+        def start(self):
+            """Launch dht_bridge.py inside WSL and wait for it to be ready."""
+            import subprocess as _sp
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            drive, _path = os.path.splitdrive(script_dir)
+            wsl_dir = f"/mnt/{drive.lower().replace(':', '')}{_path.replace(os.sep, '/')}"
+            bridge_script = f"{wsl_dir}/dht_bridge.py"
+            venv_python = "~/.elysium_master_env/bin/python3"
+
+            # Try venv python first, fallback to system python3
+            cmd = (
+                f"{{ {venv_python} {bridge_script} {self.bridge_port} 2>&1; }} || "
+                f"{{ python3 {bridge_script} {self.bridge_port} 2>&1; }}"
+            )
+            try:
+                self._process = _sp.Popen(
+                    ["wsl", "bash", "-c", cmd],
+                    stdout=_sp.PIPE, stderr=_sp.STDOUT, text=True,
+                )
+            except Exception as e:
+                print(f"[DHT-WSL] Failed to launch WSL process: {e}", flush=True)
+                return False
+
+            # Stream output in background so it doesn't block
+            def _reader():
+                for line in self._process.stdout:
+                    print(f"[DHT-WSL] {line.rstrip()}", flush=True)
+            threading.Thread(target=_reader, daemon=True).start()
+
+            # Wait up to 30s for bridge to become ready
+            import requests as _rq
+            for i in range(30):
+                time.sleep(1)
+                try:
+                    r = _rq.get(f"{self.bridge_url}/health", timeout=2)
+                    if r.status_code == 200:
+                        self._ready = True
+                        return True
+                except Exception:
+                    pass
+            print("[DHT-WSL] Bridge did not become ready in 30s", flush=True)
+            return False
+
+        def get_visible_maddrs(self):
+            if not self._ready:
+                return []
+            try:
+                r = requests.get(f"{self.bridge_url}/maddrs", timeout=5)
+                return r.json().get("maddrs", [])
+            except Exception:
+                return []
+
+        def get(self, key, latest=True):
+            if not self._ready:
+                return None
+            try:
+                r = requests.get(f"{self.bridge_url}/get/{key}", timeout=5)
+                data = r.json()
+                if data.get("value") is not None:
+                    class _Entry:
+                        def __init__(self, v): self.value = v
+                    return _Entry(data["value"])
+            except Exception:
+                pass
+            return None
+
+        def stop(self):
+            if self._process:
+                self._process.terminate()
+                self._process = None
+            self._ready = False
     
 import transformers
 import datasets
@@ -1276,6 +1355,24 @@ def api_get_task(worker_id):
             if coord:
                 task['coordinator_url'] = coord['url']
             task['region'] = worker.get('region', 'GLOBAL')
+
+        # Gravitational Compute: scale steps/batch per worker's power
+        _grav = app.config.get('GRAVITY_ENGINE')
+        if _grav:
+            try:
+                base_steps = mission.get('spec', {}).get('HyperParameters', {}).get('steps_per_task', 10)
+                grav_cfg = _grav.get_task_config(worker_id, base_steps=base_steps)
+                task['steps_per_task'] = grav_cfg['steps_per_task']
+                task['gradient_accumulation_steps'] = grav_cfg['gradient_accumulation_steps']
+                task['gravity'] = {
+                    'mass': grav_cfg['gravity_mass'],
+                    'weight': grav_cfg['task_weight'],
+                    'est_duration_s': grav_cfg['estimated_duration_s'],
+                    'device_type': grav_cfg['device_type'],
+                }
+            except Exception:
+                pass
+
         return jsonify(task)
     else:
         if queue.remaining() == 0:
@@ -3068,7 +3165,26 @@ GPU_TFLOPS_LOOKUP = GPU_TFLOPS
 # --- HIVEMIND ---
 def start_dht_service():
     global DHT
-    log_master("🚀 DHT Bootstrap Online.")
+    if hivemind is None:
+        # hivemind not available natively (Windows) — try WSL bridge
+        if os.name == 'nt':
+            log_master("hivemind not available natively. Launching DHT via WSL bridge...")
+            proxy = WSLDHTProxy(bridge_port=8401)
+            if proxy.start():
+                DHT = proxy
+                log_master("DHT online via WSL bridge!")
+                visible = DHT.get_visible_maddrs()
+                CURRENT_MISSION["initial_peers"] = [str(a) for a in visible] if visible else []
+                for m in ACTIVE_MISSIONS.values():
+                    m["initial_peers"] = CURRENT_MISSION["initial_peers"]
+                update_job_cache()
+                threading.Thread(target=monitor_swarm_metrics, daemon=True).start()
+                return
+            else:
+                log_master("WSL DHT bridge failed to start. Falling back to MockDHT (no P2P).", type="WARN")
+        DHT = MockDHT()
+        return
+    log_master("DHT Bootstrap Online.")
     try:
         DHT = hivemind.DHT(start=True, host_maddrs=["/ip4/0.0.0.0/tcp/8001"])
         visible = DHT.get_visible_maddrs()
@@ -3078,7 +3194,7 @@ def start_dht_service():
             m["initial_peers"] = CURRENT_MISSION["initial_peers"]
         update_job_cache()
         threading.Thread(target=monitor_swarm_metrics, daemon=True).start()
-    except Exception as e: log_master(f"❌ DHT Error: {e}")
+    except Exception as e: log_master(f"DHT Error: {e}")
 
 def monitor_swarm_metrics():
     while True:
@@ -3262,6 +3378,53 @@ def api_heartbeat():
             existing = COORDINATOR_TOPOLOGY.get_coordinator(region)
             if not existing:
                 _try_elect_coordinator(region)
+    # Process TEE attestation if provided
+    if d.get('worker_id') and d.get('tee_attestation'):
+        try:
+            _tee_v = app.config.get('TEE_VERIFIER')
+            if _tee_v:
+                from verification.tee_attestation import AttestationReport
+                att_report = AttestationReport.from_dict(d['tee_attestation'])
+                verified = _tee_v.verify_attestation(d['worker_id'], att_report)
+                if verified:
+                    DB.update_worker_trust(
+                        d['worker_id'],
+                        trust_score=1.0,
+                        tee_platform=att_report.platform.value,
+                        tee_attested=True,
+                        privacy_tier='maximum'
+                    )
+                    log_master(f"Worker {d['worker_id'][:12]} TEE attested ({att_report.platform.value})")
+                else:
+                    log_master(f"Worker {d['worker_id'][:12]} TEE attestation FAILED", type="WARN")
+        except Exception as e:
+            log_master(f"TEE attestation processing error: {e}", type="WARN")
+
+    # Update trust_score from angular verifier reputation (if history exists)
+    if d.get('worker_id'):
+        try:
+            _ang_v = app.config.get('ANGULAR_VERIFIER')
+            if _ang_v:
+                rep = _ang_v.get_worker_reputation(d['worker_id'])
+                if rep != 0.5:  # Only update if we have actual history (0.5 = unknown)
+                    _tee_v = app.config.get('TEE_VERIFIER')
+                    is_tee = _tee_v.is_tee_attested(d['worker_id']) if _tee_v else False
+                    # Privacy tier based on trust + TEE
+                    if is_tee and rep >= 0.8:
+                        tier = 'maximum'
+                    elif rep >= 0.6:
+                        tier = 'high'
+                    else:
+                        tier = 'standard'
+                    DB.update_worker_trust(
+                        d['worker_id'],
+                        trust_score=rep,
+                        tee_attested=is_tee,
+                        privacy_tier=tier
+                    )
+        except Exception:
+            pass
+
     # Register inference worker in mesh if applicable
     worker_mode = d.get('worker_mode', 'training')
     if worker_mode in ('inference', 'both') and d.get('worker_id'):
@@ -3271,14 +3434,96 @@ def api_heartbeat():
                 inf_port = d.get('inference_port', 8080)
                 inf_models = d.get('inference_models', [])
                 inf_capacity = d.get('inference_capacity', 0.0)
-                # Build worker URL from request IP
-                worker_ip = request.remote_addr or '127.0.0.1'
+                # Use worker-reported IP if available (handles NAT), fallback to request IP
+                worker_ip = d.get('inference_ip') or request.remote_addr or '127.0.0.1'
                 inference_url = f"http://{worker_ip}:{inf_port}"
                 _mesh.register_inference_worker(
                     d['worker_id'], inf_models, inference_url, inf_capacity
                 )
         except Exception as e:
             log_master(f"Inference mesh registration error: {e}", type="WARN")
+
+    # Register worker location with geo-router
+    try:
+        _geo = app.config.get('GEO_ROUTER')
+        if _geo and d.get('worker_id'):
+            hw = d.get('hardware', {})
+            _geo.register_worker(
+                worker_id=d['worker_id'],
+                ip=d.get('inference_ip') or request.remote_addr,
+                lat=d.get('lat'), lon=d.get('lon'),
+                timezone=d.get('timezone'),
+                gpu_tier=hw.get('device_type', 'cpu') if hw.get('device_type') != 'cpu'
+                    else ('high' if hw.get('compute_score', 0) > 50 else
+                          'medium' if hw.get('compute_score', 0) > 10 else 'low'),
+                compute_score=hw.get('compute_score', 1.0),
+                models=d.get('inference_models', []),
+            )
+    except Exception:
+        pass
+
+    # Trigger model compilation for worker's device type (async, best-effort)
+    try:
+        _compiler = app.config.get('MODEL_COMPILER')
+        _devmgr = app.config.get('DEVICE_MANAGER')
+        if _compiler and d.get('worker_id') and d.get('inference_models'):
+            hw = d.get('hardware', {})
+            device_type = hw.get('device_type', 'cpu')
+            # Only compile if worker reports a non-standard device (not CUDA)
+            if device_type in ('rocm', 'mps', 'directml', 'openvino', 'webgpu'):
+                import threading as _thr
+                def _bg_compile(compiler, models, dev_type):
+                    try:
+                        from services.model_compiler import CompilationTarget
+                        from services.device_manager import DeviceType
+                        target = compiler.get_best_target_for_device(dev_type)
+                        if target:
+                            for mid in models[:3]:  # limit to 3 models per heartbeat
+                                cached = compiler.list_cached(mid)
+                                if not any(c.get('format') == target.format for c in cached):
+                                    log_master(f"Auto-compiling {mid} for {dev_type}", type="COMPILE")
+                                    compiler.compile(mid, None, target)
+                    except Exception as e:
+                        log_master(f"Background compile error: {e}", type="WARN")
+                _thr.Thread(target=_bg_compile, args=(_compiler, d['inference_models'], device_type),
+                           daemon=True).start()
+    except Exception:
+        pass
+
+    # Measure RTT to inference workers (piggyback on heartbeat)
+    try:
+        _geo = app.config.get('GEO_ROUTER')
+        if _geo and d.get('worker_id') and worker_mode in ('inference', 'both'):
+            worker_ip = d.get('inference_ip') or request.remote_addr or '127.0.0.1'
+            inf_port = d.get('inference_port', 8080)
+            import threading as _thr
+            def _bg_rtt(geo, wid, url):
+                try:
+                    rtt = geo.measure_rtt(url)
+                    if rtt < 9999:
+                        geo.update_rtt(wid, rtt)
+                except Exception:
+                    pass
+            _thr.Thread(target=_bg_rtt, args=(_geo, d['worker_id'], f"http://{worker_ip}:{inf_port}"),
+                       daemon=True).start()
+    except Exception:
+        pass
+
+    # Update Gravitational Compute Engine with telemetry
+    try:
+        _grav = app.config.get('GRAVITY_ENGINE')
+        if _grav and d.get('worker_id'):
+            hw = d.get('hardware', {})
+            _grav.update_telemetry(
+                worker_id=d['worker_id'],
+                hardware=hw,
+                step_duration_ms=d.get('step_duration_ms'),
+                steps_done=d.get('steps_done'),
+                tokens_processed=d.get('tokens_processed'),
+                active_tasks=1 if d.get('status') == 'ACTIVE' else 0,
+            )
+    except Exception:
+        pass
 
     # Return peers from any active mission
     peers = CURRENT_MISSION.get("initial_peers", [])
@@ -3988,6 +4233,91 @@ def index():
 def serve_website_static(filename):
     return flask.send_from_directory('website', filename)
 
+@app.route('/download')
+def serve_download_page():
+    """Serve download page at a clean URL."""
+    return flask.send_from_directory('website', 'download.html')
+
+@app.route('/downloads/<path:filename>')
+def serve_download_file(filename):
+    """Serve downloadable files directly from /downloads/ path."""
+    return flask.send_from_directory('website/downloads', filename)
+
+@app.route('/earn')
+def serve_earn_page():
+    """Serve the WebGPU browser worker earn page."""
+    return flask.send_from_directory('website', 'earn.html')
+
+@app.route('/api/mesh/geo')
+def api_mesh_geo():
+    """Return geographic mesh topology for visualization."""
+    _geo = app.config.get('GEO_ROUTER')
+    if not _geo:
+        return jsonify({"workers": [], "total_workers": 0})
+    return jsonify(_geo.get_mesh_topology())
+
+@app.route('/api/mesh/nearest')
+def api_mesh_nearest():
+    """Find nearest workers to a geographic point."""
+    _geo = app.config.get('GEO_ROUTER')
+    if not _geo:
+        return jsonify({"workers": []})
+    lat = request.args.get('lat', type=float, default=0)
+    lon = request.args.get('lon', type=float, default=0)
+    n = request.args.get('n', type=int, default=10)
+    max_km = request.args.get('max_km', type=float, default=None)
+    model_id = request.args.get('model')
+    return jsonify({"workers": _geo.find_nearest_workers(lat, lon, n=n, max_km=max_km, model_id=model_id)})
+
+@app.route('/api/mesh/energy')
+def api_mesh_follow_sun():
+    """Get workers with cheapest energy right now (follow-the-sun)."""
+    _geo = app.config.get('GEO_ROUTER')
+    if not _geo:
+        return jsonify({"workers": []})
+    n = request.args.get('n', type=int, default=10)
+    return jsonify({"workers": _geo.get_follow_the_sun_workers(n=n)})
+
+@app.route('/api/mesh/devices')
+def api_mesh_devices():
+    """Return device type distribution across the mesh."""
+    workers = DB.get_all_workers()
+    by_type = {}
+    by_vendor = {}
+    for w in workers:
+        hw = json.loads(w.get('hardware_specs', '{}')) if isinstance(w.get('hardware_specs'), str) else w.get('hardware_specs', {})
+        dt = hw.get('device_type', 'cpu')
+        vendor = hw.get('gpu_vendor', 'none')
+        by_type[dt] = by_type.get(dt, 0) + 1
+        by_vendor[vendor] = by_vendor.get(vendor, 0) + 1
+    return jsonify({"by_device_type": by_type, "by_vendor": by_vendor, "total": len(workers)})
+
+@app.route('/api/mesh/gravity')
+def api_mesh_gravity():
+    """Gravitational Compute Engine stats — real-time workload distribution by device power."""
+    _grav = app.config.get('GRAVITY_ENGINE')
+    if not _grav:
+        return jsonify({"error": "Gravity engine not initialized"}), 503
+    return jsonify(_grav.get_network_stats())
+
+@app.route('/api/mesh/gravity/<worker_id>')
+def api_mesh_gravity_worker(worker_id):
+    """Get gravity profile for a specific worker."""
+    _grav = app.config.get('GRAVITY_ENGINE')
+    if not _grav:
+        return jsonify({"error": "Gravity engine not initialized"}), 503
+    cfg = _grav.get_task_config(worker_id)
+    return jsonify(cfg)
+
+@app.route('/api/mesh/rebalance')
+def api_mesh_rebalance():
+    """Detect workload imbalances and recommend task transfers."""
+    _grav = app.config.get('GRAVITY_ENGINE')
+    if not _grav:
+        return jsonify({"error": "Gravity engine not initialized"}), 503
+    transfers = _grav.detect_imbalance()
+    return jsonify({"recommended_transfers": transfers, "count": len(transfers)})
+
 
 # --- BILLING ENDPOINTS ---
 @app.route('/api/billing/create-checkout-session', methods=['POST'])
@@ -4050,17 +4380,21 @@ def billing_webhook():
     endpoint_secret = os.environ.get('STRIPE_WEBHOOK_SECRET', '')
 
     try:
-        if endpoint_secret:
+        if endpoint_secret and endpoint_secret != 'whsec_xxx':
             # Production: verify Stripe signature
             event = stripe.Webhook.construct_event(payload, sig_header, endpoint_secret)
+        elif os.environ.get('STRIPE_LIVE_MODE', '').lower() == 'true':
+            # In live mode, NEVER accept unverified webhooks
+            log_master("STRIPE_WEBHOOK_SECRET not configured in LIVE mode — rejecting webhook", type="ERROR")
+            return 'Webhook secret not configured', 500
         else:
             # Dev/test: parse JSON directly (log warning)
-            log_master("⚠️ STRIPE_WEBHOOK_SECRET not set — skipping signature verification", type="WARN")
+            log_master("STRIPE_WEBHOOK_SECRET not set — accepting unverified webhook (TEST mode only)", type="WARN")
             event = json.loads(payload)
     except ValueError as e:
         return 'Invalid payload', 400
     except stripe.error.SignatureVerificationError as e:
-        log_master(f"❌ Stripe webhook signature verification failed: {e}", type="ERROR")
+        log_master(f"Stripe webhook signature verification failed: {e}", type="ERROR")
         return 'Invalid signature', 400
 
     # Handle the checkout.session.completed event
@@ -6955,7 +7289,41 @@ def api_v1_upload():
     except Exception:
         rows = 0
 
-    return jsonify({
+    # Auto PII scan on upload (best-effort, non-blocking)
+    pii_report = None
+    try:
+        from services.pii_detector import PIIDetector
+        detector = PIIDetector()
+        report = detector.scan_dataset(str(save_path))
+        pii_report = report.to_dict()
+        DB.save_pii_scan_result(
+            dataset_id=f.filename, wallet_id=wallet_id,
+            total_rows=report.total_rows, rows_with_pii=report.rows_with_pii,
+            risk_level=report.risk_level, pii_by_type=report.pii_by_type,
+            scan_duration=report.scan_duration_seconds,
+        )
+        if report.rows_with_pii > 0:
+            log_master(f"PII detected in {f.filename}: {report.risk_level} risk, "
+                      f"{report.rows_with_pii}/{report.total_rows} rows")
+    except ImportError:
+        pass
+    except Exception as pii_err:
+        log_master(f"PII auto-scan failed for {f.filename}: {pii_err}", type="WARN")
+
+    # Record data provenance
+    try:
+        if hasattr(app, '_provenance_tracker') and app._provenance_tracker:
+            import hashlib as _hl
+            file_hash = _hl.sha256(save_path.read_bytes()).hexdigest()
+            app._provenance_tracker.record_upload(
+                dataset_id=f.filename, wallet_id=wallet_id,
+                file_hash=file_hash, file_size=size_bytes,
+                filename=f.filename,
+            )
+    except Exception:
+        pass
+
+    result = {
         'success': True,
         'filename': f.filename,
         'format': ext or 'unknown',
@@ -6963,7 +7331,11 @@ def api_v1_upload():
         'size': size_str,
         'size_bytes': size_bytes,
         'uploaded_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time())),
-    })
+    }
+    if pii_report:
+        result['pii_scan'] = pii_report
+
+    return jsonify(result)
 
 # --- DATASET ADVANCED MANAGEMENT ---
 
@@ -8948,6 +9320,38 @@ def execute_client_job(job_id):
     privacy_level = job.get('privacy_level', 'standard')  # standard | high | maximum
     log_master(f"[PRIVACY] Job {job_id} privacy_level={privacy_level}")
 
+    # Phase 0: PII sanitization for high/maximum privacy
+    if privacy_level in ('high', 'maximum'):
+        try:
+            from services.privacy import sanitize_dataset
+            sanitized_path, pii_report = sanitize_dataset(
+                dataset_for_worker, privacy_level=privacy_level,
+                salt=job.get('wallet_id', job_id),
+                log_fn=lambda msg: log_master(f"[PII] {msg}"),
+            )
+            if sanitized_path and sanitized_path != dataset_for_worker:
+                dataset_for_worker = sanitized_path
+                DB.add_job_log(job_id, f"Dataset PII-sanitized ({privacy_level} mode)")
+            if pii_report:
+                DB.add_job_log(job_id, f"PII scan: {pii_report.get('rows_with_pii', 0)} rows with PII, "
+                              f"risk={pii_report.get('risk_level', 'unknown')}")
+        except Exception as pii_err:
+            log_master(f"[PII] Sanitization skipped: {pii_err}", type="WARN")
+
+    # Record data provenance: send_to_worker event
+    try:
+        if hasattr(app, '_provenance_tracker') and app._provenance_tracker:
+            dataset_id = job.get('dataset', dataset_for_worker)
+            app._provenance_tracker.record_event(
+                event_type='job_start',
+                dataset_id=str(dataset_id),
+                wallet_id=job.get('wallet_id', ''),
+                job_id=job_id,
+                details={'privacy_level': privacy_level, 'model': job.get('model', '')},
+            )
+    except Exception:
+        pass
+
     # Phase 1: Credential isolation — tokenize on master for high/maximum
     hf_token = training_params.get('hf_token') or job.get('hf_token')
     if privacy_level in ('high', 'maximum') and HAS_PRIVACY_MODULES:
@@ -9279,6 +9683,20 @@ def api_client_job_progress():
     if gpu_util is not None and job_id in CLIENT_JOBS:
         CLIENT_JOBS[job_id]['gpu_utilization'] = gpu_util
 
+    # Feed Gravitational Compute Engine with step telemetry
+    _grav = app.config.get('GRAVITY_ENGINE')
+    if _grav and data.get('worker_id'):
+        try:
+            _grav.update_telemetry(
+                worker_id=data['worker_id'],
+                step_duration_ms=data.get('step_duration_ms'),
+                steps_done=data.get('steps_done'),
+                tokens_processed=data.get('tokens_processed'),
+                active_tasks=1 if status == 'ACTIVE' else 0,
+            )
+        except Exception:
+            pass
+
     # Push SSE event to subscribers
     try:
         _sse_data = {
@@ -9479,7 +9897,36 @@ if __name__ == "__main__":
         elysium_inference.init_inference_routes(app, DB, ab_router=AB_ROUTER)
         print("[BOOT] Inference API routes registered (with A/B routing).")
 
-    # ─── Inference Mesh ──────────────────────────────────────────────
+    # ─── Geo Router (before Inference Mesh so it can be injected) ────
+    GEO_ROUTER = None
+    try:
+        from services.geo_router import GeoRouter
+        GEO_ROUTER = GeoRouter(db=DB, log_fn=log_master)
+        app.config['GEO_ROUTER'] = GEO_ROUTER
+        print("[BOOT] Geo-aware mesh router initialized.")
+    except Exception as e:
+        print(f"[BOOT] Geo router skipped: {e}")
+
+    # ─── Model Compiler ───────────────────────────────────────────────
+    try:
+        from services.model_compiler import ModelCompiler
+        _model_compiler = ModelCompiler(log_fn=log_master)
+        app.config['MODEL_COMPILER'] = _model_compiler
+        print("[BOOT] Universal model compiler initialized.")
+    except Exception as e:
+        print(f"[BOOT] Model compiler skipped: {e}")
+
+    # ─── Device Manager (master-side, for system info) ────────────────
+    try:
+        from services.device_manager import DeviceManager
+        _device_mgr = DeviceManager(log_fn=log_master)
+        _master_device = _device_mgr.detect()
+        app.config['DEVICE_MANAGER'] = _device_mgr
+        print(f"[BOOT] Device manager: {_master_device.device_type.value} | {_master_device.compute_score} score")
+    except Exception as e:
+        print(f"[BOOT] Device manager skipped: {e}")
+
+    # ─── Inference Mesh (with GeoRouter + ModelCompiler) ──────────────
     INFERENCE_MESH = None
     try:
         from services.inference_mesh import InferenceMesh
@@ -9506,7 +9953,8 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"[BOOT] Cascade router skipped: {e}")
 
-        INFERENCE_MESH = InferenceMesh(DB, log_fn=log_master, semantic_cache=_sem_cache, cascade_router=_cascade)
+        INFERENCE_MESH = InferenceMesh(DB, log_fn=log_master, semantic_cache=_sem_cache, cascade_router=_cascade,
+                                       geo_router=GEO_ROUTER, gravity_engine=GRAVITY_ENGINE)
         init_inference_mesh_routes(
             app, DB, INFERENCE_MESH,
             log_fn=log_master,
@@ -9515,9 +9963,20 @@ if __name__ == "__main__":
         )
         INFERENCE_MESH.health_check_loop()
         app.config['INFERENCE_MESH'] = INFERENCE_MESH
-        print("[BOOT] Inference Mesh initialized (gateway + health checks + optimizations).")
+        print("[BOOT] Inference Mesh initialized (gateway + geo-routing + health checks + optimizations).")
     except Exception as e:
         print(f"[BOOT] Inference Mesh skipped: {e}")
+
+    # ─── Gravitational Compute Engine ─────────────────────────────────
+    GRAVITY_ENGINE = None
+    try:
+        from services.compute_gravity import GravitationalComputeEngine, GravityConfig
+        _grav_cfg = GravityConfig()
+        GRAVITY_ENGINE = GravitationalComputeEngine(config=_grav_cfg, log_fn=log_master)
+        app.config['GRAVITY_ENGINE'] = GRAVITY_ENGINE
+        print("[BOOT] Gravitational Compute Engine initialized.")
+    except Exception as e:
+        print(f"[BOOT] Gravity engine skipped: {e}")
 
     # Register export routes
     if HAS_EXPORT:
@@ -9619,8 +10078,110 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"[BOOT] Feature routes skipped: {e}")
 
+    # Bridge /api/client/billing/* to existing /api/billing/* endpoints for React dashboard
+    # The React frontend (billing.ts) calls /api/client/billing/* but the master serves /api/billing/*
+    _billing_bridges = {
+        '/api/client/billing/overview': 'api_billing_overview',
+        '/api/client/billing/setup-intent': 'api_setup_intent',
+        '/api/client/billing/save-payment-method': 'api_save_payment_method',
+        '/api/client/billing/payment-method': 'api_payment_method',
+        '/api/client/billing/charge': 'api_charge_credits',
+        '/api/client/billing/subscribe': 'api_subscribe',
+        '/api/client/billing/cancel': 'api_cancel_subscription',
+        '/api/client/billing/spending-limit': 'api_billing',
+        '/api/client/billing/transactions': 'api_billing',
+    }
+    _bridged = 0
+    for client_path, endpoint_name in _billing_bridges.items():
+        if endpoint_name in app.view_functions:
+            fn = app.view_functions[endpoint_name]
+            methods = ['GET', 'POST', 'DELETE'] if 'payment-method' in client_path or 'spending-limit' in client_path else ['GET', 'POST']
+            app.add_url_rule(client_path, f'bridge_{endpoint_name}', fn, methods=methods)
+            _bridged += 1
+    if _bridged:
+        print(f"[BOOT] Billing bridge: {_bridged} /api/client/billing/* routes mapped to existing endpoints.")
+
     # Initialize privacy/security system (KeyManager, E2E keys)
     init_privacy_system()
+
+    # Initialize data privacy services (provenance, retention, compliance, federated)
+    _provenance = None
+    _retention = None
+    _compliance = None
+    _federated = None
+    try:
+        from services.data_provenance import DataProvenanceTracker
+        _provenance = DataProvenanceTracker(DB, log_fn=log_master)
+        app._provenance_tracker = _provenance
+        print("[BOOT] Data provenance tracker initialized.")
+    except Exception as e:
+        print(f"[BOOT] Data provenance skipped: {e}")
+        app._provenance_tracker = None
+
+    try:
+        from services.data_retention import DataRetentionManager
+        _retention = DataRetentionManager(DB, log_fn=log_master, provenance_tracker=_provenance)
+        _retention.start_enforcement_loop(str(CLIENT_DATASETS_DIR))
+        print("[BOOT] Data retention manager initialized.")
+    except Exception as e:
+        print(f"[BOOT] Data retention skipped: {e}")
+
+    try:
+        from services.compliance import ComplianceReporter
+        _compliance = ComplianceReporter(DB, provenance_tracker=_provenance)
+        print("[BOOT] Compliance reporter initialized.")
+    except Exception as e:
+        print(f"[BOOT] Compliance reporter skipped: {e}")
+
+    try:
+        from services.federated import FederatedCoordinator
+        _federated = FederatedCoordinator(DB, log_fn=log_master)
+        print("[BOOT] Federated learning coordinator initialized.")
+    except Exception as e:
+        print(f"[BOOT] Federated learning skipped: {e}")
+
+    # Register privacy routes
+    try:
+        from routes.privacy import init_privacy_routes
+        init_privacy_routes(
+            app, DB, str(CLIENT_DATASETS_DIR), log_fn=log_master,
+            provenance_tracker=_provenance,
+            retention_manager=_retention,
+            federated_coordinator=_federated,
+            compliance_reporter=_compliance,
+        )
+        print("[BOOT] Privacy & compliance routes registered.")
+    except Exception as e:
+        print(f"[BOOT] Privacy routes skipped: {e}")
+
+    # Initialize WebGPU browser worker routes
+    try:
+        from routes.webgpu_workers import init_webgpu_worker_routes
+        init_webgpu_worker_routes(app, DB, mesh=INFERENCE_MESH, log_fn=log_master)
+        print("[BOOT] WebGPU browser worker routes registered.")
+    except Exception as e:
+        print(f"[BOOT] WebGPU routes skipped: {e}")
+
+    # Initialize TEE attestation verifier and angular verifier for trust system
+    try:
+        from verification.tee_attestation import TEEAttestationVerifier
+        _tee_verifier = TEEAttestationVerifier()
+        # Register the node binary hash as trusted (dev mode - accept all)
+        # In production, register specific enclave measurements
+        app.config['TEE_VERIFIER'] = _tee_verifier
+        print("[BOOT] TEE attestation verifier initialized.")
+    except Exception as e:
+        print(f"[BOOT] TEE attestation verifier skipped: {e}")
+        app.config['TEE_VERIFIER'] = None
+
+    try:
+        from verification.angular_verifier import AngularVerifier
+        _angular_verifier = AngularVerifier()
+        app.config['ANGULAR_VERIFIER'] = _angular_verifier
+        print("[BOOT] Angular gradient verifier initialized.")
+    except Exception as e:
+        print(f"[BOOT] Angular gradient verifier skipped: {e}")
+        app.config['ANGULAR_VERIFIER'] = None
 
     threading.Thread(target=start_dht_service, daemon=True).start()
     threading.Thread(target=background_scheduler_loop, daemon=True).start()

@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Elysium | Earn with Your Browser</title>
+    <meta name="description" content="Turn your browser into an AI compute node. Earn money by contributing your GPU power to the Elysium network. Zero install required.">
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/main.css">
+    <style>
+        :root {
+            --els-green: #10b981;
+            --els-cyan: #06b6d4;
+            --els-dark: #0a0f1a;
+            --els-card: #111827;
+            --els-border: #1f2937;
+            --els-text: #e5e7eb;
+            --els-muted: #9ca3af;
+            --els-gradient: linear-gradient(135deg, #10b981, #06b6d4);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Inter', -apple-system, sans-serif;
+            background: var(--els-dark);
+            color: var(--els-text);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* ── Header ─────────────────────────────────────── */
+        .header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 1rem 2rem;
+            border-bottom: 1px solid var(--els-border);
+            background: rgba(10, 15, 26, 0.95);
+            backdrop-filter: blur(16px);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        .logo {
+            font-size: 1.5rem;
+            font-weight: 800;
+            background: var(--els-gradient);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-decoration: none;
+        }
+        .header-links a {
+            color: var(--els-muted);
+            text-decoration: none;
+            margin-left: 1.5rem;
+            font-size: 0.875rem;
+            transition: color 0.2s;
+        }
+        .header-links a:hover { color: var(--els-text); }
+
+        /* ── Hero ───────────────────────────────────────── */
+        .hero {
+            text-align: center;
+            padding: 4rem 2rem 2rem;
+            max-width: 800px;
+            margin: 0 auto;
+        }
+        .hero h1 {
+            font-size: 3rem;
+            font-weight: 900;
+            line-height: 1.1;
+            margin-bottom: 1rem;
+        }
+        .hero h1 span {
+            background: var(--els-gradient);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .hero p {
+            font-size: 1.125rem;
+            color: var(--els-muted);
+            max-width: 600px;
+            margin: 0 auto 2rem;
+            line-height: 1.6;
+        }
+        .badge {
+            display: inline-block;
+            padding: 0.25rem 0.75rem;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 1rem;
+        }
+        .badge-green {
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--els-green);
+            border: 1px solid rgba(16, 185, 129, 0.2);
+        }
+
+        /* ── Main Control Panel ─────────────────────────── */
+        .panel {
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 0 2rem 4rem;
+        }
+
+        .control-card {
+            background: var(--els-card);
+            border: 1px solid var(--els-border);
+            border-radius: 16px;
+            padding: 2rem;
+            margin-bottom: 1.5rem;
+        }
+
+        /* ── Start Button ───────────────────────────────── */
+        .start-section {
+            text-align: center;
+            padding: 3rem 2rem;
+        }
+        .start-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.75rem;
+            padding: 1rem 3rem;
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: #fff;
+            background: var(--els-gradient);
+            border: none;
+            border-radius: 12px;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            box-shadow: 0 0 30px rgba(16, 185, 129, 0.2);
+        }
+        .start-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 0 50px rgba(16, 185, 129, 0.35);
+        }
+        .start-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+        .start-btn .icon { font-size: 1.5rem; }
+
+        .stop-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.75rem 2rem;
+            font-size: 1rem;
+            font-weight: 600;
+            color: #ef4444;
+            background: rgba(239, 68, 68, 0.1);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            border-radius: 8px;
+            cursor: pointer;
+            margin-top: 1rem;
+        }
+        .stop-btn:hover { background: rgba(239, 68, 68, 0.2); }
+
+        /* ── Status Indicator ───────────────────────────── */
+        .status-bar {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            justify-content: center;
+            margin-top: 1rem;
+            font-size: 0.875rem;
+        }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--els-muted);
+        }
+        .status-dot.active {
+            background: var(--els-green);
+            box-shadow: 0 0 8px rgba(16, 185, 129, 0.5);
+            animation: pulse 2s infinite;
+        }
+        .status-dot.error { background: #ef4444; }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        /* ── Stats Grid ─────────────────────────────────── */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 1rem;
+            margin-top: 1.5rem;
+        }
+        .stat-card {
+            background: rgba(17, 24, 39, 0.5);
+            border: 1px solid var(--els-border);
+            border-radius: 12px;
+            padding: 1.25rem;
+            text-align: center;
+        }
+        .stat-value {
+            font-size: 1.75rem;
+            font-weight: 800;
+            font-family: 'JetBrains Mono', monospace;
+            background: var(--els-gradient);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .stat-label {
+            font-size: 0.75rem;
+            color: var(--els-muted);
+            margin-top: 0.25rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        /* ── Hardware Info ───────────────────────────────── */
+        .hw-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.5rem;
+            font-size: 0.875rem;
+        }
+        .hw-label { color: var(--els-muted); }
+        .hw-value { font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; }
+        .tier-badge {
+            display: inline-block;
+            padding: 0.15rem 0.5rem;
+            border-radius: 4px;
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+        .tier-high { background: rgba(16, 185, 129, 0.15); color: var(--els-green); }
+        .tier-medium { background: rgba(6, 182, 212, 0.15); color: var(--els-cyan); }
+        .tier-low { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
+        .tier-cpu { background: rgba(156, 163, 175, 0.15); color: var(--els-muted); }
+
+        /* ── Activity Log ───────────────────────────────── */
+        .log-container {
+            background: #0d1117;
+            border: 1px solid var(--els-border);
+            border-radius: 8px;
+            padding: 1rem;
+            max-height: 250px;
+            overflow-y: auto;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            line-height: 1.6;
+            color: var(--els-muted);
+        }
+        .log-container .log-line { white-space: pre-wrap; word-break: break-all; }
+        .log-container .log-line.earn { color: var(--els-green); font-weight: 600; }
+
+        /* ── Section Titles ──────────────────────────────── */
+        .section-title {
+            font-size: 0.875rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--els-muted);
+            margin-bottom: 1rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        /* ── How It Works ────────────────────────────────── */
+        .steps {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 1.5rem;
+            margin-top: 2rem;
+            margin-bottom: 3rem;
+            max-width: 900px;
+            margin-left: auto;
+            margin-right: auto;
+            padding: 0 2rem;
+        }
+        .step {
+            text-align: center;
+            padding: 1.5rem;
+        }
+        .step-num {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: var(--els-gradient);
+            color: #fff;
+            font-weight: 800;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 0.75rem;
+        }
+        .step h3 {
+            font-size: 1rem;
+            margin-bottom: 0.5rem;
+        }
+        .step p {
+            font-size: 0.8rem;
+            color: var(--els-muted);
+            line-height: 1.5;
+        }
+
+        /* ── Network Stats Bar ───────────────────────────── */
+        .network-bar {
+            background: rgba(16, 185, 129, 0.03);
+            border-top: 1px solid rgba(16, 185, 129, 0.1);
+            padding: 0.75rem 2rem;
+            display: flex;
+            justify-content: center;
+            gap: 3rem;
+            font-size: 0.8rem;
+            color: var(--els-muted);
+        }
+        .network-bar strong { color: var(--els-green); font-family: 'JetBrains Mono', monospace; }
+
+        /* ── Wallet Input ────────────────────────────────── */
+        .wallet-row {
+            display: flex;
+            gap: 0.75rem;
+            margin-bottom: 1.5rem;
+            max-width: 500px;
+            margin-left: auto;
+            margin-right: auto;
+        }
+        .wallet-input {
+            flex: 1;
+            padding: 0.625rem 1rem;
+            background: #0d1117;
+            border: 1px solid var(--els-border);
+            border-radius: 8px;
+            color: var(--els-text);
+            font-size: 0.875rem;
+            font-family: 'JetBrains Mono', monospace;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        .wallet-input:focus { border-color: var(--els-green); }
+        .wallet-input::placeholder { color: #4b5563; }
+
+        /* ── Responsive ──────────────────────────────────── */
+        @media (max-width: 640px) {
+            .hero h1 { font-size: 2rem; }
+            .stats-grid { grid-template-columns: 1fr 1fr; }
+            .hw-grid { grid-template-columns: 1fr; }
+            .steps { grid-template-columns: 1fr; }
+            .network-bar { flex-wrap: wrap; gap: 1rem; }
+        }
+
+        /* ── Unsupported Banner ──────────────────────────── */
+        .unsupported {
+            display: none;
+            background: rgba(239, 68, 68, 0.1);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            border-radius: 12px;
+            padding: 1.5rem;
+            text-align: center;
+            margin-bottom: 1.5rem;
+        }
+        .unsupported h3 { color: #ef4444; margin-bottom: 0.5rem; }
+        .unsupported p { color: var(--els-muted); font-size: 0.875rem; }
+    </style>
+</head>
+
+<body>
+    <!-- Header -->
+    <header class="header">
+        <a href="/" class="logo">ELYSIUM</a>
+        <nav class="header-links">
+            <a href="/docs.html">Docs</a>
+            <a href="/pricing.html">Pricing</a>
+            <a href="/download">Download</a>
+            <a href="/dashboard">Dashboard</a>
+        </nav>
+    </header>
+
+    <!-- Network Stats Bar -->
+    <div class="network-bar" id="networkBar">
+        <span>Browser Workers: <strong id="netWorkers">--</strong></span>
+        <span>Tasks Completed: <strong id="netTasks">--</strong></span>
+        <span>Total Paid: <strong id="netPaid">--</strong></span>
+    </div>
+
+    <!-- Hero -->
+    <section class="hero">
+        <div class="badge badge-green">Zero Install Required</div>
+        <h1>Turn Your Browser Into an <span>AI Compute Node</span></h1>
+        <p>
+            Contribute your GPU power to the Elysium network and earn money.
+            No downloads, no setup. Just open this tab and start earning.
+        </p>
+    </section>
+
+    <!-- How It Works -->
+    <div class="steps">
+        <div class="step">
+            <div class="step-num">1</div>
+            <h3>Open This Page</h3>
+            <p>We detect your GPU capabilities via WebGPU automatically.</p>
+        </div>
+        <div class="step">
+            <div class="step-num">2</div>
+            <h3>Click Start</h3>
+            <p>Your browser joins the Elysium compute mesh instantly.</p>
+        </div>
+        <div class="step">
+            <div class="step-num">3</div>
+            <h3>Earn Rewards</h3>
+            <p>Process AI inference tasks and earn per token. Cash out anytime.</p>
+        </div>
+    </div>
+
+    <!-- Main Panel -->
+    <div class="panel">
+        <!-- Unsupported Warning -->
+        <div class="unsupported" id="unsupported">
+            <h3>WebGPU Not Available</h3>
+            <p>Your browser doesn't support WebGPU. Try Chrome 113+, Edge 113+, Firefox 141+, or Safari 26+.</p>
+            <p style="margin-top: 0.5rem;">WASM compute is still available at reduced performance.</p>
+        </div>
+
+        <!-- Control Card -->
+        <div class="control-card start-section" id="controlCard">
+            <div class="wallet-row">
+                <input type="text" class="wallet-input" id="walletInput"
+                    placeholder="Wallet ID or API Key (optional — for payouts)">
+            </div>
+            <button class="start-btn" id="startBtn" onclick="handleStart()">
+                <span class="icon">&#9889;</span> Start Earning
+            </button>
+            <button class="stop-btn" id="stopBtn" onclick="handleStop()" style="display: none;">
+                Stop Worker
+            </button>
+            <div class="status-bar" id="statusBar">
+                <span class="status-dot" id="statusDot"></span>
+                <span id="statusText">Ready to connect</span>
+            </div>
+        </div>
+
+        <!-- Earnings Stats -->
+        <div class="control-card" id="earningsCard" style="display: none;">
+            <div class="section-title">Earnings</div>
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-value" id="statEarned">$0.0000</div>
+                    <div class="stat-label">Session Earnings</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="statTasks">0</div>
+                    <div class="stat-label">Tasks Completed</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="statTokens">0</div>
+                    <div class="stat-label">Tokens Processed</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="statUptime">0:00</div>
+                    <div class="stat-label">Session Time</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Hardware Info -->
+        <div class="control-card" id="hwCard" style="display: none;">
+            <div class="section-title">Hardware Detected</div>
+            <div class="hw-grid">
+                <div class="hw-label">GPU</div>
+                <div class="hw-value" id="hwGpu">--</div>
+                <div class="hw-label">Vendor</div>
+                <div class="hw-value" id="hwVendor">--</div>
+                <div class="hw-label">Tier</div>
+                <div class="hw-value" id="hwTier">--</div>
+                <div class="hw-label">WebGPU</div>
+                <div class="hw-value" id="hwWebgpu">--</div>
+                <div class="hw-label">WASM SIMD</div>
+                <div class="hw-value" id="hwWasm">--</div>
+                <div class="hw-label">Max Buffer</div>
+                <div class="hw-value" id="hwBuffer">--</div>
+                <div class="hw-label">f16 Shaders</div>
+                <div class="hw-value" id="hwF16">--</div>
+                <div class="hw-label">Task Types</div>
+                <div class="hw-value" id="hwTasks">--</div>
+            </div>
+        </div>
+
+        <!-- Activity Log -->
+        <div class="control-card">
+            <div class="section-title">Activity Log</div>
+            <div class="log-container" id="logContainer"></div>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="js/webgpu_worker.js"></script>
+    <script>
+        // ── Master URL ────────────────────────────────────
+        const MASTER_URL = window.location.origin;
+        let uptimeTimer = null;
+        let sessionStartTime = null;
+
+        // ── UI Bindings ───────────────────────────────────
+        ElysiumWorker.onLog(function(line) {
+            const container = document.getElementById("logContainer");
+            const div = document.createElement("div");
+            div.className = "log-line" + (line.includes("+$") ? " earn" : "");
+            div.textContent = line;
+            container.appendChild(div);
+            container.scrollTop = container.scrollHeight;
+        });
+
+        ElysiumWorker.onStatusChange(function(status) {
+            const dot = document.getElementById("statusDot");
+            const text = document.getElementById("statusText");
+            dot.className = "status-dot";
+
+            const labels = {
+                detecting: "Detecting hardware...",
+                registering: "Registering with mesh...",
+                connected: "Connected. Ready to work.",
+                working: "Working — processing tasks...",
+                paused: "Paused",
+                disconnected: "Disconnected",
+                error: "Connection error",
+            };
+            text.textContent = labels[status] || status;
+            if (["working", "connected"].includes(status)) dot.classList.add("active");
+            if (status === "error") dot.classList.add("error");
+        });
+
+        ElysiumWorker.onEarningsUpdate(function(data) {
+            document.getElementById("statEarned").textContent = "$" + data.totalEarned.toFixed(4);
+            document.getElementById("statTasks").textContent = data.tasksCompleted;
+            document.getElementById("statTokens").textContent = _formatNumber(data.tokensProcessed);
+        });
+
+        ElysiumWorker.onTaskUpdate(function(ev) {
+            // Could add visual task indicator
+        });
+
+        // ── Start / Stop ──────────────────────────────────
+        async function handleStart() {
+            const btn = document.getElementById("startBtn");
+            btn.disabled = true;
+            btn.innerHTML = '<span class="icon">&#8987;</span> Connecting...';
+
+            const walletId = document.getElementById("walletInput").value.trim() || null;
+            const ok = await ElysiumWorker.connect(MASTER_URL, walletId);
+
+            if (ok) {
+                // Show hardware info
+                const state = ElysiumWorker.getState();
+                const caps = state.capabilities;
+                document.getElementById("hwGpu").textContent = caps.gpu_renderer || "N/A";
+                document.getElementById("hwVendor").textContent = caps.gpu_vendor || "unknown";
+                const tier = state.gpuTier;
+                document.getElementById("hwTier").innerHTML =
+                    '<span class="tier-badge tier-' + tier + '">' + tier + '</span>';
+                document.getElementById("hwWebgpu").textContent = caps.has_webgpu ? "Supported" : "Not available";
+                document.getElementById("hwWasm").textContent = caps.has_wasm_simd ? "Supported" : "Not available";
+                document.getElementById("hwBuffer").textContent = caps.max_buffer_mb + " MB";
+                document.getElementById("hwF16").textContent = caps.shader_f16 ? "Supported" : "Not available";
+                document.getElementById("hwTasks").textContent = state.acceptedTasks.join(", ");
+
+                document.getElementById("hwCard").style.display = "";
+                document.getElementById("earningsCard").style.display = "";
+                document.getElementById("stopBtn").style.display = "";
+
+                btn.innerHTML = '<span class="icon">&#9889;</span> Running...';
+                btn.style.display = "none";
+
+                ElysiumWorker.startWorking();
+
+                // Uptime counter
+                sessionStartTime = Date.now();
+                uptimeTimer = setInterval(function() {
+                    const elapsed = Math.floor((Date.now() - sessionStartTime) / 1000);
+                    const mins = Math.floor(elapsed / 60);
+                    const secs = elapsed % 60;
+                    document.getElementById("statUptime").textContent =
+                        mins + ":" + (secs < 10 ? "0" : "") + secs;
+                }, 1000);
+
+            } else {
+                btn.disabled = false;
+                btn.innerHTML = '<span class="icon">&#9889;</span> Retry';
+            }
+        }
+
+        function handleStop() {
+            ElysiumWorker.stopWorking();
+            document.getElementById("startBtn").style.display = "";
+            document.getElementById("startBtn").disabled = false;
+            document.getElementById("startBtn").innerHTML = '<span class="icon">&#9889;</span> Resume';
+            document.getElementById("stopBtn").style.display = "none";
+            if (uptimeTimer) clearInterval(uptimeTimer);
+        }
+
+        // ── Network Stats Polling ─────────────────────────
+        async function fetchNetworkStats() {
+            try {
+                const resp = await fetch(MASTER_URL + "/api/webgpu/stats");
+                if (resp.ok) {
+                    const data = await resp.json();
+                    document.getElementById("netWorkers").textContent = data.active_workers || 0;
+                    document.getElementById("netTasks").textContent = _formatNumber(data.total_tasks || 0);
+                    document.getElementById("netPaid").textContent = "$" + (data.total_paid || 0).toFixed(2);
+                }
+            } catch {}
+        }
+        fetchNetworkStats();
+        setInterval(fetchNetworkStats, 10000);
+
+        // ── WebGPU Check on Load ──────────────────────────
+        (async function() {
+            if (!navigator.gpu) {
+                document.getElementById("unsupported").style.display = "";
+                // Still allow WASM-only mode
+            }
+        })();
+
+        // ── Disconnect on tab close ───────────────────────
+        window.addEventListener("beforeunload", function() {
+            ElysiumWorker.disconnect();
+        });
+
+        // ── Utilities ─────────────────────────────────────
+        function _formatNumber(n) {
+            if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+            if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+            return String(n);
+        }
+    </script>
+</body>
+
+</html>

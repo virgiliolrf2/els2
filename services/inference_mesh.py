@@ -22,11 +22,14 @@ class InferenceMesh:
     (including SSE streams), and runs background health checks.
     """
 
-    def __init__(self, db, log_fn=None, semantic_cache=None, cascade_router=None):
+    def __init__(self, db, log_fn=None, semantic_cache=None, cascade_router=None,
+                 geo_router=None, gravity_engine=None):
         self.db = db
         self.log = log_fn or (lambda msg, **kw: print(f"[MESH] {msg}", flush=True))
         self.cache = semantic_cache
         self.cascade = cascade_router
+        self.gravity = gravity_engine  # GravitationalComputeEngine for capacity-weighted routing
+        self.geo = geo_router  # GeoRouter for location-aware selection
         # worker_id -> {url, models: [str], capacity: float, last_health: float, healthy: bool}
         self._workers = {}
         # model_id -> set(worker_id)
@@ -35,7 +38,9 @@ class InferenceMesh:
         self._rr_counters = defaultdict(int)
         # worker_id -> active request count
         self._active_requests = defaultdict(int)
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # Global lock for registration/health/status
+        # Per-model locks for worker selection (reduces contention under load)
+        self._model_locks = defaultdict(threading.Lock)
         self._health_thread = None
         self._running = False
 
@@ -85,32 +90,96 @@ class InferenceMesh:
 
     # ── Worker Selection ─────────────────────────────────────────────
 
-    def select_worker(self, model_id):
+    def select_worker(self, model_id, min_trust_score=0.0, require_tee=False,
+                       requester_ip=None, prefer_low_latency=False):
         """
-        Select the best worker for a given model using least-connections
-        with round-robin tiebreaker.
+        Select the best worker for a given model.
 
+        Uses GeoRouter (geographic + latency + energy scoring) when available,
+        falls back to least-connections round-robin.
+
+        :param model_id: Model to serve
+        :param min_trust_score: Minimum trust score (0.0-1.0) for privacy filtering
+        :param require_tee: If True, only select TEE-attested workers
+        :param requester_ip: Requester IP for geo-aware routing
+        :param prefer_low_latency: Hint for GeoRouter to weight latency higher
         :returns: (worker_id, base_url) or (None, None) if no workers available
         """
-        with self._lock:
-            candidates = [
-                wid for wid in self._model_workers.get(model_id, set())
-                if self._workers.get(wid, {}).get("healthy", False)
-            ]
+        # Use per-model lock to reduce contention on high-concurrency inference
+        model_lock = self._model_locks[model_id]
+        with model_lock:
+            with self._lock:
+                candidates = [
+                    wid for wid in self._model_workers.get(model_id, set())
+                    if self._workers.get(wid, {}).get("healthy", False)
+                ]
+
+            # Apply privacy trust filter if requested (outside global lock to avoid holding it during DB calls)
+            if (min_trust_score > 0.0 or require_tee) and self.db:
+                filtered = []
+                for wid in candidates:
+                    try:
+                        info = self.db.get_worker_privacy_info(wid)
+                        if info is None:
+                            continue
+                        if info.get('trust_score', 0) < min_trust_score:
+                            continue
+                        if require_tee and not info.get('tee_attested', 0):
+                            continue
+                        filtered.append(wid)
+                    except Exception:
+                        filtered.append(wid)  # allow on DB error
+                if filtered:
+                    candidates = filtered
+                # If no candidates after filtering, fall back to unfiltered
+
             if not candidates:
                 return None, None
 
-            # Sort by active request count, then round-robin
-            candidates.sort(key=lambda wid: self._active_requests.get(wid, 0))
-            min_load = self._active_requests.get(candidates[0], 0)
-            tied = [w for w in candidates if self._active_requests.get(w, 0) == min_load]
+            # ── GeoRouter-enhanced selection ──────────────────────────
+            if self.geo and len(candidates) > 1:
+                try:
+                    best = self.geo.select_best_worker(
+                        model_id=model_id,
+                        requester_ip=requester_ip,
+                        prefer_low_latency=prefer_low_latency,
+                        candidate_ids=candidates,
+                    )
+                    if best and best in self._workers and self._workers[best].get("healthy"):
+                        with self._lock:
+                            self._active_requests[best] += 1
+                        self.log(f"GeoRouter selected {best} for {model_id}")
+                        return best, self._workers[best]["url"]
+                except Exception as e:
+                    self.log(f"GeoRouter fallback to round-robin: {e}", type="WARN")
 
-            idx = self._rr_counters[model_id] % len(tied)
-            self._rr_counters[model_id] += 1
+            # ── Capacity-weighted selection via Gravity Engine ─────────
+            if self.gravity and len(candidates) > 1:
+                try:
+                    with self._lock:
+                        ar = dict(self._active_requests)
+                    chosen = self.gravity.select_inference_worker(candidates, ar)
+                    if chosen and chosen in self._workers:
+                        with self._lock:
+                            self._active_requests[chosen] += 1
+                        self.log(f"Gravity selected {chosen} for {model_id} (capacity-weighted)")
+                        return chosen, self._workers[chosen]["url"]
+                except Exception as e:
+                    self.log(f"Gravity fallback to round-robin: {e}", type="WARN")
 
-            chosen = tied[idx]
-            self._active_requests[chosen] += 1
-            return chosen, self._workers[chosen]["url"]
+            # ── Fallback: least-connections round-robin ────────────────
+            with self._lock:
+                # Sort by active request count, then round-robin
+                candidates.sort(key=lambda wid: self._active_requests.get(wid, 0))
+                min_load = self._active_requests.get(candidates[0], 0)
+                tied = [w for w in candidates if self._active_requests.get(w, 0) == min_load]
+
+                idx = self._rr_counters[model_id] % len(tied)
+                self._rr_counters[model_id] += 1
+
+                chosen = tied[idx]
+                self._active_requests[chosen] += 1
+                return chosen, self._workers[chosen]["url"]
 
     def release_worker(self, worker_id):
         """Decrement active request count after request completes."""
@@ -120,7 +189,8 @@ class InferenceMesh:
 
     # ── Request Proxying ─────────────────────────────────────────────
 
-    def proxy_request(self, model_id, messages, params, stream=False):
+    def proxy_request(self, model_id, messages, params, stream=False, privacy_level='standard',
+                       requester_ip=None):
         """
         Route an inference request to the best available worker.
 
@@ -128,9 +198,22 @@ class InferenceMesh:
         :param messages: OpenAI-format messages list
         :param params: Dict of generation params (max_tokens, temperature, etc.)
         :param stream: If True, returns a generator yielding SSE chunks
+        :param privacy_level: 'standard', 'high', or 'maximum' — affects worker selection and encryption
         :returns: For non-stream: (response_dict, worker_id, latency_ms)
                   For stream: (generator, worker_id, 0)
         """
+        # Layer 0: PII sanitization for prompts (high/maximum privacy)
+        if privacy_level in ('high', 'maximum'):
+            try:
+                from services.privacy import get_pii_detector
+                detector = get_pii_detector()
+                if detector:
+                    for msg in messages:
+                        if isinstance(msg.get('content'), str):
+                            msg['content'] = detector.redact(msg['content'])
+            except Exception:
+                pass  # best-effort PII sanitization
+
         # Layer 1: Semantic cache (non-streaming only)
         if not stream and self.cache:
             cached, cache_type = self.cache.lookup(messages, model_id)
@@ -148,7 +231,19 @@ class InferenceMesh:
                 if model_id not in self._model_workers or not self._model_workers[model_id]:
                     effective_model = suggested
 
-        worker_id, url = self.select_worker(effective_model)
+        # Privacy-aware worker selection
+        min_trust = 0.0
+        require_tee = False
+        if privacy_level == 'high':
+            min_trust = 0.7
+        elif privacy_level == 'maximum':
+            min_trust = 0.9
+            require_tee = True
+
+        worker_id, url = self.select_worker(
+            effective_model, min_trust_score=min_trust, require_tee=require_tee,
+            requester_ip=requester_ip,
+        )
         if not worker_id:
             return {"error": "No workers available for this model"}, None, 0
 

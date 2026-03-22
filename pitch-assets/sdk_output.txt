@@ -1,0 +1,9 @@
+============================================================
+  Elysium SDK â€” Fine-tuning BERTimbau-large
+============================================================
+
+>>> import elysium_sdk as elysium
+>>> client = elysium.configure(api_key="elk_f8a7...", base_url="http://127.0.0.1:5000")
+Traceback (most recent call last):
+  File "<string>", line 17, in <module>
+AttributeError: 'Client' object has no attribute 'wallet_id'

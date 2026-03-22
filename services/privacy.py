@@ -245,3 +245,116 @@ def verify_gradient_hmac(gradient_bytes, expected_hmac, job_id):
         return False  # HMAC expected but we can't verify — reject (fail-closed)
     import hmac as hmac_mod
     return hmac_mod.compare_digest(computed, expected_hmac)
+
+
+# ------------------------------------------------------------------
+# PII Sanitization Pipeline
+# ------------------------------------------------------------------
+
+_pii_detector = None
+_pii_lock = __import__('threading').Lock()
+
+
+def get_pii_detector():
+    """Get or create singleton PIIDetector instance."""
+    global _pii_detector
+    if _pii_detector is not None:
+        return _pii_detector
+    with _pii_lock:
+        if _pii_detector is not None:
+            return _pii_detector
+        try:
+            from services.pii_detector import PIIDetector
+            _pii_detector = PIIDetector()
+            _log("PIIDetector initialized")
+        except ImportError:
+            _log("PIIDetector not available")
+            _pii_detector = None
+    return _pii_detector
+
+
+def sanitize_dataset(file_path, output_path=None, privacy_level='standard',
+                     salt=None, log_fn=None):
+    """
+    Full sanitization pipeline for a dataset before sending to workers.
+
+    For 'standard': no sanitization (passthrough)
+    For 'high': auto-detect and redact PII
+    For 'maximum': detect PII + hash with salt (reversible by data owner)
+
+    Returns (output_path, scan_report_dict) or (None, None) on failure.
+    """
+    log = log_fn or _log
+
+    if privacy_level == 'standard':
+        return file_path, None
+
+    detector = get_pii_detector()
+    if detector is None:
+        log("PIIDetector unavailable, skipping sanitization")
+        return file_path, None
+
+    try:
+        from services.pii_detector import PIIDetector
+
+        # Scan first
+        report = detector.scan_dataset(file_path)
+        log(f"PII scan: {report.rows_with_pii}/{report.total_rows} rows with PII, "
+            f"risk={report.risk_level}")
+
+        if report.rows_with_pii == 0:
+            return file_path, report.to_dict()
+
+        # Apply sanitization
+        if output_path is None:
+            from pathlib import Path
+            p = Path(file_path)
+            output_path = str(p.parent / f"{p.stem}_sanitized{p.suffix}")
+
+        if privacy_level == 'maximum' and salt:
+            detector.hash_dataset(file_path, output_path, salt=salt)
+            log(f"Dataset hashed (maximum privacy) -> {output_path}")
+        else:
+            detector.redact_dataset(file_path, output_path)
+            log(f"Dataset redacted (high privacy) -> {output_path}")
+
+        return output_path, report.to_dict()
+    except Exception as e:
+        log(f"Sanitization failed: {e}")
+        import traceback
+        traceback.print_exc()
+        return file_path, None
+
+
+def get_privacy_requirements(privacy_level):
+    """
+    Return trust requirements for a given privacy level.
+    Used by scheduler to filter workers.
+    """
+    if privacy_level == 'maximum':
+        return {
+            'min_trust_score': 0.9,
+            'require_tee': True,
+            'min_jobs_completed': 50,
+            'require_encryption': True,
+            'require_dp': True,
+            'dp_epsilon': 4.0,
+        }
+    elif privacy_level == 'high':
+        return {
+            'min_trust_score': 0.7,
+            'require_tee': False,
+            'min_jobs_completed': 10,
+            'require_encryption': True,
+            'require_dp': True,
+            'dp_epsilon': 8.0,
+        }
+    else:
+        return {
+            'min_trust_score': 0.0,
+            'require_tee': False,
+            'min_jobs_completed': 0,
+            'require_encryption': False,
+            'require_dp': False,
+            'dp_epsilon': None,
+        }

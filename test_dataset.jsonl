@@ -1,0 +1,10 @@
+{"instruction": "What is machine learning?", "input": "", "output": "Machine learning is a subset of artificial intelligence that enables systems to learn from data."}
+{"instruction": "Explain neural networks", "input": "", "output": "Neural networks are computing systems inspired by biological neural networks in the brain."}
+{"instruction": "What is deep learning?", "input": "", "output": "Deep learning is a subset of machine learning using multi-layered neural networks."}
+{"instruction": "Define gradient descent", "input": "", "output": "Gradient descent is an optimization algorithm used to minimize the loss function in ML models."}
+{"instruction": "What is overfitting?", "input": "", "output": "Overfitting occurs when a model learns noise in training data rather than the underlying pattern."}
+{"instruction": "Explain backpropagation", "input": "", "output": "Backpropagation is an algorithm for training neural networks by computing gradients of the loss."}
+{"instruction": "What is a transformer?", "input": "", "output": "A transformer is an architecture using self-attention mechanisms for sequence processing."}
+{"instruction": "Define tokenization", "input": "", "output": "Tokenization is the process of splitting text into smaller units called tokens for NLP models."}
+{"instruction": "What is LoRA?", "input": "", "output": "LoRA (Low-Rank Adaptation) is a parameter-efficient fine-tuning method that trains small adapter matrices."}
+{"instruction": "Explain transfer learning", "input": "", "output": "Transfer learning reuses a pre-trained model on a new but related task to improve performance."}

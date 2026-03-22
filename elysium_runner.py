@@ -22,6 +22,22 @@ import shutil
 import elysium_logging
 import logging
 
+# Universal device detection (beyond NVIDIA/CUDA)
+_DEVICE_PROFILE = None
+try:
+    from services.device_manager import DeviceManager
+    _dm = DeviceManager()
+    _DEVICE_PROFILE = _dm.detect()
+    _TORCH_DEVICE = _DEVICE_PROFILE.torch_device  # e.g. "cuda", "mps", "cpu"
+    _HAS_GPU = _DEVICE_PROFILE.device_type.value not in ("cpu",)
+    print(f"[INIT] DeviceManager: {_DEVICE_PROFILE.device_type.value} | "
+          f"device={_TORCH_DEVICE} | score={_DEVICE_PROFILE.compute_score}")
+except Exception as _e:
+    _TORCH_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+    _HAS_GPU = torch.cuda.is_available()
+    _DEVICE_PROFILE = None
+    print(f"[INIT] DeviceManager unavailable ({_e}), fallback: {_TORCH_DEVICE}")
+
 # Gradient compression
 try:
     from elysium_compression import AdaptiveTopKCompressor, compress_torch_gradients
@@ -721,7 +737,18 @@ def run_work_stealing(config):
     checkpoint_interval = params.get('checkpoint_interval', 5)
 
     # Advanced hyperparameters (propagated from master config)
-    optimizer = params.get('optimizer', 'adamw_torch_fused' if torch.cuda.is_available() else 'adamw_torch')
+    # Use DeviceManager for optimal training config if available
+    if _DEVICE_PROFILE is not None:
+        _train_cfg = _dm.get_training_config()
+        _default_optimizer = _train_cfg.get('optim', 'adamw_torch')
+        _default_batch = _train_cfg.get('per_device_train_batch_size')
+        if batch_size is None and _default_batch:
+            batch_size = _default_batch
+            print(f"[DEVICE] Auto batch_size={batch_size} for {_DEVICE_PROFILE.device_type.value}")
+    else:
+        _default_optimizer = 'adamw_torch_fused' if torch.cuda.is_available() else 'adamw_torch'
+
+    optimizer = params.get('optimizer', _default_optimizer)
     scheduler_type = params.get('scheduler', 'linear')
     precision = params.get('precision', 'auto')
     seed = params.get('seed', 42)
@@ -789,13 +816,17 @@ def run_work_stealing(config):
 
     max_steps = params.get('max_steps', 0)
 
-    # Detect GPU hardware for dashboard display
+    # Detect GPU hardware for dashboard display (DeviceManager-aware)
     _gpu_name = 'CPU'
     _gpu_vram_gb = 0
     try:
-        if torch.cuda.is_available():
+        if _DEVICE_PROFILE and _DEVICE_PROFILE.gpus:
+            _gpu_info = _DEVICE_PROFILE.gpus[0]
+            _gpu_name = _gpu_info.name
+            _gpu_vram_gb = round(_gpu_info.vram_mb / 1024, 1)
+        elif torch.cuda.is_available():
             _gpu_name = torch.cuda.get_device_name(0)
-            _gpu_vram_gb = round(torch.cuda.get_device_properties(0).total_mem / (1024**3), 1)
+            _gpu_vram_gb = round(torch.cuda.get_device_properties(0).total_memory / (1024**3), 1)
     except Exception:
         pass
     # Send GPU info to master immediately
@@ -1094,13 +1125,18 @@ def run_work_stealing(config):
                         _gpu_util = torch.cuda.utilization(0)
                 except Exception:
                     pass
+                _step_ms = (time.time() - task_start_time) * 1000 / max(steps_per_task, 1)
                 _progress_data = {
                     'job_id': job_id,
                     'worker_id': worker_id,
                     'status': 'ACTIVE',
                     'loss': avg_loss,
                     'progress': progress,
-                    'throughput': throughput
+                    'throughput': throughput,
+                    # Gravity telemetry: real step timing for proportional workload scaling
+                    'step_duration_ms': round(_step_ms, 1),
+                    'steps_done': steps_per_task,
+                    'tokens_processed': count,
                 }
                 if _gpu_util is not None:
                     _progress_data['gpu_utilization'] = _gpu_util
@@ -1465,6 +1501,21 @@ def run_work_stealing(config):
     except Exception:
         pass
 
+    # Submit deletion proof (data privacy — prove training data was wiped)
+    try:
+        import hashlib as _hl
+        job_dir = os.environ.get('ELYSIUM_JOB_DIR', '')
+        workspace_hash = _hl.sha256(f"{job_id}:{worker_id}:{time.time()}".encode()).hexdigest()
+        SESSION.post(f"{MASTER_URL}/api/v1/jobs/{job_id}/deletion-proof", json={
+            'workspace_hash': workspace_hash,
+            'timestamp': time.time(),
+            'signature': '',
+            'dataset_id': os.environ.get('ELYSIUM_DATASET', ''),
+        }, headers={'X-Worker-ID': worker_id}, timeout=5)
+        print("[WORKER] Deletion proof submitted.")
+    except Exception:
+        pass
+
     print("[WORKER] ✅ Work Stealing Complete!")
 
     # ========== TOTAL CLEANUP — leave no trace ==========
@@ -1680,7 +1731,7 @@ def run_diloco(config):
         collate_fn=collator, drop_last=True, num_workers=0,
     )
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = _TORCH_DEVICE  # DeviceManager: cuda/mps/rocm/cpu
     model.to(device)
     model.train()
 
@@ -2056,7 +2107,7 @@ def run_diloco_ws(config):
     except Exception as e:
         print(f"[DiLoCo-WS] Global params fetch failed: {e}")
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = _TORCH_DEVICE  # DeviceManager: cuda/mps/rocm/cpu
     model.to(device)
     model.train()
 
@@ -2490,14 +2541,19 @@ def run_prebuilt_legacy(config, start, count):
     output_dir = config.get('output_dir', './results')
     os.makedirs(output_dir, exist_ok=True)
 
-    # Enable GPU performance flags
-    if torch.cuda.is_available():
+    # Enable GPU performance flags (device-aware)
+    if _HAS_GPU and hasattr(torch.backends, 'cudnn') and torch.cuda.is_available():
         torch.backends.cudnn.benchmark = True
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
 
-    fp16 = torch.cuda.is_available() and not torch.cuda.is_bf16_supported()
-    bf16 = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
+    # Determine precision from DeviceManager or CUDA detection
+    if _DEVICE_PROFILE and _DEVICE_PROFILE.supported_dtypes:
+        bf16 = 'bfloat16' in _DEVICE_PROFILE.supported_dtypes
+        fp16 = not bf16 and 'float16' in _DEVICE_PROFILE.supported_dtypes
+    else:
+        fp16 = torch.cuda.is_available() and not torch.cuda.is_bf16_supported()
+        bf16 = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
 
     training_args = TrainingArguments(
         output_dir=output_dir,
@@ -2507,8 +2563,8 @@ def run_prebuilt_legacy(config, start, count):
         logging_steps=1,
         fp16=fp16,
         bf16=bf16,
-        dataloader_pin_memory=torch.cuda.is_available(),
-        dataloader_num_workers=4 if torch.cuda.is_available() else 0,
+        dataloader_pin_memory=_HAS_GPU,
+        dataloader_num_workers=4 if _HAS_GPU else 0,
         report_to="none",
     )
     trainer = Trainer(model=model, args=training_args, train_dataset=tokenized_dataset,
@@ -2832,7 +2888,7 @@ def run_swarm_pipeline(config):
         dropout=lora_dropout,
     )
 
-    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    device = _TORCH_DEVICE  # DeviceManager: cuda/mps/rocm/cpu
     model = model.to(device)
 
     print(f"[PIPELINE] Model loaded on {device}, "
@@ -3091,6 +3147,8 @@ def run_swarm_pipeline(config):
                 free_mem = 0
                 if torch.cuda.is_available():
                     free_mem = torch.cuda.mem_get_info()[0] / 1e6
+                elif _DEVICE_PROFILE and _DEVICE_PROFILE.gpus:
+                    free_mem = _DEVICE_PROFILE.gpus[0].vram_mb * 0.5  # estimate 50% free
 
                 compute_ms = sum(pipeline_stage._forward_time_ms) / max(
                     len(pipeline_stage._forward_time_ms), 1

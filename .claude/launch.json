@@ -1,0 +1,35 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "master",
+      "runtimeExecutable": "cmd.exe",
+      "runtimeArgs": ["/c", "set ELYSIUM_TEST=1 && set PYTHONIOENCODING=utf-8 && set PYTHONUNBUFFERED=1 && python elysium_master.py"],
+      "port": 5000
+    },
+    {
+      "name": "dashboard",
+      "runtimeExecutable": "cmd.exe",
+      "runtimeArgs": ["/c", "cd dashboard && npm run dev"],
+      "port": 3000
+    },
+    {
+      "name": "node",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["elysium_node.py", "--master_url", "http://127.0.0.1:5000"],
+      "port": 8080
+    },
+    {
+      "name": "gateway",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["elysium_gateway.py", "--port", "6000"],
+      "port": 6000
+    },
+    {
+      "name": "dht-bridge",
+      "runtimeExecutable": "wsl",
+      "runtimeArgs": ["bash", "-c", "python3 dht_bridge.py 8401"],
+      "port": 8401
+    }
+  ]
+}

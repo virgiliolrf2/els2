@@ -721,6 +721,41 @@ class Orchestrator:
         self.checkpoint_mgr = CheckpointManager()
         self.job_priority_queue = JobPriorityQueue()
 
+    def _get_eligible_workers(self, privacy_level='standard'):
+        """Filter workers based on privacy-level trust requirements."""
+        try:
+            from services.privacy import get_privacy_requirements
+            reqs = get_privacy_requirements(privacy_level)
+        except ImportError:
+            reqs = {'min_trust_score': 0.0, 'require_tee': False, 'min_jobs_completed': 0}
+
+        if privacy_level == 'standard':
+            return self.db.get_active_workers()
+
+        # Use trust-filtered query
+        try:
+            workers = self.db.get_trusted_workers(
+                min_trust=reqs.get('min_trust_score', 0.0),
+                require_tee=reqs.get('require_tee', False),
+                min_jobs=reqs.get('min_jobs_completed', 0),
+            )
+            if workers:
+                self.log_fn(
+                    f"Privacy-aware scheduling ({privacy_level}): "
+                    f"{len(workers)} eligible workers (trust>={reqs.get('min_trust_score', 0)}, "
+                    f"tee={reqs.get('require_tee', False)})"
+                )
+                return workers
+            else:
+                self.log_fn(
+                    f"No workers meet {privacy_level} requirements, falling back to all active workers",
+                    type="WARN"
+                )
+                return self.db.get_active_workers()
+        except Exception as e:
+            self.log_fn(f"Trust-filtered query failed: {e}, using all workers", type="WARN")
+            return self.db.get_active_workers()
+
     def schedule_job(self, job_spec, current_mission, coordinator_topology, get_dataset_info_fn):
         import elysium_coordinator
         import elysium_geo
@@ -736,7 +771,9 @@ class Orchestrator:
         if dataset_name:
             total_rows = get_dataset_info_fn(dataset_name)
 
-        workers = self.db.get_active_workers()
+        # Privacy-aware worker filtering
+        privacy_level = hyperparams.get("privacy_level", "standard")
+        workers = self._get_eligible_workers(privacy_level)
         num_workers = max(len(workers), 1)
         adaptive_batch = max(50, min(500, total_rows // (num_workers * 10)))
         self.log_fn(f"Adaptive sharding: {total_rows} items, {num_workers} workers -> batch_size={adaptive_batch}")

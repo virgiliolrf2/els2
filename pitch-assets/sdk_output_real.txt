@@ -1,0 +1,28 @@
+============================================================
+  Elysium SDK — Fine-tuning BERTimbau-large
+============================================================
+
+>>> import elysium_sdk as elysium
+>>> client = elysium.configure(api_key="elk_f8a7...", base_url="http://127.0.0.1:5000")
+  Connected to Elysium at http://127.0.0.1:5000
+
+>>> jobs = client.list_jobs()
+  Found 2 job(s):
+    API_1772064259_5b9121 | neuralmind/BERTimbau-large | ACTIVE | epochs=1
+    API_1772064268_7a11ca | neuralmind/BERTimbau-large | ACTIVE | epochs=3
+
+>>> job = client.get_job("API_1772064259_5b9121")
+  Model:          neuralmind/BERTimbau-large
+  Status:         ACTIVE
+  Training:       lora
+  LoRA:           r=16, alpha=32
+  Epochs:         1
+  Max Steps:      100
+  Learning Rate:  0.0002
+  Batch Size:     2
+  Precision:      auto
+  Dataset:        Default
+  Cost Estimate:  $0.23
+  Progress:       0%
+  Logs:
+    [21:04:19] Job created via API. Estimated cost: $0.23

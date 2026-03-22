@@ -503,6 +503,67 @@ class ElysiumDB:
                     )
                 """))
 
+                # ─── Phase: Data Privacy & Compliance ──────────────
+
+                # Data Provenance (tamper-evident audit chain)
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS data_provenance (
+                        id SERIAL PRIMARY KEY,
+                        event_type TEXT,
+                        dataset_id TEXT,
+                        job_id TEXT,
+                        worker_id TEXT,
+                        wallet_id TEXT,
+                        timestamp REAL,
+                        details TEXT,
+                        data_hash TEXT,
+                        chain_hash TEXT
+                    )
+                """))
+
+                # Retention Policies
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS retention_policies (
+                        id SERIAL PRIMARY KEY,
+                        dataset_id TEXT,
+                        wallet_id TEXT,
+                        retention_days INTEGER DEFAULT 0,
+                        require_deletion_proof INTEGER DEFAULT 1,
+                        auto_expire INTEGER DEFAULT 1,
+                        created_at REAL
+                    )
+                """))
+
+                # Deletion Proofs (worker-submitted evidence of data destruction)
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS deletion_proofs (
+                        id SERIAL PRIMARY KEY,
+                        worker_id TEXT,
+                        job_id TEXT,
+                        dataset_id TEXT,
+                        workspace_hash TEXT,
+                        timestamp REAL,
+                        signature TEXT,
+                        verified INTEGER DEFAULT 0,
+                        created_at REAL
+                    )
+                """))
+
+                # PII Scan Results (per-dataset)
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS pii_scan_results (
+                        id SERIAL PRIMARY KEY,
+                        dataset_id TEXT,
+                        wallet_id TEXT,
+                        total_rows INTEGER,
+                        rows_with_pii INTEGER,
+                        risk_level TEXT,
+                        pii_by_type TEXT,
+                        scan_duration REAL,
+                        created_at REAL
+                    )
+                """))
+
                 # Seed default billing plans
                 self._seed_billing_plans(cur)
 
@@ -560,6 +621,17 @@ class ElysiumDB:
             "CREATE INDEX IF NOT EXISTS idx_node_users_wallet ON node_users (wallet_id)",
             "CREATE INDEX IF NOT EXISTS idx_cloud_accounts_wallet ON cloud_accounts (wallet_id)",
             "CREATE INDEX IF NOT EXISTS idx_cloud_accounts_wallet_active ON cloud_accounts (wallet_id, is_active)",
+            # Privacy indexes
+            "CREATE INDEX IF NOT EXISTS idx_data_provenance_dataset ON data_provenance (dataset_id)",
+            "CREATE INDEX IF NOT EXISTS idx_data_provenance_job ON data_provenance (job_id)",
+            "CREATE INDEX IF NOT EXISTS idx_data_provenance_wallet ON data_provenance (wallet_id)",
+            "CREATE INDEX IF NOT EXISTS idx_data_provenance_worker ON data_provenance (worker_id)",
+            "CREATE INDEX IF NOT EXISTS idx_retention_policies_dataset ON retention_policies (dataset_id)",
+            "CREATE INDEX IF NOT EXISTS idx_deletion_proofs_job ON deletion_proofs (job_id)",
+            "CREATE INDEX IF NOT EXISTS idx_deletion_proofs_worker ON deletion_proofs (worker_id)",
+            "CREATE INDEX IF NOT EXISTS idx_pii_scan_results_dataset ON pii_scan_results (dataset_id)",
+            "CREATE INDEX IF NOT EXISTS idx_workers_trust_score ON workers (trust_score)",
+            "CREATE INDEX IF NOT EXISTS idx_client_jobs_privacy ON client_jobs (privacy_level)",
         ]
         for idx_sql in indexes:
             try:
@@ -579,6 +651,15 @@ class ElysiumDB:
             ("api_keys", "key_value", "TEXT"),
             ("node_users", "email_verified", "INTEGER DEFAULT 0"),
             ("node_users", "verification_token", "TEXT"),
+            # Phase: Data Privacy & Trust
+            ("client_jobs", "privacy_level", "TEXT DEFAULT 'standard'"),
+            ("workers", "trust_score", "REAL DEFAULT 0.5"),
+            ("workers", "tee_platform", "TEXT DEFAULT 'none'"),
+            ("workers", "tee_attested", "INTEGER DEFAULT 0"),
+            ("workers", "privacy_tier", "TEXT DEFAULT 'standard'"),
+            ("workers", "total_jobs_completed", "INTEGER DEFAULT 0"),
+            ("workers", "failed_jobs", "INTEGER DEFAULT 0"),
+            ("workers", "last_audit_passed", "REAL"),
         ]
         
         for table, column, definition in migrations:
@@ -1221,6 +1302,200 @@ class ElysiumDB:
         except Exception as e:
             print(f"[DB] get_inference_usage_stats error: {e}")
             return {'requests': 0, 'total_tokens': 0, 'total_cost': 0, 'avg_latency': 0}
+
+    # --- WebGPU Browser Workers ---
+
+    def _ensure_webgpu_tables(self, cur):
+        """Create WebGPU browser worker tables if they don't exist."""
+        cur.execute(self._fix_query("""
+            CREATE TABLE IF NOT EXISTS web_workers (
+                worker_id TEXT PRIMARY KEY,
+                wallet_id TEXT,
+                user_agent TEXT,
+                gpu_vendor TEXT,
+                gpu_renderer TEXT,
+                gpu_tier TEXT DEFAULT 'cpu',
+                max_buffer_mb INTEGER DEFAULT 256,
+                capabilities TEXT DEFAULT '{}',
+                total_earnings REAL DEFAULT 0.0,
+                tasks_completed INTEGER DEFAULT 0,
+                tasks_failed INTEGER DEFAULT 0,
+                total_tokens_processed INTEGER DEFAULT 0,
+                total_flops REAL DEFAULT 0.0,
+                connected_at REAL,
+                last_heartbeat REAL,
+                session_active INTEGER DEFAULT 1
+            )
+        """))
+        cur.execute(self._fix_query("""
+            CREATE TABLE IF NOT EXISTS web_worker_tasks (
+                id %s,
+                worker_id TEXT,
+                task_type TEXT,
+                model_id TEXT,
+                status TEXT DEFAULT 'pending',
+                payload TEXT,
+                result TEXT,
+                tokens_processed INTEGER DEFAULT 0,
+                latency_ms REAL DEFAULT 0.0,
+                earned REAL DEFAULT 0.0,
+                created_at REAL,
+                completed_at REAL
+            )
+        """ % ("SERIAL PRIMARY KEY" if self.type == "POSTGRES" else "INTEGER PRIMARY KEY AUTOINCREMENT")))
+
+    def init_webgpu_schema(self):
+        """Initialize WebGPU browser worker schema (safe to call multiple times)."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                self._ensure_webgpu_tables(cur)
+        except Exception as e:
+            print(f"[DB] WebGPU schema init error: {e}")
+
+    def register_web_worker(self, worker_id, wallet_id=None, user_agent=None, gpu_vendor=None,
+                            gpu_renderer=None, gpu_tier='cpu', max_buffer_mb=256, capabilities=None):
+        """Register or re-register a browser-based WebGPU worker."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                self._ensure_webgpu_tables(cur)
+                now = time.time()
+                # Upsert: try insert, on conflict update
+                cur.execute(self._fix_query(
+                    "SELECT worker_id FROM web_workers WHERE worker_id=%s"
+                ), (worker_id,))
+                if cur.fetchone():
+                    cur.execute(self._fix_query("""
+                        UPDATE web_workers SET wallet_id=%s, user_agent=%s, gpu_vendor=%s,
+                        gpu_renderer=%s, gpu_tier=%s, max_buffer_mb=%s, capabilities=%s,
+                        last_heartbeat=%s, session_active=1 WHERE worker_id=%s
+                    """), (wallet_id, user_agent, gpu_vendor, gpu_renderer, gpu_tier,
+                           max_buffer_mb, json.dumps(capabilities or {}), now, worker_id))
+                else:
+                    cur.execute(self._fix_query("""
+                        INSERT INTO web_workers (worker_id, wallet_id, user_agent, gpu_vendor,
+                        gpu_renderer, gpu_tier, max_buffer_mb, capabilities, connected_at, last_heartbeat, session_active)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1)
+                    """), (worker_id, wallet_id, user_agent, gpu_vendor, gpu_renderer,
+                           gpu_tier, max_buffer_mb, json.dumps(capabilities or {}), now, now))
+                return True
+        except Exception as e:
+            print(f"[DB] register_web_worker error: {e}")
+            return False
+
+    def web_worker_heartbeat(self, worker_id):
+        """Update web worker's last heartbeat timestamp."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "UPDATE web_workers SET last_heartbeat=%s WHERE worker_id=%s"
+                ), (time.time(), worker_id))
+        except Exception:
+            pass
+
+    def web_worker_disconnect(self, worker_id):
+        """Mark a web worker session as inactive."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    "UPDATE web_workers SET session_active=0 WHERE worker_id=%s"
+                ), (worker_id,))
+        except Exception:
+            pass
+
+    def get_active_web_workers(self, timeout=30):
+        """Get all active web workers with recent heartbeat."""
+        try:
+            with self.get_cursor() as cur:
+                self._ensure_webgpu_tables(cur)
+                cur.execute(self._fix_query(
+                    "SELECT * FROM web_workers WHERE session_active=1 AND last_heartbeat > %s"
+                ), (time.time() - timeout,))
+                return cur.fetchall()
+        except Exception as e:
+            print(f"[DB] get_active_web_workers error: {e}")
+            return []
+
+    def get_web_worker(self, worker_id):
+        """Get a single web worker by ID."""
+        try:
+            with self.get_cursor() as cur:
+                self._ensure_webgpu_tables(cur)
+                cur.execute(self._fix_query(
+                    "SELECT * FROM web_workers WHERE worker_id=%s"
+                ), (worker_id,))
+                return cur.fetchone()
+        except Exception:
+            return None
+
+    def create_web_worker_task(self, worker_id, task_type, model_id=None, payload=None):
+        """Create a task for a browser worker. Returns task_id."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                self._ensure_webgpu_tables(cur)
+                now = time.time()
+                cur.execute(self._fix_query("""
+                    INSERT INTO web_worker_tasks (worker_id, task_type, model_id, status, payload, created_at)
+                    VALUES (%s, %s, %s, 'assigned', %s, %s)
+                """), (worker_id, task_type, model_id, json.dumps(payload or {}), now))
+                # Get the inserted ID
+                if self.type == "POSTGRES":
+                    cur.execute("SELECT lastval()")
+                else:
+                    cur.execute("SELECT last_insert_rowid()")
+                row = cur.fetchone()
+                return row[0] if row else row.get('lastval', None) if isinstance(row, dict) else None
+        except Exception as e:
+            print(f"[DB] create_web_worker_task error: {e}")
+            return None
+
+    def complete_web_worker_task(self, task_id, worker_id, result=None, tokens_processed=0, latency_ms=0.0, earned=0.0):
+        """Mark a web worker task as completed and credit earnings."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                now = time.time()
+                cur.execute(self._fix_query("""
+                    UPDATE web_worker_tasks SET status='completed', result=%s, tokens_processed=%s,
+                    latency_ms=%s, earned=%s, completed_at=%s WHERE id=%s AND worker_id=%s
+                """), (json.dumps(result) if result else None, tokens_processed, latency_ms, earned, now, task_id, worker_id))
+                # Update worker stats
+                cur.execute(self._fix_query("""
+                    UPDATE web_workers SET tasks_completed = tasks_completed + 1,
+                    total_earnings = total_earnings + %s,
+                    total_tokens_processed = total_tokens_processed + %s
+                    WHERE worker_id=%s
+                """), (earned, tokens_processed, worker_id))
+        except Exception as e:
+            print(f"[DB] complete_web_worker_task error: {e}")
+
+    def get_web_worker_earnings(self, worker_id):
+        """Get earnings summary for a web worker."""
+        try:
+            with self.get_cursor() as cur:
+                self._ensure_webgpu_tables(cur)
+                cur.execute(self._fix_query(
+                    "SELECT total_earnings, tasks_completed, total_tokens_processed FROM web_workers WHERE worker_id=%s"
+                ), (worker_id,))
+                return cur.fetchone()
+        except Exception:
+            return None
+
+    def get_web_worker_stats(self):
+        """Get aggregate stats across all web workers."""
+        try:
+            with self.get_cursor() as cur:
+                self._ensure_webgpu_tables(cur)
+                cur.execute(self._fix_query("""
+                    SELECT COUNT(*) as total_workers,
+                           SUM(CASE WHEN session_active=1 AND last_heartbeat > %s THEN 1 ELSE 0 END) as active_workers,
+                           COALESCE(SUM(total_earnings), 0) as total_paid,
+                           COALESCE(SUM(tasks_completed), 0) as total_tasks,
+                           COALESCE(SUM(total_tokens_processed), 0) as total_tokens
+                    FROM web_workers
+                """), (time.time() - 30,))
+                return cur.fetchone()
+        except Exception as e:
+            print(f"[DB] get_web_worker_stats error: {e}")
+            return None
 
     # --- Stripe Payment Method Storage ---
 
@@ -2442,3 +2717,82 @@ class ElysiumDB:
         except Exception as e:
             print(f"[DB] Error getting referral stats: {e}")
             return {"referral_code": None, "total_referrals": 0, "total_rewards": 0.0}
+
+    # ─── Data Privacy & Trust Methods ──────────────────────────────
+
+    def update_worker_trust(self, worker_id, trust_score, tee_platform=None,
+                            tee_attested=False, privacy_tier='standard'):
+        """Update worker trust/TEE status."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query("""
+                    UPDATE workers SET trust_score=%s, tee_platform=%s, tee_attested=%s,
+                    privacy_tier=%s WHERE worker_id=%s
+                """), (trust_score, tee_platform or 'none', 1 if tee_attested else 0,
+                       privacy_tier, worker_id))
+        except Exception as e:
+            print(f"[DB] Update worker trust error: {e}")
+
+    def increment_worker_job_count(self, worker_id, success=True):
+        """Increment completed/failed job count for trust calculation."""
+        try:
+            col = "total_jobs_completed" if success else "failed_jobs"
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query(
+                    f"UPDATE workers SET {col} = {col} + 1 WHERE worker_id=%s"
+                ), (worker_id,))
+        except Exception:
+            pass
+
+    def get_trusted_workers(self, min_trust=0.5, require_tee=False, min_jobs=0):
+        """Get workers meeting trust requirements."""
+        try:
+            with self.get_cursor() as cur:
+                q = "SELECT * FROM workers WHERE trust_score >= %s AND total_jobs_completed >= %s"
+                params = [min_trust, min_jobs]
+                if require_tee:
+                    q += " AND tee_attested = 1"
+                q += " AND last_seen > %s ORDER BY trust_score DESC"
+                params.append(time.time() - 120)
+                cur.execute(self._fix_query(q), tuple(params))
+                return cur.fetchall() or []
+        except Exception as e:
+            print(f"[DB] Get trusted workers error: {e}")
+            return []
+
+    def save_pii_scan_result(self, dataset_id, wallet_id, total_rows, rows_with_pii,
+                              risk_level, pii_by_type, scan_duration):
+        """Store PII scan result for a dataset."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                cur.execute(self._fix_query("""
+                    INSERT INTO pii_scan_results
+                    (dataset_id, wallet_id, total_rows, rows_with_pii, risk_level, pii_by_type, scan_duration, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """), (dataset_id, wallet_id, total_rows, rows_with_pii, risk_level,
+                       json.dumps(pii_by_type), scan_duration, time.time()))
+        except Exception as e:
+            print(f"[DB] Save PII scan error: {e}")
+
+    def get_pii_scan_result(self, dataset_id):
+        """Get latest PII scan result for a dataset."""
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT * FROM pii_scan_results WHERE dataset_id=%s ORDER BY created_at DESC LIMIT 1"
+                ), (dataset_id,))
+                return cur.fetchone()
+        except Exception:
+            return None
+
+    def get_worker_privacy_info(self, worker_id):
+        """Get worker's trust and TEE info."""
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query(
+                    "SELECT trust_score, tee_platform, tee_attested, privacy_tier, "
+                    "total_jobs_completed, failed_jobs FROM workers WHERE worker_id=%s"
+                ), (worker_id,))
+                return cur.fetchone()
+        except Exception:
+            return None

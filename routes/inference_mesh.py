@@ -76,15 +76,17 @@ def init_inference_mesh_routes(app, db, mesh, log_fn=None, deduct_fn=None, credi
 
         model_id = body.get("model", "")
         stream = body.get("stream", False)
+        privacy_level = body.get("privacy_level", "standard")
 
         params = {}
         for key in ("max_tokens", "temperature", "top_p", "repetition_penalty"):
             if key in body:
                 params[key] = body[key]
 
-        # Route to mesh
+        # Route to mesh with privacy-aware selection
         if stream:
-            result, worker_id, _ = mesh.proxy_request(model_id, messages, params, stream=True)
+            result, worker_id, _ = mesh.proxy_request(
+                model_id, messages, params, stream=True, privacy_level=privacy_level)
 
             if isinstance(result, dict) and "error" in result:
                 return jsonify(result), 503
@@ -93,18 +95,37 @@ def init_inference_mesh_routes(app, db, mesh, log_fn=None, deduct_fn=None, credi
             def billing_stream():
                 total_completion_tokens = 0
                 total_prompt_tokens = 0
+                chunk_count = 0
+                total_content_chars = 0
                 for chunk_line in result:
                     yield chunk_line
-                    # Try to parse final chunk for usage
                     if chunk_line.startswith("data: {"):
                         try:
                             data = json.loads(chunk_line[6:])
+                            # Check for usage field (may appear in final chunk)
                             usage = data.get("usage")
                             if usage:
                                 total_prompt_tokens = usage.get("prompt_tokens", 0)
                                 total_completion_tokens = usage.get("completion_tokens", 0)
+                            # Count content from delta for fallback estimation
+                            choices = data.get("choices", [])
+                            for choice in choices:
+                                delta = choice.get("delta", {})
+                                content = delta.get("content", "")
+                                if content:
+                                    total_content_chars += len(content)
+                            chunk_count += 1
                         except (json.JSONDecodeError, ValueError):
                             pass
+
+                # Fallback: estimate tokens from content chars if usage wasn't reported
+                # Average English token is ~4 chars; this is a reasonable approximation
+                if not total_completion_tokens and total_content_chars > 0:
+                    total_completion_tokens = max(1, total_content_chars // 4)
+                if not total_prompt_tokens and messages:
+                    # Estimate prompt tokens from message content
+                    prompt_chars = sum(len(m.get("content", "")) for m in messages if isinstance(m.get("content"), str))
+                    total_prompt_tokens = max(1, prompt_chars // 4)
 
                 # Bill after stream completes
                 if total_prompt_tokens or total_completion_tokens:
@@ -124,7 +145,8 @@ def init_inference_mesh_routes(app, db, mesh, log_fn=None, deduct_fn=None, credi
                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
         else:
-            result, worker_id, latency_ms = mesh.proxy_request(model_id, messages, params, stream=False)
+            result, worker_id, latency_ms = mesh.proxy_request(
+                model_id, messages, params, stream=False, privacy_level=privacy_level)
 
             if "error" in result:
                 return jsonify(result), 503

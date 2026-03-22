@@ -24,6 +24,15 @@ interface TranslationStrings {
         encryption: string; encryptionDesc: string
         dangerZone: string; dangerZoneDesc: string
         deleteAccount: string; deleteAccountDesc: string; deleteAccountBtn: string
+        piiDetection: string; piiDetectionDesc: string
+        complianceScore: string; complianceScoreDesc: string
+        datasetsScanned: string; datasetsNotScanned: string
+        retentionPolicies: string; deletionProofs: string
+        privacyLevels: string; standard: string; high: string; maximum: string
+        gdprReport: string; dsarReport: string; dpiaReport: string
+        generateReport: string; downloadReport: string
+        federatedLearning: string; federatedLearningDesc: string
+        syntheticData: string; syntheticDataDesc: string
     }
     billing: {
         plan: string; gpuHoursIncluded: string; perMonth: string; subscriptionRenew: string
@@ -155,17 +164,38 @@ const pt: TranslationStrings = {
 
     // Privacy Tab
     privacy: {
-        title: 'Privacidade',
-        desc: 'Como seus dados são tratados na plataforma.',
+        title: 'Privacidade & Compliance',
+        desc: 'Controle de privacidade de dados, detecção de PII e compliance regulatório.',
         dataRetention: 'Retenção de dados',
         dataRetentionDesc: 'Seus dados de treinamento são processados em ambientes isolados e não são compartilhados com terceiros. Modelos treinados e datasets ficam armazenados apenas na sua conta.',
-        encryption: 'Criptografia',
-        encryptionDesc: 'Todas as comunicações são criptografadas em trânsito (TLS) e em repouso (AES-256). Chaves de API e webhook secrets são armazenados com hash seguro.',
+        encryption: 'Criptografia E2E',
+        encryptionDesc: 'Comunicações criptografadas em trânsito (TLS/mTLS) e dados sensíveis protegidos com X25519/ChaCha20. Workers recebem apenas tokens numéricos em modos high/maximum.',
         dangerZone: 'Zona de perigo',
         dangerZoneDesc: 'Ações irreversíveis na sua conta.',
         deleteAccount: 'Excluir conta',
         deleteAccountDesc: 'Ao excluir sua conta, todos os dados, modelos e histórico serão permanentemente removidos.',
         deleteAccountBtn: 'Excluir conta (em breve)',
+        piiDetection: 'Detecção de PII',
+        piiDetectionDesc: 'Detecção automática de informações pessoais identificáveis (email, CPF, telefone, cartão de crédito) em datasets enviados.',
+        complianceScore: 'Score de Compliance',
+        complianceScoreDesc: 'Pontuação baseada em práticas de privacidade ativas na sua conta.',
+        datasetsScanned: 'Datasets escaneados',
+        datasetsNotScanned: 'Datasets sem scan',
+        retentionPolicies: 'Políticas de retenção',
+        deletionProofs: 'Provas de deleção',
+        privacyLevels: 'Níveis de privacidade utilizados',
+        standard: 'Standard',
+        high: 'High (E2E + DP)',
+        maximum: 'Maximum (E2E + DP + TEE)',
+        gdprReport: 'Relatório GDPR',
+        dsarReport: 'Solicitação DSAR',
+        dpiaReport: 'Avaliação DPIA',
+        generateReport: 'Gerar relatório',
+        downloadReport: 'Baixar relatório',
+        federatedLearning: 'Aprendizado Federado',
+        federatedLearningDesc: 'Treine modelos sem enviar dados brutos — apenas gradientes criptografados saem da sua rede.',
+        syntheticData: 'Dados Sintéticos',
+        syntheticDataDesc: 'Gere versões sintéticas dos seus datasets para treinar sem expor dados reais.',
     },
 
     // Billing Tab
@@ -367,17 +397,38 @@ const en: TranslationStrings = {
     },
 
     privacy: {
-        title: 'Privacy',
-        desc: 'How your data is handled on the platform.',
+        title: 'Privacy & Compliance',
+        desc: 'Data privacy controls, PII detection, and regulatory compliance.',
         dataRetention: 'Data retention',
         dataRetentionDesc: 'Your training data is processed in isolated environments and is not shared with third parties. Trained models and datasets are stored only in your account.',
-        encryption: 'Encryption',
-        encryptionDesc: 'All communications are encrypted in transit (TLS) and at rest (AES-256). API keys and webhook secrets are stored with secure hashing.',
+        encryption: 'E2E Encryption',
+        encryptionDesc: 'Communications encrypted in transit (TLS/mTLS) and sensitive data protected with X25519/ChaCha20. Workers receive only numeric tokens in high/maximum modes.',
         dangerZone: 'Danger zone',
         dangerZoneDesc: 'Irreversible actions on your account.',
         deleteAccount: 'Delete account',
         deleteAccountDesc: 'Deleting your account will permanently remove all data, models, and history.',
         deleteAccountBtn: 'Delete account (coming soon)',
+        piiDetection: 'PII Detection',
+        piiDetectionDesc: 'Automatic detection of personally identifiable information (email, SSN, phone, credit card) in uploaded datasets.',
+        complianceScore: 'Compliance Score',
+        complianceScoreDesc: 'Score based on active privacy practices in your account.',
+        datasetsScanned: 'Datasets scanned',
+        datasetsNotScanned: 'Datasets not scanned',
+        retentionPolicies: 'Retention policies',
+        deletionProofs: 'Deletion proofs',
+        privacyLevels: 'Privacy levels used',
+        standard: 'Standard',
+        high: 'High (E2E + DP)',
+        maximum: 'Maximum (E2E + DP + TEE)',
+        gdprReport: 'GDPR Report',
+        dsarReport: 'DSAR Request',
+        dpiaReport: 'DPIA Assessment',
+        generateReport: 'Generate report',
+        downloadReport: 'Download report',
+        federatedLearning: 'Federated Learning',
+        federatedLearningDesc: 'Train models without sending raw data — only encrypted gradients leave your network.',
+        syntheticData: 'Synthetic Data',
+        syntheticDataDesc: 'Generate synthetic versions of your datasets to train without exposing real data.',
     },
 
     billing: {

@@ -975,6 +975,39 @@ def handle_serve(args):
     tokenizer = None
     processor = None
 
+    # ── Universal device detection for model loading ──
+    _serve_device = "cpu"
+    _serve_dtype = torch.float32
+    _serve_device_map = None
+    _serve_use_onnx = False
+    _serve_onnx_providers = []
+    _serve_device_type = None
+    try:
+        from services.device_manager import DeviceManager, DeviceType
+        _sdm = DeviceManager()
+        _sp = _sdm.get_profile()
+        _serve_device = _sp.torch_device
+        _serve_dtype = _sdm.best_dtype() or torch.float32
+        _serve_device_type = _sp.device_type
+        # device_map="auto" only works reliably on CUDA/ROCm
+        if _sp.device_type in (DeviceType.CUDA, DeviceType.ROCM):
+            _serve_device_map = "auto"
+        elif _sp.device_type == DeviceType.MPS:
+            _serve_device_map = None  # MPS doesn't support device_map="auto"
+        elif _sp.device_type in (DeviceType.DIRECTML, DeviceType.OPENVINO):
+            # These backends run best via ONNX Runtime, not torch
+            _inf_cfg = _sdm.get_inference_config()
+            _serve_use_onnx = _inf_cfg.get("use_onnx_runtime", False)
+            _serve_onnx_providers = _inf_cfg.get("onnx_providers", [])
+        print(f"[SERVE] Device: {_sp.device_type.value} | dtype: {_serve_dtype} | "
+              f"device_map: {_serve_device_map} | onnx: {_serve_use_onnx}")
+    except Exception:
+        if torch.cuda.is_available():
+            _serve_device = "cuda"
+            _serve_dtype = torch.float16
+            _serve_device_map = "auto"
+        print(f"[SERVE] Fallback device: {_serve_device}")
+
     if model_type == "audio":
         from transformers import WhisperForConditionalGeneration, WhisperProcessor
 
@@ -982,9 +1015,11 @@ def handle_serve(args):
         processor = WhisperProcessor.from_pretrained(model_path)
         model = WhisperForConditionalGeneration.from_pretrained(
             model_path,
-            torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
-            device_map="auto" if torch.cuda.is_available() else None,
+            torch_dtype=_serve_dtype,
+            device_map=_serve_device_map,
         )
+        if _serve_device_map is None and _serve_device != "cpu":
+            model = model.to(_serve_device)
         model.eval()
 
     elif model_type == "classifier":
@@ -994,27 +1029,51 @@ def handle_serve(args):
         tokenizer = AutoTokenizer.from_pretrained(model_path)
         model = AutoModelForSequenceClassification.from_pretrained(
             model_path,
-            device_map="auto" if torch.cuda.is_available() else None,
+            device_map=_serve_device_map,
         )
+        if _serve_device_map is None and _serve_device != "cpu":
+            model = model.to(_serve_device)
         model.eval()
 
     else:
         # Default: LLM
         model_type = "llm"
-        from transformers import AutoModelForCausalLM, AutoTokenizer
 
-        print("🔄 Loading LLM...")
-        tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
-        if tokenizer.pad_token is None:
-            tokenizer.pad_token = tokenizer.eos_token
+        # Try ONNX Runtime path for DirectML/OpenVINO (faster than torch on these)
+        _onnx_loaded = False
+        if _serve_use_onnx:
+            try:
+                from optimum.onnxruntime import ORTModelForCausalLM
+                from transformers import AutoTokenizer as _OrtTokenizer
+                print(f"🔄 Loading LLM via ONNX Runtime ({_serve_onnx_providers})...")
+                tokenizer = _OrtTokenizer.from_pretrained(model_path, trust_remote_code=True)
+                if tokenizer.pad_token is None:
+                    tokenizer.pad_token = tokenizer.eos_token
+                model = ORTModelForCausalLM.from_pretrained(
+                    model_path, provider=_serve_onnx_providers[0] if _serve_onnx_providers else "CPUExecutionProvider",
+                )
+                model_type = "llm"
+                _onnx_loaded = True
+                print(f"✅ ONNX Runtime model loaded ({_serve_onnx_providers[0]})")
+            except Exception as _onnx_err:
+                print(f"⚠️ ONNX Runtime load failed ({_onnx_err}), falling back to PyTorch...")
 
-        model = AutoModelForCausalLM.from_pretrained(
-            model_path,
-            torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
-            device_map="auto" if torch.cuda.is_available() else None,
-            trust_remote_code=True,
-        )
-        model.eval()
+        if not _onnx_loaded:
+            from transformers import AutoModelForCausalLM, AutoTokenizer
+            print("🔄 Loading LLM...")
+            tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
+            if tokenizer.pad_token is None:
+                tokenizer.pad_token = tokenizer.eos_token
+
+            model = AutoModelForCausalLM.from_pretrained(
+                model_path,
+                torch_dtype=_serve_dtype,
+                device_map=_serve_device_map,
+                trust_remote_code=True,
+            )
+            if _serve_device_map is None and _serve_device != "cpu":
+                model = model.to(_serve_device)
+            model.eval()
 
     print("✅ Model loaded!")
 

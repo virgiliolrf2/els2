@@ -27,6 +27,9 @@ class AuditLogger:
     PAYMENT = "payment"
     ADMIN = "admin"
     SYSTEM = "system"
+    DATA = "data"
+    PRIVACY = "privacy"
+    COMPLIANCE = "compliance"
 
     def __init__(self, db):
         self.db = db

@@ -209,10 +209,28 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
                 log_master(f"Credit purchase: ${amount:.2f} for {wallet_id[:8]}")
                 new_balance = float(user.get('balance', 0) or 0) + amount
                 return jsonify({'success': True, 'balance': new_balance})
+            elif intent.status == 'requires_action':
+                # 3D Secure or additional authentication needed
+                return jsonify({
+                    'requires_action': True,
+                    'payment_intent_client_secret': intent.client_secret,
+                }), 402
             else:
                 return jsonify({'error': f'Payment status: {intent.status}'}), 400
 
         except stripe.error.CardError as e:
+            err = e.error
+            if err.payment_intent:
+                # Card was declined — return details for frontend retry
+                return jsonify({
+                    'error': f'Card declined: {e.user_message}',
+                    'decline_code': err.decline_code or 'unknown',
+                    'payment_intent_id': err.payment_intent.get('id') if isinstance(err.payment_intent, dict) else str(err.payment_intent),
+                    'requires_new_payment_method': err.decline_code in (
+                        'insufficient_funds', 'lost_card', 'stolen_card',
+                        'expired_card', 'card_not_supported',
+                    ),
+                }), 400
             return jsonify({'error': f'Card declined: {e.user_message}'}), 400
         except Exception as e:
             log_master(f"Charge error: {e}", type="ERROR")
@@ -457,11 +475,24 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
                     'extra_hours': extra_hours,
                     'charge': charge_amount,
                 })
+            elif intent.status == 'requires_action':
+                return jsonify({
+                    'requires_action': True,
+                    'payment_intent_client_secret': intent.client_secret,
+                }), 402
             else:
                 return jsonify({'error': f'Payment status: {intent.status}'}), 400
 
         except stripe.error.CardError as e:
-            return jsonify({'error': f'Card declined: {e.user_message}'}), 400
+            err = e.error
+            return jsonify({
+                'error': f'Card declined: {e.user_message}',
+                'decline_code': getattr(err, 'decline_code', 'unknown'),
+                'requires_new_payment_method': getattr(err, 'decline_code', '') in (
+                    'insufficient_funds', 'lost_card', 'stolen_card',
+                    'expired_card', 'card_not_supported',
+                ),
+            }), 400
         except Exception as e:
             log_master(f"Extra charge error: {e}", type="ERROR")
             return jsonify({'error': str(e)}), 500
@@ -475,15 +506,20 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
         endpoint_secret = os.environ.get('STRIPE_WEBHOOK_SECRET', '')
 
         try:
-            if endpoint_secret:
+            if endpoint_secret and endpoint_secret != 'whsec_xxx':
                 event = stripe.Webhook.construct_event(payload, sig_header, endpoint_secret)
+            elif os.environ.get('STRIPE_LIVE_MODE', '').lower() == 'true':
+                # In live mode, NEVER accept unverified webhooks
+                log_master("STRIPE_WEBHOOK_SECRET not configured in LIVE mode — rejecting webhook", type="ERROR")
+                return 'Webhook secret not configured', 500
             else:
-                log_master("STRIPE_WEBHOOK_SECRET not set — skipping signature check", type="WARN")
+                # Test mode: warn but allow unverified (for local development)
+                log_master("STRIPE_WEBHOOK_SECRET not set — accepting unverified webhook (TEST mode only)", type="WARN")
                 event = json.loads(payload)
         except ValueError:
             return 'Invalid payload', 400
         except stripe.error.SignatureVerificationError as e:
-            log_master(f"Stripe webhook sig error: {e}", type="ERROR")
+            log_master(f"Stripe webhook signature verification failed: {e}", type="ERROR")
             return 'Invalid signature', 400
 
         event_type = event.get('type', '')

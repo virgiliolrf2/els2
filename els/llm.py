@@ -254,8 +254,16 @@ def load_model(
             offload_folder=_offload_dir,
             offload_state_dict=True,
             **_cpu_kwargs)
-        if torch.cuda.is_available():
-            model = model.to("cuda")
+        # Move to best available GPU (not just CUDA)
+        try:
+            from services.device_manager import DeviceManager
+            _dm_fallback = DeviceManager()
+            _best = _dm_fallback.best_device()
+            if _best != "cpu":
+                model = model.to(_best)
+        except Exception:
+            if torch.cuda.is_available():
+                model = model.to("cuda")
     finally:
         if _patched and _original_safe_open is not None:
             _sf_mod.safe_open = _original_safe_open

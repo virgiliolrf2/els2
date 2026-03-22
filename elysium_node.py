@@ -64,6 +64,7 @@ parser.add_argument("--idle_threshold", type=int, default=15, help="External GPU
 parser.add_argument("--mode", type=str, choices=["training", "inference", "both"], default="training", help="Worker mode")
 parser.add_argument("--inference_port", type=int, default=8080, help="Port for local inference server")
 parser.add_argument("--inference_model", type=str, default=None, help="Model path or HF ID to serve for inference")
+parser.add_argument("--public_ip", type=str, default=None, help="Public/routable IP for inference (overrides NAT detection)")
 args = parser.parse_args()
 
 # --- AUTO-DETECT RAM ---
@@ -720,6 +721,7 @@ class InferenceServer:
         self.process = None
         self.model_id = None
         self._healthy = False
+        self.measured_capacity = 0.0  # tokens/sec, updated via benchmark
 
     def start(self, model_path):
         """Launch `els serve --model <path> --port <port>` as subprocess."""
@@ -793,6 +795,32 @@ class InferenceServer:
     @property
     def pid(self):
         return self.process.pid if self.process else None
+
+    def measure_capacity(self):
+        """Benchmark inference speed by sending a short test prompt and measuring tokens/sec."""
+        if not self._healthy:
+            return
+        try:
+            t0 = time.time()
+            r = requests.post(
+                f"http://127.0.0.1:{self.port}/v1/chat/completions",
+                json={
+                    "messages": [{"role": "user", "content": "Say hello"}],
+                    "max_tokens": 32,
+                    "stream": False,
+                },
+                timeout=30,
+            )
+            elapsed = time.time() - t0
+            if r.status_code == 200:
+                data = r.json()
+                usage = data.get("usage", {})
+                total_tokens = usage.get("completion_tokens", 0) or usage.get("total_tokens", 0)
+                if total_tokens > 0 and elapsed > 0:
+                    self.measured_capacity = round(total_tokens / elapsed, 1)
+                    print(f"[INFERENCE] Capacity benchmark: {self.measured_capacity} tok/s", flush=True)
+        except Exception:
+            pass  # Don't fail on benchmark errors
 
     def drain_output(self):
         """Read and print any available output from the inference process."""
@@ -1053,17 +1081,37 @@ def main():
                 "worker_mode": args.mode,
             }
 
+            # Generate TEE attestation every 30 minutes (every 900 heartbeats at 2s interval)
+            if poll_count % 900 == 0 or poll_count == 0:
+                try:
+                    from verification.tee_attestation import TEEAttestationVerifier
+                    _tee = TEEAttestationVerifier()
+                    # Use our own binary as code_bytes for measurement
+                    _node_path = Path(__file__).resolve()
+                    _code_bytes = _node_path.read_bytes() if _node_path.exists() else b""
+                    att = _tee.generate_attestation(_code_bytes, input_hash="0" * 64, output_hash="0" * 64)
+                    if att:
+                        heartbeat_data["tee_attestation"] = att.to_dict()
+                except Exception:
+                    pass  # TEE not available, skip silently
+
             # Add inference info if running
             if inference_server and inference_server.is_running:
                 heartbeat_data["inference_port"] = args.inference_port
                 heartbeat_data["inference_models"] = [inference_server.model_id] if inference_server.model_id else []
-                heartbeat_data["inference_capacity"] = 0.0  # TODO: measure tokens/sec
+                heartbeat_data["inference_capacity"] = inference_server.measured_capacity
+                # Report our own routable IP so master doesn't rely on request.remote_addr
+                if getattr(args, 'public_ip', None):
+                    heartbeat_data["inference_ip"] = args.public_ip
                 # Periodically check health
                 if poll_count % 5 == 0:
                     if not inference_server.health_check():
                         print("[NODE] Inference server health check failed, restarting...", flush=True)
                         inference_server.stop()
                         inference_server.start(args.inference_model)
+                    # Benchmark capacity every ~5 minutes (150 heartbeats at 2s)
+                    elif poll_count % 150 == 0:
+                        inference_server.measure_capacity()
 
             requests.post(f"{args.master_url}/api/job/heartbeat",
                           json=heartbeat_data,
@@ -1108,6 +1156,40 @@ def _gpu_compute_score(name, vram_mb=0):
 
 # Hardware Profile Helper
 def get_hardware_profile():
+    """
+    Detect all available compute hardware using the Universal Device Manager.
+    Falls back to legacy NVIDIA-only detection if DeviceManager unavailable.
+    """
+    # Try universal device detection first
+    try:
+        from services.device_manager import DeviceManager
+        dm = DeviceManager(log_fn=lambda msg, **kw: print(f"[NODE] {msg}", flush=True))
+        dp = dm.detect()
+        profile = {
+            "gpu_name": dm.get_gpu_name(),
+            "gpu_count": dp.gpu_count,
+            "vram_mb": dp.total_vram_mb,
+            "compute_score": dp.compute_score,
+            "cpu_name": dp.cpu_name,
+            "cpu_cores": dp.cpu_cores,
+            "cpu_threads": dp.cpu_threads,
+            "ram_mb": dp.ram_mb,
+            "os": f"{dp.os_name} {dp.os_version[:20]}",
+            "region": dp.region,
+            # Extended fields for universal device support
+            "device_type": dp.device_type.value,
+            "torch_device": dp.torch_device,
+            "supported_backends": dp.supported_backends,
+            "supported_dtypes": dp.supported_dtypes,
+            "estimated_tflops": dp.estimated_tflops,
+            "has_unified_memory": dp.has_unified_memory,
+            "gpu_vendor": dp.gpus[0].vendor if dp.gpus else "none",
+        }
+        return profile
+    except Exception as _dm_err:
+        print(f"[NODE] DeviceManager unavailable ({_dm_err}), using legacy detection", flush=True)
+
+    # Legacy NVIDIA-only fallback
     profile = {
         "gpu_name": "CPU",
         "gpu_count": 0,
@@ -1119,6 +1201,9 @@ def get_hardware_profile():
         "ram_mb": int(psutil.virtual_memory().total / (1024 * 1024)),
         "os": f"{platform.system()} {platform.release()}",
         "region": os.environ.get("ELYSIUM_REGION", "GLOBAL"),
+        "device_type": "cpu",
+        "torch_device": "cpu",
+        "supported_backends": ["cpu"],
     }
 
     # Try pynvml first (most reliable when available)
@@ -1134,6 +1219,9 @@ def get_hardware_profile():
                 profile["gpu_name"] = name
                 mem_info = pynvml.nvmlDeviceGetMemoryInfo(h)
                 profile["vram_mb"] = int(mem_info.total / (1024 * 1024))
+                profile["device_type"] = "cuda"
+                profile["torch_device"] = "cuda"
+                profile["supported_backends"] = ["cuda", "cpu"]
             pynvml.nvmlShutdown()
         except Exception:
             pass
@@ -1153,6 +1241,9 @@ def get_hardware_profile():
                     profile["gpu_name"] = parts[0] if len(parts) > 0 else "Unknown GPU"
                     profile["vram_mb"] = int(float(parts[1])) if len(parts) > 1 else 0
                     profile["gpu_count"] = int(parts[2]) if len(parts) > 2 else 1
+                    profile["device_type"] = "cuda"
+                    profile["torch_device"] = "cuda"
+                    profile["supported_backends"] = ["cuda", "cpu"]
             except Exception:
                 pass
 
