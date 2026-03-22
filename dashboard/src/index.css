@@ -2,12 +2,26 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ═══════════════════════════════════════
+   Elysium Design System — Dark-First
+   ═══════════════════════════════════════ */
+
 @layer base {
-  body {
-    @apply bg-gray-50 text-gray-900 font-sans;
+  html {
+    color-scheme: dark;
   }
 
-  /* Custom scrollbar — minimal, Apple-like */
+  body {
+    @apply bg-canvas text-text-secondary font-sans antialiased;
+  }
+
+  /* Selection */
+  ::selection {
+    background: rgba(16, 185, 129, 0.25);
+    color: #f0f0f3;
+  }
+
+  /* Scrollbar — minimal, Apple-like */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -16,15 +30,34 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    @apply bg-gray-300 rounded-full;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    @apply bg-gray-400;
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  /* Dark form inputs — global baseline */
+  select,
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  textarea {
+    background-color: #12131a;
+    border-color: #2a2c38;
+    color: #e5e7eb;
+  }
+  select:focus,
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):focus,
+  textarea:focus {
+    border-color: transparent;
+  }
+  select option {
+    background-color: #12131a;
+    color: #e5e7eb;
   }
 }
 
 @layer components {
-  /* Screen reader only */
+  /* ── Screen Reader Only ─────────────────────────────── */
   .sr-only {
     position: absolute;
     width: 1px;
@@ -37,16 +70,53 @@
     border-width: 0;
   }
 
+  /* ═══════ THE GLASS MATERIAL ═══════ */
+
+  /* Level 1: Standard glass (cards, sidebar) */
   .glass {
-    @apply bg-white/70 backdrop-blur-xl border border-white/20;
+    background: rgba(17, 17, 20, 0.60);
+    backdrop-filter: blur(24px) saturate(1.2);
+    -webkit-backdrop-filter: blur(24px) saturate(1.2);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.03),
+      0 0 0 0 transparent;
   }
 
-  /* Brand gradient text */
+  /* Level 2: Elevated glass (dropdowns, popovers) */
+  .glass-elevated {
+    background: rgba(22, 22, 25, 0.75);
+    backdrop-filter: blur(32px) saturate(1.3);
+    -webkit-backdrop-filter: blur(32px) saturate(1.3);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.04),
+      0 8px 32px -8px rgba(0, 0, 0, 0.5);
+  }
+
+  /* Level 3: Modal glass (highest elevation) */
+  .glass-modal {
+    background: rgba(28, 28, 33, 0.80);
+    backdrop-filter: blur(40px) saturate(1.4);
+    -webkit-backdrop-filter: blur(40px) saturate(1.4);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.05),
+      0 24px 64px -16px rgba(0, 0, 0, 0.6);
+  }
+
+  /* ── Brand Gradient Text ────────────────────────────── */
   .text-gradient {
     @apply bg-clip-text text-transparent bg-brand-gradient;
   }
 
-  /* Brand gradient border (pseudo-element technique) */
+  /* ── Luminous Text — stats that emit light ─────────── */
+  .text-luminous {
+    color: #f0f0f3;
+    text-shadow: 0 0 20px rgba(16, 185, 129, 0.25), 0 0 4px rgba(255, 255, 255, 0.08);
+  }
+
+  /* ── Brand Gradient Border ──────────────────────────── */
   .border-gradient {
     position: relative;
     border: 1px solid transparent;
@@ -66,294 +136,106 @@
     pointer-events: none;
   }
 
-  /* Swarm background pattern — subtle node grid */
+  /* ── Swarm Dot Grid — neural network feel ──────────── */
   .bg-swarm {
     background-image:
-      radial-gradient(circle at 1px 1px, rgb(16 185 129 / 0.07) 1px, transparent 0);
-    background-size: 40px 40px;
+      radial-gradient(circle at 1px 1px, rgb(16 185 129 / 0.03) 1px, transparent 0);
+    background-size: 32px 32px;
   }
 
-  /* Mesh ambient glow behind main content */
+  /* ── Ambient Mesh Background ────────────────────────── */
   .bg-mesh {
+    position: relative;
+  }
+  .bg-mesh::before {
+    content: '';
+    position: fixed;
+    inset: 0;
     background-image:
-      radial-gradient(at 20% 80%, rgb(16 185 129 / 0.08) 0%, transparent 50%),
-      radial-gradient(at 80% 20%, rgb(6 182 212 / 0.06) 0%, transparent 50%);
+      radial-gradient(ellipse at 15% 80%, rgba(16, 185, 129, 0.05) 0%, transparent 50%),
+      radial-gradient(ellipse at 85% 15%, rgba(6, 182, 212, 0.04) 0%, transparent 50%);
+    pointer-events: none;
+    z-index: 0;
+    animation: mesh-drift 20s ease-in-out infinite alternate;
+  }
+
+  /* ── Shimmer for skeletons ──────────────────────────── */
+  .shimmer {
+    position: relative;
+    overflow: hidden;
+  }
+  .shimmer::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.03) 50%,
+      transparent 100%
+    );
+    animation: shimmer 2s linear infinite;
   }
 }
 
 /* ═══════════════════════════════════════
-   Dark Mode
+   Light Mode Override (minimal)
+   Dark is the base. Light inverts surfaces.
    ═══════════════════════════════════════ */
 
-html.dark {
-  color-scheme: dark;
+html.light body,
+html:not(.dark) body {
+  background-color: #f8fafc;
+  color: #475569;
 }
 
-/* Smooth dark mode transition */
-html {
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-html body {
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-
-/* ── Body ── */
-html.dark body {
-  background-color: #0a0b10;
-  color: #e5e7eb;
-}
-
-/* ── Surfaces ── */
-html.dark .bg-white {
-  background-color: #12131a;
-}
-html.dark .bg-white\/70 {
-  background-color: rgba(18, 19, 26, 0.8);
-}
-html.dark .bg-white\/80 {
-  background-color: rgba(18, 19, 26, 0.85);
-}
-html.dark .bg-gray-50 {
-  background-color: #0e0f16;
-}
-html.dark .bg-gray-50\/50 {
-  background-color: rgba(14, 15, 22, 0.5);
-}
-html.dark .bg-gray-50\/80 {
-  background-color: rgba(14, 15, 22, 0.8);
-}
-html.dark .bg-gray-100 {
-  background-color: #1c1d27;
-}
-html.dark .bg-gray-200 {
-  background-color: #2a2c38;
-}
-
-/* ── Text ── */
-html.dark .text-gray-900 {
-  color: #f3f4f6;
-}
-html.dark .text-gray-800 {
-  color: #e5e7eb;
-}
-html.dark .text-gray-700 {
-  color: #d1d5db;
-}
-html.dark .text-gray-600 {
-  color: #9ca3af;
-}
-html.dark .text-gray-500 {
-  color: #7c8293;
-}
-html.dark .text-gray-400 {
-  color: #8b92a5;
-}
-html.dark .text-gray-300 {
-  color: #4b5563;
-}
-
-/* ── Borders ── */
-html.dark .border-gray-50 {
-  border-color: #16171f;
-}
-html.dark .border-gray-100 {
-  border-color: #1c1d27;
-}
-html.dark .border-gray-200 {
-  border-color: #2a2c38;
-}
-html.dark .border-gray-200\/50 {
-  border-color: rgba(42, 44, 56, 0.5);
-}
-html.dark .border-white\/20 {
-  border-color: rgba(255, 255, 255, 0.06);
-}
-
-/* ── Glass (dark) ── */
-html.dark .glass {
-  background-color: rgba(18, 19, 26, 0.75);
+html.light .glass,
+html:not(.dark) .glass {
+  background: rgba(255, 255, 255, 0.70);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
-  border-color: rgba(255, 255, 255, 0.06);
+  border-color: rgba(0, 0, 0, 0.06);
 }
 
-/* ── Form inputs ── */
-html.dark select,
-html.dark input:not([type='checkbox']):not([type='radio']):not([type='range']),
-html.dark textarea {
-  background-color: #12131a;
-  border-color: #2a2c38;
-  color: #e5e7eb;
-}
-html.dark select:focus,
-html.dark input:not([type='checkbox']):not([type='radio']):not([type='range']):focus,
-html.dark textarea:focus {
-  border-color: transparent;
-}
-html.dark select option {
-  background-color: #12131a;
-  color: #e5e7eb;
+html.light .glass-elevated,
+html:not(.dark) .glass-elevated {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(32px);
+  -webkit-backdrop-filter: blur(32px);
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.08);
 }
 
-/* ── Hover states ── */
-html.dark .hover\:bg-gray-100:hover {
-  background-color: #1c1d27;
-}
-html.dark .hover\:bg-gray-200:hover {
-  background-color: #2a2c38;
-}
-html.dark .hover\:bg-gray-50:hover {
-  background-color: #16171f;
-}
-html.dark .hover\:text-gray-900:hover {
-  color: #f3f4f6;
-}
-html.dark .hover\:text-gray-700:hover {
-  color: #d1d5db;
-}
-html.dark .hover\:text-gray-600:hover {
-  color: #d1d5db;
-}
-html.dark .hover\:bg-gray-50\/50:hover {
-  background-color: rgba(28, 29, 39, 0.5);
-}
-html.dark .hover\:border-gray-300:hover {
-  border-color: #374151;
+html.light .glass-modal,
+html:not(.dark) .glass-modal {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(40px);
+  -webkit-backdrop-filter: blur(40px);
+  border-color: rgba(0, 0, 0, 0.10);
+  box-shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.12);
 }
 
-/* ── Shadows ── */
-html.dark .shadow-soft,
-html.dark .shadow-card {
-  box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.4), 0 1px 2px -1px rgb(0 0 0 / 0.4);
-}
-html.dark .shadow-elevated {
-  box-shadow: 0 8px 24px -4px rgb(0 0 0 / 0.5), 0 2px 8px -2px rgb(0 0 0 / 0.4);
+html.light .text-luminous,
+html:not(.dark) .text-luminous {
+  color: #111827;
+  text-shadow: none;
 }
 
-/* ── Scrollbar (dark) ── */
-html.dark ::-webkit-scrollbar-track {
-  background: #0a0b10;
-}
-html.dark ::-webkit-scrollbar-thumb {
-  background-color: #2a2c38;
-}
-html.dark ::-webkit-scrollbar-thumb:hover {
-  background-color: #374151;
-}
-
-/* ── Modal backdrop ── */
-html.dark .bg-black\/20 {
-  background-color: rgba(0, 0, 0, 0.6);
-}
-
-/* ── Brand tints ── */
-html.dark .bg-brand-50 {
-  background-color: rgba(16, 185, 129, 0.08);
-}
-html.dark .bg-brand-50\/50 {
-  background-color: rgba(16, 185, 129, 0.05);
-}
-html.dark .bg-brand-100 {
-  background-color: rgba(16, 185, 129, 0.12);
-}
-
-/* ── Colored tint backgrounds ── */
-html.dark .bg-red-50 {
-  background-color: rgba(239, 68, 68, 0.1);
-}
-html.dark .bg-amber-50 {
-  background-color: rgba(245, 158, 11, 0.1);
-}
-html.dark .bg-blue-50 {
-  background-color: rgba(59, 130, 246, 0.1);
-}
-html.dark .bg-emerald-50 {
-  background-color: rgba(16, 185, 129, 0.1);
-}
-html.dark .bg-cyan-50 {
-  background-color: rgba(6, 182, 212, 0.1);
-}
-
-/* ── Colored tint text (dark) ── */
-html.dark .text-amber-600 {
-  color: #fbbf24;
-}
-html.dark .text-amber-800 {
-  color: #fcd34d;
-}
-html.dark .text-amber-900 {
-  color: #fde68a;
-}
-
-/* ── Colored tint borders ── */
-html.dark .border-red-100 {
-  border-color: rgba(239, 68, 68, 0.15);
-}
-html.dark .border-amber-100 {
-  border-color: rgba(245, 158, 11, 0.15);
-}
-html.dark .border-amber-200 {
-  border-color: rgba(245, 158, 11, 0.2);
-}
-html.dark .border-amber-200\/60 {
-  border-color: rgba(245, 158, 11, 0.15);
-}
-html.dark .border-blue-100 {
-  border-color: rgba(59, 130, 246, 0.15);
-}
-html.dark .border-emerald-200 {
-  border-color: rgba(16, 185, 129, 0.2);
-}
-
-/* ── Amber banner (API key created) ── */
-html.dark .bg-amber-100\/50 {
-  background-color: rgba(245, 158, 11, 0.08);
-}
-html.dark .dark-amber-banner code {
-  background-color: rgba(245, 158, 11, 0.1);
-  border-color: rgba(245, 158, 11, 0.2);
-  color: #fde68a;
-}
-
-/* ── Colored hover tints ── */
-html.dark .hover\:bg-red-50:hover {
-  background-color: rgba(239, 68, 68, 0.15);
-}
-html.dark .hover\:bg-amber-50:hover {
-  background-color: rgba(245, 158, 11, 0.15);
-}
-html.dark .hover\:bg-blue-50:hover {
-  background-color: rgba(59, 130, 246, 0.15);
-}
-html.dark .hover\:bg-brand-50:hover {
-  background-color: rgba(16, 185, 129, 0.12);
-}
-
-/* ── Dividers ── */
-html.dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]) {
-  border-color: #1c1d27;
-}
-
-/* ── Ring ── */
-html.dark .ring-white {
-  --tw-ring-color: #12131a;
-}
-html.dark .ring-brand-500 {
-  --tw-ring-color: #10b981;
-}
-
-/* ── Gradient cards (login, etc.) ── */
-html.dark .from-gray-700 {
-  --tw-gradient-from: #2a2c38;
-}
-html.dark .to-gray-900 {
-  --tw-gradient-to: #12131a;
-}
-
-/* ── Swarm dots in dark mode ── */
-html.dark .bg-swarm {
+html.light .bg-mesh::before,
+html:not(.dark) .bg-mesh::before {
   background-image:
-    radial-gradient(circle at 1px 1px, rgb(16 185 129 / 0.04) 1px, transparent 0);
+    radial-gradient(ellipse at 15% 80%, rgba(16, 185, 129, 0.03) 0%, transparent 50%),
+    radial-gradient(ellipse at 85% 15%, rgba(6, 182, 212, 0.02) 0%, transparent 50%);
+}
+
+html.light ::-webkit-scrollbar-thumb,
+html:not(.dark) ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.12);
+}
+
+html.light ::-webkit-scrollbar-thumb:hover,
+html:not(.dark) ::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.20);
 }
 
 /* ═══════════════════════════════════════
@@ -366,5 +248,8 @@ html.dark .bg-swarm {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .bg-mesh::before {
+    animation: none;
   }
 }

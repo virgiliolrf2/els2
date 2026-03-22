@@ -1,4 +1,6 @@
 import { ReactNode } from 'react'
+import { motion } from 'framer-motion'
+import { springDefault } from '@/lib/motion'
 
 interface Tab {
   key: string
@@ -16,8 +18,8 @@ interface TabsProps {
 
 export default function Tabs({ tabs, activeTab, onChange, className = '' }: TabsProps) {
   return (
-    <div className={`border-b border-gray-200 ${className}`}>
-      <nav className="-mb-px flex gap-6" aria-label="Tabs">
+    <div className={`flex gap-1 p-1 rounded-lg bg-surface-1 border border-line-DEFAULT ${className}`}>
+      <nav className="flex gap-1 w-full" aria-label="Tabs">
         {tabs.map((tab) => {
           const isActive = tab.key === activeTab
 
@@ -29,26 +31,33 @@ export default function Tabs({ tabs, activeTab, onChange, className = '' }: Tabs
               aria-selected={isActive}
               onClick={() => onChange(tab.key)}
               className={`
-                inline-flex items-center gap-2 border-b-2 px-1 py-3 text-sm font-medium
-                transition-colors duration-200 whitespace-nowrap
+                relative inline-flex items-center justify-center gap-2 px-4 py-2 text-body-sm font-medium
+                rounded-md transition-colors duration-200 whitespace-nowrap flex-1
                 ${
                   isActive
-                    ? 'border-brand-500 text-brand-600'
-                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                    ? 'text-text-primary'
+                    : 'text-text-tertiary hover:text-text-secondary'
                 }
               `}
             >
+              {isActive && (
+                <motion.div
+                  layoutId="tab-active"
+                  className="absolute inset-0 bg-surface-4 rounded-md shadow-glass"
+                  transition={springDefault}
+                />
+              )}
               {tab.icon && (
-                <span className={`flex-shrink-0 ${isActive ? 'text-brand-500' : 'text-gray-400'}`}>
+                <span className={`relative z-10 flex-shrink-0 ${isActive ? 'text-brand-400' : 'text-text-tertiary'}`}>
                   {tab.icon}
                 </span>
               )}
-              {tab.label}
+              <span className="relative z-10">{tab.label}</span>
               {tab.count !== undefined && (
                 <span
                   className={`
-                    inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-medium
-                    ${isActive ? 'bg-brand-50 text-brand-700' : 'bg-gray-100 text-gray-600'}
+                    relative z-10 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-micro font-medium
+                    ${isActive ? 'bg-brand-500/10 text-brand-400' : 'bg-surface-4 text-text-tertiary'}
                   `}
                 >
                   {tab.count}

@@ -1,19 +1,21 @@
 import { useEffect, useRef, useCallback, useId } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { X } from 'lucide-react'
+import { springGentle } from '@/lib/motion'
 
 interface ModalProps {
   open: boolean
   onClose: () => void
   title?: string
   children: React.ReactNode
-  size?: 'sm' | 'md' | 'lg'
+  size?: 'sm' | 'md' | 'lg' | 'xl'
 }
 
 const sizeStyles = {
   sm: 'max-w-md',
   md: 'max-w-lg',
   lg: 'max-w-2xl',
+  xl: 'max-w-4xl',
 }
 
 export default function Modal({ open, onClose, title, children, size = 'md' }: ModalProps) {
@@ -88,24 +90,24 @@ export default function Modal({ open, onClose, title, children, size = 'md' }: M
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            className="absolute inset-0 bg-black/60 backdrop-blur-md"
             onClick={onClose}
           />
           <motion.div
             ref={dialogRef}
-            initial={{ opacity: 0, scale: 0.95, y: 10 }}
+            initial={{ opacity: 0, scale: 0.97, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 10 }}
-            transition={{ duration: 0.2 }}
-            className={`relative bg-white rounded-2xl shadow-elevated border border-gray-100 p-6 w-full ${sizeStyles[size]} max-h-[85vh] overflow-y-auto`}
+            exit={{ opacity: 0, scale: 0.97, y: 10 }}
+            transition={springGentle}
+            className={`relative glass-modal rounded-xl p-8 w-full ${sizeStyles[size]} max-h-[85vh] overflow-y-auto`}
             onKeyDown={handleKeyDown}
           >
             {title && (
-              <div className="flex items-center justify-between mb-4">
-                <h2 id={titleId} className="text-lg font-display font-semibold text-gray-900">{title}</h2>
+              <div className="flex items-center justify-between mb-6">
+                <h2 id={titleId} className="text-display-sm font-display text-text-primary">{title}</h2>
                 <button
                   onClick={onClose}
-                  className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+                  className="p-2 rounded-lg text-text-tertiary hover:text-text-secondary hover:bg-surface-4 transition-colors"
                   aria-label="Close"
                 >
                   <X className="w-5 h-5" />

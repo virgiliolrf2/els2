@@ -22,16 +22,16 @@ export default function Breadcrumbs() {
 
   if (segments.length === 0) {
     return (
-      <div className="flex items-center gap-1.5 text-sm text-gray-500">
+      <div className="flex items-center gap-1.5 text-body-sm text-text-tertiary">
         <Home className="w-4 h-4" />
-        <span className="font-medium text-gray-700">Dashboard</span>
+        <span className="font-medium text-text-primary">Dashboard</span>
       </div>
     )
   }
 
   return (
-    <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm">
-      <Link to="/" className="text-gray-400 hover:text-gray-600 transition-colors">
+    <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-body-sm">
+      <Link to="/" className="text-text-tertiary hover:text-text-secondary transition-colors">
         <Home className="w-4 h-4" />
       </Link>
       {segments.map((seg, i) => {
@@ -41,11 +41,11 @@ export default function Breadcrumbs() {
 
         return (
           <div key={path} className="flex items-center gap-1.5">
-            <ChevronRight className="w-3.5 h-3.5 text-gray-300" />
+            <ChevronRight className="w-3.5 h-3.5 text-text-tertiary opacity-50" />
             {isLast ? (
-              <span className="font-medium text-gray-700 truncate max-w-[200px]" aria-current="page">{label}</span>
+              <span className="font-medium text-text-primary truncate max-w-[200px]" aria-current="page">{label}</span>
             ) : (
-              <Link to={path} className="text-gray-400 hover:text-gray-600 transition-colors truncate max-w-[200px]">
+              <Link to={path} className="text-text-tertiary hover:text-text-secondary transition-colors truncate max-w-[200px]">
                 {label}
               </Link>
             )}

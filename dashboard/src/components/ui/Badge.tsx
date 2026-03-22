@@ -12,20 +12,20 @@ interface BadgeProps {
 }
 
 const variantStyles: Record<BadgeVariant, string> = {
-  default: 'bg-gray-100 text-gray-600',
-  success: 'bg-emerald-50 text-emerald-700 border border-emerald-200/50',
-  warning: 'bg-amber-50 text-amber-700 border border-amber-200/50',
-  error: 'bg-red-50 text-red-700 border border-red-200/50',
-  info: 'bg-blue-50 text-blue-700 border border-blue-200/50',
-  purple: 'bg-brand-50 text-brand-700 border border-brand-200/50',
+  default: 'bg-surface-4 text-text-secondary',
+  success: 'bg-brand-500/8 text-brand-400 border border-brand-500/15',
+  warning: 'bg-status-warning/8 text-status-warning border border-status-warning/15',
+  error: 'bg-status-error/8 text-status-error border border-status-error/15',
+  info: 'bg-status-info/8 text-status-info border border-status-info/15',
+  purple: 'bg-brand-500/8 text-brand-400 border border-brand-500/15',
 }
 
 const dotStyles: Record<BadgeVariant, string> = {
-  default: 'bg-gray-400',
-  success: 'bg-emerald-500',
-  warning: 'bg-amber-500',
-  error: 'bg-red-500',
-  info: 'bg-blue-500',
+  default: 'bg-text-tertiary',
+  success: 'bg-brand-400',
+  warning: 'bg-status-warning',
+  error: 'bg-status-error',
+  info: 'bg-status-info',
   purple: 'bg-brand-500',
 }
 
@@ -33,12 +33,12 @@ export default function Badge({ variant = 'default', dot = false, pulse = false,
   const badge = (
     <span
       className={`
-        inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium
+        inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-micro font-medium
         ${variantStyles[variant]} ${className}
       `}
     >
       {dot && (
-        <span className={`w-1.5 h-1.5 rounded-full ${pulse ? 'animate-pulse-slow' : ''} ${dotStyles[variant]}`} />
+        <span className={`w-1.5 h-1.5 rounded-full ${pulse ? 'animate-breathe' : ''} ${dotStyles[variant]}`} />
       )}
       {children}
     </span>

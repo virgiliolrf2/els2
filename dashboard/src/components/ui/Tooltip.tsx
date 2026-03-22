@@ -1,5 +1,6 @@
 import { useState, useRef, useId } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { springSnappy } from '@/lib/motion'
 
 type Side = 'top' | 'bottom' | 'left' | 'right'
 
@@ -54,13 +55,13 @@ export default function Tooltip({ content, side = 'top', delay = 300, children }
           <motion.div
             id={tooltipId}
             role="tooltip"
-            initial={{ opacity: 0, scale: 0.95 }}
+            initial={{ opacity: 0, scale: 0.92 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.15 }}
+            exit={{ opacity: 0, scale: 0.92 }}
+            transition={springSnappy}
             className={`absolute z-50 pointer-events-none ${positionStyles[side]} ${originMap[side]}`}
           >
-            <div className="bg-gray-900 text-white text-xs rounded-lg px-2.5 py-1.5 font-medium whitespace-nowrap shadow-lg max-w-xs">
+            <div className="glass-elevated text-text-primary text-caption rounded-lg px-2.5 py-1.5 font-medium whitespace-nowrap max-w-xs">
               {content}
             </div>
           </motion.div>

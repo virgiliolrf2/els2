@@ -1,20 +1,21 @@
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { CheckCircle, XCircle, Info, AlertTriangle, X } from 'lucide-react'
+import { springSnappy } from '@/lib/motion'
 import { useToastStore, type ToastType } from '@/hooks/useToast'
 
 const iconMap: Record<ToastType, React.ReactNode> = {
-  success: <CheckCircle className="w-4 h-4 shrink-0" />,
-  error: <XCircle className="w-4 h-4 shrink-0" />,
-  info: <Info className="w-4 h-4 shrink-0" />,
-  warning: <AlertTriangle className="w-4 h-4 shrink-0" />,
+  success: <CheckCircle className="w-4 h-4 shrink-0 text-brand-400" />,
+  error: <XCircle className="w-4 h-4 shrink-0 text-status-error" />,
+  info: <Info className="w-4 h-4 shrink-0 text-status-info" />,
+  warning: <AlertTriangle className="w-4 h-4 shrink-0 text-status-warning" />,
 }
 
-const styleMap: Record<ToastType, string> = {
-  success: 'bg-emerald-50 text-emerald-700 border-emerald-200/50 shadow-brand-sm',
-  error: 'bg-red-50 text-red-700 border-red-200/50',
-  info: 'bg-blue-50 text-blue-700 border-blue-200/50',
-  warning: 'bg-amber-50 text-amber-700 border-amber-200/50',
+const accentMap: Record<ToastType, string> = {
+  success: 'bg-brand-500',
+  error: 'bg-status-error',
+  info: 'bg-status-info',
+  warning: 'bg-status-warning',
 }
 
 export default function ToastContainer() {
@@ -31,29 +32,32 @@ export default function ToastContainer() {
         {toasts.map((toast) => (
           <motion.div
             key={toast.id}
-            initial={{ opacity: 0, y: -12, scale: 0.95 }}
+            initial={{ opacity: 0, y: -16, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -12, scale: 0.95 }}
-            transition={{ duration: 0.2 }}
-            className={`pointer-events-auto flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium backdrop-blur-sm border ${styleMap[toast.type]}`}
+            exit={{ opacity: 0, y: -16, scale: 0.95 }}
+            transition={springSnappy}
+            className="pointer-events-auto glass-elevated rounded-xl overflow-hidden"
           >
-            {iconMap[toast.type]}
-            <span className="flex-1 min-w-0">{toast.message}</span>
-            {toast.action && (
+            <div className="flex items-center gap-3 px-4 py-3 text-body font-medium text-text-primary">
+              <div className={`w-[3px] self-stretch rounded-full shrink-0 ${accentMap[toast.type]}`} />
+              {iconMap[toast.type]}
+              <span className="flex-1 min-w-0">{toast.message}</span>
+              {toast.action && (
+                <button
+                  onClick={toast.action.onClick}
+                  className="shrink-0 text-micro font-semibold text-brand-400 underline underline-offset-2 hover:no-underline"
+                >
+                  {toast.action.label}
+                </button>
+              )}
               <button
-                onClick={toast.action.onClick}
-                className="shrink-0 text-xs font-semibold underline underline-offset-2 hover:no-underline"
+                onClick={() => removeToast(toast.id)}
+                className="shrink-0 p-0.5 rounded text-text-tertiary hover:text-text-secondary hover:bg-surface-4 transition-colors"
+                aria-label="Dismiss"
               >
-                {toast.action.label}
+                <X className="w-3.5 h-3.5" />
               </button>
-            )}
-            <button
-              onClick={() => removeToast(toast.id)}
-              className="shrink-0 p-0.5 rounded hover:bg-black/5 transition-colors"
-              aria-label="Dismiss"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            </div>
           </motion.div>
         ))}
       </AnimatePresence>

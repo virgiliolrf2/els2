@@ -6,10 +6,10 @@ interface SkeletonProps {
 }
 
 export default function Skeleton({ className = '', variant = 'text', width, height }: SkeletonProps) {
-  const base = 'animate-pulse bg-gray-200 rounded'
+  const base = 'bg-surface-4 rounded shimmer'
   const variants = {
     text: 'h-4 rounded-md',
-    card: 'h-32 rounded-2xl',
+    card: 'h-32 rounded-xl',
     circle: 'rounded-full',
   }
   return (
@@ -23,7 +23,7 @@ export default function Skeleton({ className = '', variant = 'text', width, heig
 /** Preset: mimics a stat card (icon + two lines) */
 export function SkeletonCard({ className = '' }: { className?: string }) {
   return (
-    <div className={`bg-white rounded-2xl border border-gray-100 p-5 space-y-3 ${className}`}>
+    <div className={`glass rounded-xl p-5 space-y-3 ${className}`}>
       <div className="flex items-center gap-4">
         <Skeleton variant="circle" className="w-11 h-11 shrink-0" />
         <div className="flex-1 space-y-2">
@@ -38,16 +38,16 @@ export function SkeletonCard({ className = '' }: { className?: string }) {
 /** Preset: mimics a table with N rows */
 export function SkeletonTable({ rows = 5, cols = 4, className = '' }: { rows?: number; cols?: number; className?: string }) {
   return (
-    <div className={`bg-white rounded-2xl border border-gray-100 overflow-hidden ${className}`}>
+    <div className={`glass rounded-xl overflow-hidden ${className}`}>
       {/* header */}
-      <div className="flex gap-4 px-5 py-3 border-b border-gray-100">
+      <div className="flex gap-4 px-5 py-3 border-b border-line-DEFAULT">
         {Array.from({ length: cols }).map((_, i) => (
           <Skeleton key={i} className="h-3 flex-1" />
         ))}
       </div>
       {/* rows */}
       {Array.from({ length: rows }).map((_, r) => (
-        <div key={r} className="flex gap-4 px-5 py-3.5 border-b border-gray-50 last:border-0">
+        <div key={r} className="flex gap-4 px-5 py-3.5 border-b border-line-subtle last:border-0">
           {Array.from({ length: cols }).map((_, c) => (
             <Skeleton key={c} className="h-3 flex-1" />
           ))}
@@ -81,7 +81,7 @@ export function SkeletonList({ rows = 4, className = '' }: { rows?: number; clas
   return (
     <div className={`space-y-2 ${className}`}>
       {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="bg-white rounded-2xl border border-gray-100 p-4 flex items-center gap-4">
+        <div key={i} className="glass rounded-xl p-4 flex items-center gap-4">
           <Skeleton variant="circle" className="w-10 h-10 shrink-0" />
           <div className="flex-1 space-y-2">
             <Skeleton className="h-4 w-2/5" />
@@ -97,7 +97,7 @@ export function SkeletonList({ rows = 4, className = '' }: { rows?: number; clas
 /** Preset: mimics the hero gradient banner */
 export function SkeletonHero({ className = '' }: { className?: string }) {
   return (
-    <div className={`animate-pulse rounded-2xl bg-gray-200 h-36 ${className}`} />
+    <div className={`rounded-xl bg-surface-3 h-36 shimmer ${className}`} />
   )
 }
 
@@ -106,7 +106,7 @@ export function SkeletonGrid({ count = 6, className = '' }: { count?: number; cl
   return (
     <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 ${className}`}>
       {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className="bg-white rounded-2xl border border-gray-100 p-5 space-y-3">
+        <div key={i} className="glass rounded-xl p-5 space-y-3">
           <div className="flex items-start justify-between">
             <Skeleton className="h-4 w-32" />
             <Skeleton className="h-5 w-16 rounded-full" />

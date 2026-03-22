@@ -47,7 +47,7 @@ const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
 
     return (
       <div className={`relative ${className}`}>
-        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-text-tertiary">
           <Search className="w-4 h-4" />
         </div>
         <input
@@ -57,17 +57,18 @@ const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
           onChange={(e) => handleChange(e.target.value)}
           placeholder={placeholder}
           className={`
-            w-full rounded-xl border border-gray-200 bg-white pl-10 pr-9 py-2.5 text-sm
-            placeholder:text-gray-400
-            focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent
-            disabled:opacity-50 disabled:bg-gray-50
+            w-full rounded-lg border border-line-DEFAULT bg-surface-1 pl-10 pr-9 py-2.5 text-body text-text-primary
+            placeholder:text-text-tertiary
+            focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500/50 focus:shadow-glow-sm
+            disabled:opacity-50 disabled:bg-surface-2
+            transition-all duration-200
           `}
         />
         {internal && (
           <button
             type="button"
             onClick={handleClear}
-            className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 transition-colors"
+            className="absolute inset-y-0 right-0 pr-3 flex items-center text-text-tertiary hover:text-text-secondary transition-colors"
           >
             <X className="w-4 h-4" />
           </button>

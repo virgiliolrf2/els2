@@ -17,19 +17,19 @@ const Select = forwardRef<HTMLSelectElement, SelectProps>(
     return (
       <div className="space-y-1.5">
         {label && (
-          <label className="block text-sm font-medium text-gray-700">
+          <label className="block text-caption font-medium text-text-secondary tracking-wide uppercase">
             {label}
-            {required && <span className="text-red-500 ml-0.5">*</span>}
+            {required && <span className="text-status-error ml-0.5">*</span>}
           </label>
         )}
         <select
           ref={ref}
           className={`
-            w-full rounded-xl border bg-white px-4 py-2.5 text-sm
-            focus:outline-none focus:ring-2 focus:border-transparent
-            disabled:opacity-50 disabled:bg-gray-50
-            transition-colors duration-200
-            ${error ? 'border-red-300 focus:ring-red-500' : 'border-gray-200 focus:ring-brand-500'}
+            w-full rounded-lg border bg-surface-1 px-4 py-2.5 text-body text-text-primary
+            focus:outline-none focus:ring-2 focus:border-brand-500/50 focus:ring-brand-500/20 focus:shadow-glow-sm
+            disabled:opacity-50 disabled:bg-surface-2
+            transition-all duration-200
+            ${error ? 'border-status-error/50 focus:ring-status-error/20' : 'border-line-DEFAULT'}
             ${className}
           `}
           required={required}
@@ -41,8 +41,8 @@ const Select = forwardRef<HTMLSelectElement, SelectProps>(
             </option>
           ))}
         </select>
-        {hint && !error && <p className="text-xs text-gray-500">{hint}</p>}
-        {error && <p className="text-xs text-red-500">{error}</p>}
+        {hint && !error && <p className="text-xs text-text-tertiary">{hint}</p>}
+        {error && <p className="text-xs text-status-error">{error}</p>}
       </div>
     )
   },
