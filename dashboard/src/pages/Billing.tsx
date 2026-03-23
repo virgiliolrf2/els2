@@ -40,8 +40,8 @@ const PLANS = [
     ctaCurrent: 'Current Plan',
     ctaAction: 'Get Started',
     icon: Zap,
-    color: 'text-gray-600',
-    bg: 'bg-gray-50',
+    color: 'text-gray-400',
+    bg: 'bg-gray-800/60',
     features: [
       'Pay-per-use GPU hours',
       'LoRA fine-tuning',
@@ -59,8 +59,8 @@ const PLANS = [
     ctaCurrent: 'Current Plan',
     ctaAction: 'Upgrade to Pro',
     icon: Crown,
-    color: 'text-brand-600',
-    bg: 'bg-brand-50',
+    color: 'text-brand-400',
+    bg: 'bg-brand-500/15',
     popular: true,
     features: [
       '50 GPU hours per month',
@@ -80,8 +80,8 @@ const PLANS = [
     ctaCurrent: 'Current Plan',
     ctaAction: 'Contact Sales',
     icon: Shield,
-    color: 'text-amber-600',
-    bg: 'bg-amber-50',
+    color: 'text-amber-400',
+    bg: 'bg-amber-500/15',
     features: [
       '250 GPU hours per month',
       'Dedicated GPU clusters',
@@ -128,9 +128,9 @@ const COMPARISON_GROUPS: { category: string; rows: ComparisonRow[] }[] = [
 ]
 
 function renderCell(val: CellValue, highlight = false) {
-  if (val === true)  return <Check className={`w-[18px] h-[18px] mx-auto ${highlight ? 'text-brand-600' : 'text-brand-500'}`} />
-  if (val === false) return <Minus className="w-[18px] h-[18px] text-gray-200 mx-auto" />
-  return <span className={`text-[13px] font-medium ${highlight ? 'text-brand-700' : 'text-gray-600'}`}>{val}</span>
+  if (val === true)  return <Check className={`w-[18px] h-[18px] mx-auto ${highlight ? 'text-brand-400' : 'text-brand-500'}`} />
+  if (val === false) return <Minus className="w-[18px] h-[18px] text-gray-600 mx-auto" />
+  return <span className={`text-[13px] font-medium ${highlight ? 'text-brand-400' : 'text-gray-300'}`}>{val}</span>
 }
 
 /* ─── FAQ ─────────────────────────────────────────────────────────── */
@@ -226,7 +226,7 @@ function CardForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: ()
       <p className="text-sm text-gray-500 leading-relaxed">
         Secured by Stripe. We never see your full card number.
       </p>
-      <div className="rounded-xl border border-gray-200 px-4 py-3.5 bg-white">
+      <div className="rounded-xl border border-gray-700 px-4 py-3.5 bg-gray-800">
         <CardElement options={CARD_ELEMENT_OPTIONS} />
       </div>
       {error && (
@@ -387,12 +387,12 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
         <Card className="!p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
             <div className="flex items-center gap-5">
-              <div className="w-14 h-14 rounded-2xl bg-brand-100 flex items-center justify-center shrink-0">
-                <Wallet className="w-7 h-7 text-brand-600" />
+              <div className="w-14 h-14 rounded-2xl bg-brand-500/15 flex items-center justify-center shrink-0">
+                <Wallet className="w-7 h-7 text-brand-400" />
               </div>
               <div>
                 <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-[0.12em] mb-1">Credit Balance</p>
-                <p className="text-3xl font-bold text-gray-900 font-mono tracking-tight leading-none">{formatCurrency(balance)}</p>
+                <p className="text-3xl font-bold text-white font-mono tracking-tight leading-none">{formatCurrency(balance)}</p>
               </div>
             </div>
             <div className="flex items-center gap-5">
@@ -433,10 +433,10 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
                 key={plan.id}
                 className={`relative rounded-2xl border transition-all duration-200 ${
                   plan.popular && !isCurrent
-                    ? 'border-brand-400 shadow-glow ring-1 ring-brand-200'
+                    ? 'border-brand-400 shadow-glow ring-1 ring-brand-400/30'
                     : isCurrent
-                      ? 'border-brand-200 ring-2 ring-brand-500'
-                      : 'border-gray-200 hover:border-gray-300 hover:shadow-card'
+                      ? 'border-brand-500/50 ring-2 ring-brand-500'
+                      : 'border-gray-700/60 hover:border-gray-600 hover:shadow-card'
                 }`}
               >
                 {/* Most popular badge */}
@@ -455,7 +455,7 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
                     <div className={`w-11 h-11 rounded-xl flex items-center justify-center ${plan.bg}`}>
                       <plan.icon className={`w-5 h-5 ${plan.color}`} />
                     </div>
-                    <span className="text-lg font-semibold text-gray-900">{plan.name}</span>
+                    <span className="text-lg font-semibold text-white">{plan.name}</span>
                     {isCurrent && <Badge variant="success" dot>Active</Badge>}
                   </div>
 
@@ -465,7 +465,7 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
                   {/* Price */}
                   <div className="mb-8">
                     <div className="flex items-baseline gap-1.5">
-                      <span className="text-5xl font-extrabold text-gray-900 tracking-tight leading-none">{plan.priceLabel}</span>
+                      <span className="text-5xl font-extrabold text-white tracking-tight leading-none">{plan.priceLabel}</span>
                       {plan.price > 0 && <span className="text-lg text-gray-400 font-medium">/mo</span>}
                     </div>
                   </div>
@@ -497,14 +497,14 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
                   </Button>
 
                   {/* Divider */}
-                  <div className="border-t border-gray-100 mb-7" />
+                  <div className="border-t border-gray-700/50 mb-7" />
 
                   {/* Features */}
                   <ul className="space-y-4 flex-1">
                     {plan.features.map((f) => (
                       <li key={f} className="flex items-start gap-3">
                         <CheckCircle className="w-[18px] h-[18px] text-brand-500 shrink-0 mt-[1px]" />
-                        <span className="text-[14px] leading-snug text-gray-600">{f}</span>
+                        <span className="text-[14px] leading-snug text-gray-300">{f}</span>
                       </li>
                     ))}
                   </ul>
@@ -528,14 +528,14 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
       {/* ── Compare All Features ── */}
       <motion.div {...fadeUp(0.16)} className="mb-20">
         <div className="text-center mb-12">
-          <h2 className="text-2xl font-bold text-gray-900 tracking-tight">Compare all features</h2>
-          <p className="text-[14px] text-gray-500 mt-2.5">See exactly what's included in each plan</p>
+          <h2 className="text-2xl font-bold text-white tracking-tight">Compare all features</h2>
+          <p className="text-[14px] text-gray-400 mt-2.5">See exactly what's included in each plan</p>
         </div>
 
-        <Card padding="none" className="overflow-hidden border-gray-200">
+        <Card padding="none" className="overflow-hidden border-gray-700/60">
           {/* Header */}
-          <div className="grid grid-cols-4 border-b border-gray-200">
-            <div className="px-7 py-6 bg-gray-50/80">
+          <div className="grid grid-cols-4 border-b border-gray-700/60">
+            <div className="px-7 py-6 bg-gray-800/50">
               <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Feature</span>
             </div>
             {PLANS.map((plan) => {
@@ -545,16 +545,16 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
                 <div
                   key={plan.id}
                   className={`px-5 py-6 text-center ${
-                    isPro ? 'bg-brand-50/60 border-x border-brand-100' : 'bg-gray-50/80'
+                    isPro ? 'bg-brand-500/10 border-x border-brand-500/20' : 'bg-gray-800/50'
                   }`}
                 >
                   <div className="flex items-center justify-center gap-2 mb-1.5">
                     <plan.icon className={`w-4 h-4 ${plan.color}`} />
-                    <span className={`text-sm font-bold ${isPro ? 'text-brand-700' : 'text-gray-700'} uppercase tracking-wider`}>
+                    <span className={`text-sm font-bold ${isPro ? 'text-brand-400' : 'text-gray-200'} uppercase tracking-wider`}>
                       {plan.name}
                     </span>
                     {isCur && (
-                      <span className="text-[10px] font-semibold text-brand-600 bg-brand-100 px-1.5 py-0.5 rounded-full leading-none">
+                      <span className="text-[10px] font-semibold text-brand-400 bg-brand-500/20 px-1.5 py-0.5 rounded-full leading-none">
                         You
                       </span>
                     )}
@@ -571,7 +571,7 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
           {COMPARISON_GROUPS.map((group) => (
             <div key={group.category}>
               {/* Category label */}
-              <div className="grid grid-cols-4 border-b border-gray-100 bg-gray-50/50">
+              <div className="grid grid-cols-4 border-b border-gray-700/40 bg-gray-800/30">
                 <div className="col-span-4 px-7 py-2.5">
                   <span className="text-[11px] font-bold text-gray-400 uppercase tracking-[0.1em]">{group.category}</span>
                 </div>
@@ -581,15 +581,15 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
               {group.rows.map((row) => (
                 <div
                   key={row.feature}
-                  className="grid grid-cols-4 border-b border-gray-100 last:border-b-0 transition-colors hover:bg-gray-50/70 group"
+                  className="grid grid-cols-4 border-b border-gray-700/40 last:border-b-0 transition-colors hover:bg-gray-800/40 group"
                 >
                   <div className="px-7 py-4 flex items-center">
-                    <span className="text-[14px] text-gray-700 group-hover:text-gray-900 transition-colors">{row.feature}</span>
+                    <span className="text-[14px] text-gray-300 group-hover:text-white transition-colors">{row.feature}</span>
                   </div>
                   <div className="px-5 py-4 flex items-center justify-center">
                     {renderCell(row.starter)}
                   </div>
-                  <div className="px-5 py-4 flex items-center justify-center bg-brand-50/30 border-x border-brand-50">
+                  <div className="px-5 py-4 flex items-center justify-center bg-brand-500/5 border-x border-brand-500/10">
                     {renderCell(row.pro, true)}
                   </div>
                   <div className="px-5 py-4 flex items-center justify-center">
@@ -605,26 +605,26 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
       {/* ── FAQ ── */}
       <motion.div {...fadeUp(0.24)} className="mb-12">
         <div className="text-center mb-10">
-          <h2 className="text-2xl font-bold text-gray-900 tracking-tight">Frequently asked questions</h2>
-          <p className="text-[14px] text-gray-500 mt-2.5">Everything you need to know about billing and plans</p>
+          <h2 className="text-2xl font-bold text-white tracking-tight">Frequently asked questions</h2>
+          <p className="text-[14px] text-gray-400 mt-2.5">Everything you need to know about billing and plans</p>
         </div>
 
-        <div className="max-w-2xl mx-auto divide-y divide-gray-100 border border-gray-200 rounded-2xl overflow-hidden bg-white shadow-sm">
+        <div className="max-w-2xl mx-auto divide-y divide-gray-700/50 border border-gray-700/60 rounded-2xl overflow-hidden bg-gray-800/30 shadow-sm">
           {FAQ.map((item, i) => {
             const isOpen = openFaq === i
             return (
-              <div key={i} className={isOpen ? 'bg-gray-50/50' : ''}>
+              <div key={i} className={isOpen ? 'bg-gray-800/50' : ''}>
                 <button
                   onClick={() => setOpenFaq(isOpen ? null : i)}
-                  className="w-full flex items-center justify-between px-7 py-5 text-left hover:bg-gray-50/80 transition-colors"
+                  className="w-full flex items-center justify-between px-7 py-5 text-left hover:bg-gray-800/40 transition-colors"
                 >
                   <div className="flex items-center gap-3.5 pr-8">
                     <span className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 transition-colors ${
-                      isOpen ? 'bg-brand-100 text-brand-600' : 'bg-gray-100 text-gray-400'
+                      isOpen ? 'bg-brand-500/20 text-brand-400' : 'bg-gray-700/60 text-gray-400'
                     }`}>
                       {i + 1}
                     </span>
-                    <span className="text-[15px] font-medium text-gray-900">{item.q}</span>
+                    <span className="text-[15px] font-medium text-white">{item.q}</span>
                   </div>
                   <ChevronDown
                     className={`w-5 h-5 text-gray-400 shrink-0 transition-transform duration-200 ${
@@ -641,7 +641,7 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
                       transition={{ duration: 0.2, ease: [0.25, 0.1, 0.25, 1] }}
                       className="overflow-hidden"
                     >
-                      <p className="px-7 pl-[4.25rem] pb-6 text-[14px] text-gray-500 leading-relaxed">{item.a}</p>
+                      <p className="px-7 pl-[4.25rem] pb-6 text-[14px] text-gray-400 leading-relaxed">{item.a}</p>
                     </motion.div>
                   )}
                 </AnimatePresence>

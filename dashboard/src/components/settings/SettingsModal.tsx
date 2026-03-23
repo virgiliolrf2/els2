@@ -112,7 +112,7 @@ export default function SettingsModal() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="absolute inset-0 bg-black/20 backdrop-blur-sm"
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
             onClick={closeSettings}
           />
 
@@ -123,12 +123,12 @@ export default function SettingsModal() {
             exit={{ opacity: 0, scale: 0.95, y: 10 }}
             transition={{ duration: 0.2 }}
             ref={dialogRef}
-            className="relative bg-white rounded-2xl shadow-elevated w-full max-w-4xl flex overflow-hidden max-h-[85vh]"
+            className="relative bg-gray-900 rounded-2xl shadow-elevated w-full max-w-4xl flex overflow-hidden max-h-[85vh] border border-gray-700/50"
             onKeyDown={handleKeyDown}
           >
             {/* Left sidebar tabs */}
-            <div className="w-52 shrink-0 border-r border-gray-100 bg-gray-50/50 py-4 flex flex-col max-sm:hidden">
-              <h2 id="settings-title" className="px-5 pb-3 text-sm font-semibold text-gray-900">{t.settings.title}</h2>
+            <div className="w-52 shrink-0 border-r border-gray-700/50 bg-gray-800/50 py-4 flex flex-col max-sm:hidden">
+              <h2 id="settings-title" className="px-5 pb-3 text-sm font-semibold text-white">{t.settings.title}</h2>
               <nav className="flex-1 px-3 space-y-0.5 overflow-y-auto">
                 {TAB_IDS.map((id) => {
                   const Icon = TAB_ICONS[id]
@@ -137,8 +137,8 @@ export default function SettingsModal() {
                       key={id}
                       onClick={() => setSettingsTab(id)}
                       className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors text-left ${activeTab === id
-                          ? 'bg-brand-50 text-brand-600'
-                          : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                          ? 'bg-brand-500/15 text-brand-400'
+                          : 'text-gray-400 hover:text-white hover:bg-gray-700/50'
                         }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
@@ -150,7 +150,7 @@ export default function SettingsModal() {
             </div>
 
             {/* Mobile tab bar */}
-            <div className="hidden max-sm:block border-b border-gray-100 shrink-0">
+            <div className="hidden max-sm:block border-b border-gray-700/50 shrink-0">
               <div className="flex px-3 py-2 gap-1 overflow-x-auto">
                 {TAB_IDS.map((id) => {
                   const Icon = TAB_ICONS[id]
@@ -159,8 +159,8 @@ export default function SettingsModal() {
                       key={id}
                       onClick={() => setSettingsTab(id)}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${activeTab === id
-                          ? 'bg-brand-50 text-brand-600'
-                          : 'text-gray-500 hover:bg-gray-100'
+                          ? 'bg-brand-500/15 text-brand-400'
+                          : 'text-gray-400 hover:bg-gray-700/50'
                         }`}
                     >
                       <Icon className="w-3.5 h-3.5" />
@@ -174,13 +174,13 @@ export default function SettingsModal() {
             {/* Right content area */}
             <div className="flex-1 flex flex-col min-w-0">
               {/* Header */}
-              <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 shrink-0">
-                <h2 className="text-lg font-semibold text-gray-900">
+              <div className="flex items-center justify-between px-6 py-4 border-b border-gray-700/50 shrink-0">
+                <h2 className="text-lg font-semibold text-white">
                   {tabLabels[activeTab]}
                 </h2>
                 <button
                   onClick={closeSettings}
-                  className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-700/50 transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>

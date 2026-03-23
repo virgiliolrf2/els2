@@ -118,7 +118,7 @@ export default function Train() {
               exit={{ opacity: 0, x: -20 }}
               transition={{ duration: 0.2 }}
             >
-              <h2 className="text-lg font-display font-semibold text-gray-900 mb-1">Select a base model</h2>
+              <h2 className="text-lg font-display font-semibold text-white mb-1">Select a base model</h2>
               <p className="text-sm text-gray-500 mb-6">Browse popular models or use any model ID for fine-tuning or pre-training from scratch</p>
               <ModelPicker value={model} onChange={setModel} />
             </motion.div>
@@ -132,7 +132,7 @@ export default function Train() {
               exit={{ opacity: 0, x: -20 }}
               transition={{ duration: 0.2 }}
             >
-              <h2 className="text-lg font-display font-semibold text-gray-900 mb-1">Choose your dataset</h2>
+              <h2 className="text-lg font-display font-semibold text-white mb-1">Choose your dataset</h2>
               <p className="text-sm text-gray-500 mb-6">Use a HuggingFace dataset, upload your own, or pick from your library</p>
               <DatasetPicker value={dataset} onChange={setDataset} />
             </motion.div>
@@ -147,26 +147,26 @@ export default function Train() {
               transition={{ duration: 0.2 }}
               className="space-y-6"
             >
-              <h2 className="text-lg font-display font-semibold text-gray-900 mb-1">Review & Launch</h2>
+              <h2 className="text-lg font-display font-semibold text-white mb-1">Review & Launch</h2>
 
               {/* Summary */}
               <div className="grid grid-cols-2 gap-4">
-                <div className="p-4 bg-gray-50 rounded-xl border border-gray-100">
-                  <p className="text-xs text-gray-500 mb-1">Model</p>
-                  <p className="text-sm font-semibold text-gray-900 font-mono truncate">{model}</p>
+                <div className="p-4 bg-gray-800/40 rounded-xl border border-gray-700/50">
+                  <p className="text-xs text-gray-400 mb-1">Model</p>
+                  <p className="text-sm font-semibold text-white font-mono truncate">{model}</p>
                 </div>
-                <div className="p-4 bg-gray-50 rounded-xl border border-gray-100">
-                  <p className="text-xs text-gray-500 mb-1">Dataset</p>
-                  <p className="text-sm font-semibold text-gray-900 font-mono truncate">{dataset}</p>
+                <div className="p-4 bg-gray-800/40 rounded-xl border border-gray-700/50">
+                  <p className="text-xs text-gray-400 mb-1">Dataset</p>
+                  <p className="text-sm font-semibold text-white font-mono truncate">{dataset}</p>
                 </div>
               </div>
 
               {/* GPU compatibility */}
-              <div className="flex items-center gap-3 p-4 bg-emerald-50 rounded-xl border border-emerald-200/50">
-                <Check className="w-5 h-5 text-emerald-500 shrink-0" />
+              <div className="flex items-center gap-3 p-4 bg-emerald-500/10 rounded-xl border border-emerald-500/20">
+                <Check className="w-5 h-5 text-emerald-400 shrink-0" />
                 <div>
-                  <p className="text-sm font-medium text-emerald-700">Compatible with network GPUs</p>
-                  <p className="text-xs text-emerald-600">{config.training_method === 'lora' ? 'LoRA — memory efficient' : 'Full precision'} training selected</p>
+                  <p className="text-sm font-medium text-emerald-300">Compatible with network GPUs</p>
+                  <p className="text-xs text-emerald-400">{config.training_method === 'lora' ? 'LoRA — memory efficient' : 'Full precision'} training selected</p>
                 </div>
               </div>
 

@@ -564,6 +564,76 @@ class ElysiumDB:
                     )
                 """))
 
+                # --- Elysium Protocol v2 Tables ---
+
+                # Evolutionary merge recipe history
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS merge_recipes (
+                        id SERIAL PRIMARY KEY,
+                        job_id TEXT,
+                        path_id TEXT DEFAULT 'default',
+                        generation INTEGER,
+                        method TEXT,
+                        weights TEXT,
+                        density REAL,
+                        drop_rate REAL,
+                        slerp_t REAL,
+                        fitness REAL,
+                        recipe_hash TEXT,
+                        created_at REAL
+                    )
+                """))
+
+                # Training attestations (Proof-of-Learning)
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS training_attestations (
+                        id SERIAL PRIMARY KEY,
+                        worker_id TEXT,
+                        job_id TEXT,
+                        step INTEGER,
+                        loss REAL,
+                        grad_norm REAL,
+                        param_hash TEXT,
+                        prev_param_hash TEXT,
+                        batch_index INTEGER,
+                        prng_seed TEXT,
+                        attestation_hash TEXT,
+                        verified INTEGER DEFAULT 0,
+                        created_at REAL
+                    )
+                """))
+
+                # Worker trust scores (Byzantine reputation)
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS worker_trust (
+                        id SERIAL PRIMARY KEY,
+                        worker_id TEXT UNIQUE,
+                        trust_score REAL DEFAULT 1.0,
+                        total_attestations INTEGER DEFAULT 0,
+                        valid_attestations INTEGER DEFAULT 0,
+                        flags_count INTEGER DEFAULT 0,
+                        spot_check_rate REAL DEFAULT 0.05,
+                        banned INTEGER DEFAULT 0,
+                        last_updated REAL
+                    )
+                """))
+
+                # Swarm cell topology snapshots
+                cur.execute(self._fix_query("""
+                    CREATE TABLE IF NOT EXISTS swarm_cells (
+                        id SERIAL PRIMARY KEY,
+                        cell_id TEXT,
+                        coordinator_id TEXT,
+                        worker_count INTEGER,
+                        avg_latency_ms REAL,
+                        compute_score REAL,
+                        path_id TEXT,
+                        branch_id TEXT,
+                        state TEXT,
+                        created_at REAL
+                    )
+                """))
+
                 # Seed default billing plans
                 self._seed_billing_plans(cur)
 

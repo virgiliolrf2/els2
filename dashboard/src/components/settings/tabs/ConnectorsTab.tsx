@@ -40,7 +40,7 @@ export default function ConnectorsTab() {
   return (
     <div className="space-y-8">
       <section>
-        <h3 className="text-base font-semibold text-gray-900 mb-1">{t.connectors.title}</h3>
+        <h3 className="text-base font-semibold text-white mb-1">{t.connectors.title}</h3>
         <p className="text-sm text-gray-500 mb-5">
           {t.connectors.desc}
         </p>
@@ -53,23 +53,23 @@ export default function ConnectorsTab() {
               return (
                 <div
                   key={wh.id}
-                  className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl border border-gray-100"
+                  className="flex items-center gap-3 p-3 bg-gray-800/30 rounded-xl border border-gray-700/50"
                 >
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-gray-900 truncate">{wh.url}</p>
+                    <p className="text-sm font-medium text-white truncate">{wh.url}</p>
                     <div className="flex items-center gap-2 mt-1">
                       <code className="text-xs font-mono text-gray-400">
                         {revealed ? wh.secret : wh.secret.slice(0, 6) + '••••••••••••'}
                       </code>
                       <button
                         onClick={() => toggleReveal(wh.id)}
-                        className="p-0.5 text-gray-400 hover:text-gray-600"
+                        className="p-0.5 text-gray-400 hover:text-white"
                       >
                         {revealed ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                       </button>
                       <button
                         onClick={() => handleCopySecret(wh.secret, wh.id)}
-                        className="p-0.5 text-gray-400 hover:text-gray-600"
+                        className="p-0.5 text-gray-400 hover:text-white"
                       >
                         {copiedId === wh.id ? (
                           <Check className="w-3 h-3 text-emerald-500" />
@@ -82,7 +82,7 @@ export default function ConnectorsTab() {
                   </div>
                   <button
                     onClick={() => deleteWebhook.mutate(wh.id)}
-                    className="p-2 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+                    className="p-2 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-500/10 transition-colors"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

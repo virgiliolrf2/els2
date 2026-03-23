@@ -751,9 +751,26 @@ class InferenceServer:
             time.sleep(3)
             if self.process.poll() is not None:
                 out = self.process.stdout.read() if self.process.stdout else ""
-                print(f"[INFERENCE] Server exited immediately: {out[:500]}", flush=True)
-                self.process = None
-                return False
+                # Fallback to system python if embedded runtime lacks els
+                if "No module named els" in out and self.python_exec != sys.executable:
+                    print(f"[INFERENCE] Embedded runtime missing els, falling back to system Python", flush=True)
+                    self.python_exec = sys.executable
+                    cmd[0] = sys.executable
+                    self.process = subprocess.Popen(
+                        cmd, env=env,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        text=True, bufsize=1,
+                    )
+                    time.sleep(3)
+                    if self.process.poll() is not None:
+                        out = self.process.stdout.read() if self.process.stdout else ""
+                        print(f"[INFERENCE] Server exited immediately: {out[:500]}", flush=True)
+                        self.process = None
+                        return False
+                else:
+                    print(f"[INFERENCE] Server exited immediately: {out[:500]}", flush=True)
+                    self.process = None
+                    return False
             print(f"[INFERENCE] Server started (PID {self.process.pid}) on port {self.port}", flush=True)
             return True
         except Exception as e:

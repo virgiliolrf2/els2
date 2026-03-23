@@ -80,20 +80,20 @@ export default function ApiKeysTab() {
   return (
     <div className="space-y-6">
       <section>
-        <h3 className="text-base font-semibold text-gray-900 mb-1">{t.apiKeys.title}</h3>
+        <h3 className="text-base font-semibold text-white mb-1">{t.apiKeys.title}</h3>
         <p className="text-sm text-gray-500 mb-5">{t.apiKeys.desc}</p>
 
         {/* Newly created key banner */}
         {newlyCreatedKey && (
-          <div className="mb-5 p-4 rounded-xl bg-amber-50 border border-amber-200/60 dark-amber-banner">
+          <div className="mb-5 p-4 rounded-xl bg-amber-900/20 border border-amber-500/30">
             <div className="flex items-start gap-3">
               <AlertCircle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-amber-800 mb-2">
+                <p className="text-sm font-medium text-amber-300 mb-2">
                   {t.apiKeys.copyWarning}
                 </p>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 text-xs px-3 py-2 rounded-lg font-mono truncate select-all border border-amber-200 bg-amber-100/50 text-gray-900">
+                  <code className="flex-1 text-xs px-3 py-2 rounded-lg font-mono truncate select-all border border-amber-500/30 bg-amber-900/30 text-amber-200">
                     {newlyCreatedKey}
                   </code>
                   <Button
@@ -112,8 +112,8 @@ export default function ApiKeysTab() {
 
         {/* Create key form */}
         {showCreate ? (
-          <div className="mb-5 p-4 bg-gray-50 border border-gray-200 rounded-xl">
-            <p className="text-sm font-medium text-gray-900 mb-3">{t.apiKeys.createKey}</p>
+          <div className="mb-5 p-4 bg-gray-800/30 border border-gray-700/50 rounded-xl">
+            <p className="text-sm font-medium text-white mb-3">{t.apiKeys.createKey}</p>
             <div className="flex items-end gap-3">
               <div className="flex-1">
                 <Input
@@ -158,14 +158,14 @@ export default function ApiKeysTab() {
         {/* Key list */}
         {keyList.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-gray-100 flex items-center justify-center mb-3">
+            <div className="w-12 h-12 rounded-2xl bg-gray-700/50 flex items-center justify-center mb-3">
               <Key className="w-5 h-5 text-gray-400" />
             </div>
-            <p className="text-sm font-medium text-gray-700 mb-1">{t.apiKeys.noKeys}</p>
+            <p className="text-sm font-medium text-gray-300 mb-1">{t.apiKeys.noKeys}</p>
             <p className="text-xs text-gray-500">{t.apiKeys.manageHint}</p>
           </div>
         ) : (
-          <div className="border border-gray-200 rounded-xl overflow-hidden divide-y divide-gray-100">
+          <div className="border border-gray-700/50 rounded-xl overflow-hidden divide-y divide-gray-700/50">
             {keyList.map((k) => {
               const isRevealed = revealedKeys.has(k.id)
               const isCopied = copiedKeyId === k.id
@@ -174,14 +174,14 @@ export default function ApiKeysTab() {
                 : `${k.key_prefix}${'•'.repeat(20)}`
 
               return (
-                <div key={k.id} className="flex items-center gap-4 px-4 py-3 hover:bg-gray-50/50 transition-colors">
-                  <div className="w-8 h-8 rounded-lg bg-brand-50 flex items-center justify-center shrink-0">
+                <div key={k.id} className="flex items-center gap-4 px-4 py-3 hover:bg-gray-700/30 transition-colors">
+                  <div className="w-8 h-8 rounded-lg bg-brand-500/10 flex items-center justify-center shrink-0">
                     <Key className="w-4 h-4 text-brand-500" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-gray-900 truncate">{k.name}</p>
+                    <p className="text-sm font-medium text-white truncate">{k.name}</p>
                     <div className="flex items-center gap-3 text-xs text-gray-500">
-                      <code className="font-mono text-gray-600 select-all">{displayKey}</code>
+                      <code className="font-mono text-gray-400 select-all">{displayKey}</code>
                       <span className="flex items-center gap-1">
                         <Clock className="w-3 h-3" />
                         {t.apiKeys.createdAt} {new Date(k.created_at * 1000).toLocaleDateString(locale)}
@@ -192,7 +192,7 @@ export default function ApiKeysTab() {
                     {k.key_value && (
                       <button
                         onClick={() => toggleReveal(k.id)}
-                        className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+                        className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-700/50 transition-colors"
                         title={isRevealed ? 'Hide key' : 'Reveal key'}
                       >
                         {isRevealed ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -200,14 +200,14 @@ export default function ApiKeysTab() {
                     )}
                     <button
                       onClick={() => handleCopyExisting(k)}
-                      className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+                      className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-700/50 transition-colors"
                       title="Copy key"
                     >
                       {isCopied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
                     </button>
                     <button
                       onClick={() => setConfirmDelete(k)}
-                      className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+                      className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-500/10 transition-colors"
                       title={t.apiKeys.deleteKey}
                     >
                       <Trash2 className="w-4 h-4" />

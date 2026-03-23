@@ -65,7 +65,7 @@ export default function GeneralTab() {
     <div className="space-y-10">
       {/* Perfil */}
       <section>
-        <h3 className="text-base font-semibold text-gray-900 mb-1">{t.general.profile}</h3>
+        <h3 className="text-base font-semibold text-white mb-1">{t.general.profile}</h3>
         <p className="text-sm text-gray-500 mb-5">{t.general.profileDesc}</p>
         <div className="space-y-4">
           <Input
@@ -86,11 +86,11 @@ export default function GeneralTab() {
             onChange={(e) => setJobRole(e.target.value)}
           />
           <div className="space-y-1.5">
-            <label className="block text-sm font-medium text-gray-700">
+            <label className="block text-sm font-medium text-gray-300">
               {t.general.preferencesLabel}
             </label>
             <textarea
-              className="w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent resize-none"
+              className="w-full rounded-xl border border-gray-600/50 bg-gray-800/50 px-4 py-2.5 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent resize-none"
               rows={3}
               placeholder={t.general.preferencesPlaceholder}
               value={preferences}
@@ -103,7 +103,7 @@ export default function GeneralTab() {
 
       {/* Notificações */}
       <section>
-        <h3 className="text-base font-semibold text-gray-900 mb-1">{t.general.notifications}</h3>
+        <h3 className="text-base font-semibold text-white mb-1">{t.general.notifications}</h3>
         <p className="text-sm text-gray-500 mb-5">{t.general.notificationsDesc}</p>
         <div className="space-y-4">
           <div>
@@ -123,13 +123,13 @@ export default function GeneralTab() {
 
       {/* Aparência */}
       <section>
-        <h3 className="text-base font-semibold text-gray-900 mb-1">{t.general.appearance}</h3>
+        <h3 className="text-base font-semibold text-white mb-1">{t.general.appearance}</h3>
         <p className="text-sm text-gray-500 mb-5">{t.general.appearanceDesc}</p>
 
         <div className="space-y-5">
           {/* Theme cards */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-3">{t.general.colorMode}</label>
+            <label className="block text-sm font-medium text-gray-300 mb-3">{t.general.colorMode}</label>
             <div className="grid grid-cols-3 gap-3">
               {THEME_CARDS.map((tc) => {
                 const Icon = THEME_ICONS[tc.value]
@@ -138,15 +138,15 @@ export default function GeneralTab() {
                     key={tc.value}
                     onClick={() => setTheme(tc.value)}
                     className={`flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all ${theme === tc.value
-                        ? 'border-brand-500 bg-brand-50/50'
-                        : 'border-gray-200 hover:border-gray-300 bg-white'
+                        ? 'border-brand-500 bg-brand-500/10'
+                        : 'border-gray-600/50 hover:border-gray-500 bg-gray-800/50'
                       }`}
                   >
-                    <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${theme === tc.value ? 'bg-brand-100' : 'bg-gray-100'
+                    <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${theme === tc.value ? 'bg-brand-500/20' : 'bg-gray-700/50'
                       }`}>
                       <Icon className={`w-5 h-5 ${theme === tc.value ? 'text-brand-600' : 'text-gray-500'}`} />
                     </div>
-                    <span className={`text-sm font-medium ${theme === tc.value ? 'text-brand-700' : 'text-gray-700'}`}>
+                    <span className={`text-sm font-medium ${theme === tc.value ? 'text-brand-400' : 'text-gray-300'}`}>
                       {tc.label}
                     </span>
                   </button>

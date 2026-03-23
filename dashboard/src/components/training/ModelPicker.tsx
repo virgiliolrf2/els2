@@ -63,13 +63,13 @@ export default function ModelPicker({ value, onChange }: Props) {
   return (
     <div className="space-y-5">
       {/* Mode tabs */}
-      <div className="flex bg-gray-100 rounded-xl p-1 gap-1">
+      <div className="flex bg-gray-800/60 rounded-xl p-1 gap-1 border border-gray-700/50">
         <button
           onClick={() => setMode('browse')}
           className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all ${
             mode === 'browse'
-              ? 'bg-white text-gray-900 shadow-sm'
-              : 'text-gray-500 hover:text-gray-700'
+              ? 'bg-gray-700 text-white shadow-sm'
+              : 'text-gray-400 hover:text-gray-200'
           }`}
         >
           <Sparkles className="w-4 h-4" />
@@ -79,8 +79,8 @@ export default function ModelPicker({ value, onChange }: Props) {
           onClick={() => setMode('custom')}
           className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all ${
             mode === 'custom'
-              ? 'bg-white text-gray-900 shadow-sm'
-              : 'text-gray-500 hover:text-gray-700'
+              ? 'bg-gray-700 text-white shadow-sm'
+              : 'text-gray-400 hover:text-gray-200'
           }`}
         >
           <Link className="w-4 h-4" />
@@ -90,12 +90,12 @@ export default function ModelPicker({ value, onChange }: Props) {
 
       {mode === 'custom' ? (
         <div className="space-y-4">
-          <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-3">
-            <p className="text-sm text-gray-700 font-medium">
+          <div className="p-4 bg-gray-800/40 rounded-xl border border-gray-700/50 space-y-3">
+            <p className="text-sm text-gray-200 font-medium">
               Paste any model identifier
             </p>
-            <p className="text-xs text-gray-500">
-              Supports HuggingFace (e.g. <code className="bg-gray-200 px-1 rounded">meta-llama/Llama-3.1-8B</code>),
+            <p className="text-xs text-gray-400">
+              Supports HuggingFace (e.g. <code className="bg-gray-700 px-1 rounded text-gray-300">meta-llama/Llama-3.1-8B</code>),
               local paths, or any model repository URL.
             </p>
             <div className="flex gap-2">
@@ -107,7 +107,7 @@ export default function ModelPicker({ value, onChange }: Props) {
                   if (e.key === 'Enter') handleCustomSubmit()
                 }}
                 placeholder="org/model-name or /path/to/local/model"
-                className="flex-1 px-3 py-2.5 bg-white rounded-lg border border-gray-300 text-sm font-mono placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
+                className="flex-1 px-3 py-2.5 bg-gray-900/60 rounded-lg border border-gray-600 text-sm font-mono text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
               />
               <button
                 onClick={handleCustomSubmit}
@@ -121,9 +121,9 @@ export default function ModelPicker({ value, onChange }: Props) {
 
           {/* Show selected custom model */}
           {isCustom && (
-            <div className="flex items-center gap-2 px-4 py-3 bg-brand-50 rounded-xl border border-brand-200">
-              <Check className="w-4 h-4 text-brand-500 shrink-0" />
-              <span className="text-sm text-brand-700 font-medium truncate">
+            <div className="flex items-center gap-2 px-4 py-3 bg-brand-500/10 rounded-xl border border-brand-500/30">
+              <Check className="w-4 h-4 text-brand-400 shrink-0" />
+              <span className="text-sm text-brand-300 font-medium truncate">
                 Selected: <span className="font-mono">{value}</span>
               </span>
             </div>
@@ -139,7 +139,7 @@ export default function ModelPicker({ value, onChange }: Props) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search curated models..."
-              className="w-full pl-10 pr-4 py-2.5 bg-gray-50 rounded-xl border border-gray-200 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
+              className="w-full pl-10 pr-4 py-2.5 bg-gray-800/60 rounded-xl border border-gray-700/50 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
             />
           </div>
 
@@ -153,7 +153,7 @@ export default function ModelPicker({ value, onChange }: Props) {
                   px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5
                   ${category === cat.key
                     ? 'bg-brand-500 text-white'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    : 'bg-gray-800/60 text-gray-400 hover:bg-gray-700/60'
                   }
                 `}
               >
@@ -176,8 +176,8 @@ export default function ModelPicker({ value, onChange }: Props) {
                   className={`
                     relative flex items-start gap-4 p-4 rounded-xl border-2 text-left transition-colors
                     ${selected
-                      ? 'border-brand-500 bg-brand-50'
-                      : 'border-gray-100 bg-white hover:border-gray-200'
+                      ? 'border-brand-500 bg-brand-500/10'
+                      : 'border-gray-700/50 bg-gray-800/40 hover:border-gray-600'
                     }
                   `}
                 >
@@ -187,13 +187,13 @@ export default function ModelPicker({ value, onChange }: Props) {
                     </div>
                   )}
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold text-gray-900">{model.name}</p>
-                    <p className="text-xs text-gray-500 truncate mt-0.5">{model.id}</p>
+                    <p className="text-sm font-semibold text-white">{model.name}</p>
+                    <p className="text-xs text-gray-400 truncate mt-0.5">{model.id}</p>
                     <div className="flex gap-2 mt-2">
-                      <span className="text-xs px-2 py-0.5 bg-gray-100 rounded-md text-gray-600 font-medium">
+                      <span className="text-xs px-2 py-0.5 bg-gray-700/60 rounded-md text-gray-300 font-medium">
                         {model.params}
                       </span>
-                      <span className="text-xs px-2 py-0.5 bg-gray-100 rounded-md text-gray-600 font-medium">
+                      <span className="text-xs px-2 py-0.5 bg-gray-700/60 rounded-md text-gray-300 font-medium">
                         {model.vram}
                       </span>
                     </div>
@@ -205,9 +205,9 @@ export default function ModelPicker({ value, onChange }: Props) {
 
           {/* Custom model indicator when browsing */}
           {isCustom && (
-            <div className="flex items-center gap-2 px-4 py-3 bg-brand-50 rounded-xl border border-brand-200">
-              <Check className="w-4 h-4 text-brand-500 shrink-0" />
-              <span className="text-sm text-brand-700 font-medium truncate">
+            <div className="flex items-center gap-2 px-4 py-3 bg-brand-500/10 rounded-xl border border-brand-500/30">
+              <Check className="w-4 h-4 text-brand-400 shrink-0" />
+              <span className="text-sm text-brand-300 font-medium truncate">
                 Custom model selected: <span className="font-mono">{value}</span>
               </span>
             </div>

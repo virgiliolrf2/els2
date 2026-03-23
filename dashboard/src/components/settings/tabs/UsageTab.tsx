@@ -16,14 +16,14 @@ function barColor(percent: number) {
 }
 
 function barTrackColor(percent: number) {
-  if (percent > 90) return 'bg-red-100'
-  if (percent > 70) return 'bg-amber-100'
-  return 'bg-gray-200 dark:bg-gray-700'
+  if (percent > 90) return 'bg-red-900/30'
+  if (percent > 70) return 'bg-amber-900/30'
+  return 'bg-gray-700'
 }
 
 function textColor(percent: number) {
   if (percent > 90) return 'text-red-600'
-  if (percent > 70) return 'text-amber-600'
+  if (percent > 70) return 'text-amber-500'
   return 'text-gray-500'
 }
 
@@ -108,7 +108,7 @@ export default function UsageTab() {
     <div className="space-y-5">
       {/* Section title */}
       <div>
-        <h3 className="text-base font-semibold text-gray-900 mb-0.5">{t.usage.title}</h3>
+        <h3 className="text-base font-semibold text-white mb-0.5">{t.usage.title}</h3>
         <p className="text-sm text-gray-500">{t.usage.desc}</p>
       </div>
 
@@ -123,20 +123,20 @@ export default function UsageTab() {
 
         <div className="flex items-center justify-between">
           <span className="text-sm text-gray-600">{t.usage.currentBalance}</span>
-          <span className="text-lg font-bold text-gray-900 tabular-nums font-mono">
+          <span className="text-lg font-bold text-white tabular-nums font-mono">
             {formatCurrency(balance)}
           </span>
         </div>
 
         {!hasCard && (
-          <div className="mt-3 flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200/60">
-            <CreditCard className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-            <span className="text-xs text-amber-700">{t.usage.noCardYet}</span>
+          <div className="mt-3 flex items-start gap-2 p-2.5 rounded-lg bg-amber-900/20 border border-amber-500/30">
+            <CreditCard className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+            <span className="text-xs text-amber-400">{t.usage.noCardYet}</span>
           </div>
         )}
 
         {isFree && (
-          <div className="mt-3 pt-3 border-t border-gray-100">
+          <div className="mt-3 pt-3 border-t border-gray-700/50">
             <span className="text-xs text-gray-400">{t.usage.payPerUse}</span>
           </div>
         )}
@@ -173,9 +173,9 @@ export default function UsageTab() {
           </div>
 
           {gpuExhausted && (
-            <div className="mt-3 flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200/60">
-              <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-              <span className="text-xs text-amber-700">{t.usage.gpuHoursExhausted}</span>
+            <div className="mt-3 flex items-start gap-2 p-2.5 rounded-lg bg-amber-900/20 border border-amber-500/30">
+              <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+              <span className="text-xs text-amber-400">{t.usage.gpuHoursExhausted}</span>
             </div>
           )}
         </UsageCard>
@@ -193,7 +193,7 @@ export default function UsageTab() {
 
           <div className="flex items-center justify-between">
             <span className="text-sm text-gray-600">{t.usage.creditsSpent}</span>
-            <span className="text-sm font-bold text-gray-900 tabular-nums">
+            <span className="text-sm font-bold text-white tabular-nums">
               {formatCurrency(creditsSpentOnExtra)}
             </span>
           </div>
@@ -233,10 +233,10 @@ function UsageCard({
   children: React.ReactNode
 }) {
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+    <div className="rounded-xl border border-gray-700/50 bg-gray-800/30 p-4">
       <div className="flex items-center gap-2 mb-3">
         {icon}
-        <span className="text-sm font-semibold text-gray-900">{title}</span>
+        <span className="text-sm font-semibold text-white">{title}</span>
       </div>
       {children}
     </div>
@@ -286,7 +286,7 @@ function TransactionHistory({
       icon={<Receipt className="w-4 h-4 text-brand-500" />}
       title={t.usage.history}
     >
-      <div className="divide-y divide-gray-100 -mx-1">
+      <div className="divide-y divide-gray-700/50 -mx-1">
         {visible.map((tx) => {
           const isCredit = tx.amount > 0
           const isRefund = (tx.description ?? '').toLowerCase().includes('refund')
@@ -317,7 +317,7 @@ function TransactionHistory({
                 )}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-xs font-medium text-gray-700 truncate">
+                <p className="text-xs font-medium text-gray-300 truncate">
                   {tx.description || (isRefund ? t.usage.historyRefund : isCredit ? t.usage.historyCredit : t.usage.historyDebit)}
                 </p>
                 <p className="text-[11px] text-gray-400">{dateStr}</p>
@@ -339,7 +339,7 @@ function TransactionHistory({
       {hasMore && (
         <button
           onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
-          className="mt-3 w-full flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium text-gray-500 hover:text-brand-600 hover:bg-gray-50 transition-colors"
+          className="mt-3 w-full flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium text-gray-500 hover:text-brand-600 hover:bg-gray-700/30 transition-colors"
         >
           <ChevronDown className="w-3.5 h-3.5" />
           {t.usage.showMore} ({remaining})
