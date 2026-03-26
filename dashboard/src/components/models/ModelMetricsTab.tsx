@@ -44,18 +44,18 @@ function metricColor(sentiment: 'good' | 'bad' | 'neutral'): string {
     case 'bad':
       return 'text-amber-600'
     default:
-      return 'text-gray-700'
+      return 'text-gray-300'
   }
 }
 
 function metricBg(sentiment: 'good' | 'bad' | 'neutral'): string {
   switch (sentiment) {
     case 'good':
-      return 'bg-emerald-50'
+      return 'bg-emerald-500/10'
     case 'bad':
-      return 'bg-amber-50'
+      return 'bg-amber-500/10'
     default:
-      return 'bg-gray-50'
+      return 'bg-white/[0.03]'
   }
 }
 
@@ -104,7 +104,7 @@ export default function ModelMetricsTab({ model }: ModelMetricsTabProps) {
       {/* Metric Cards */}
       {metricEntries.length > 0 && (
         <div>
-          <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
+          <h3 className="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2">
             <Activity className="w-4 h-4 text-brand-500" />
             Model Metrics
           </h3>
@@ -150,7 +150,7 @@ export default function ModelMetricsTab({ model }: ModelMetricsTabProps) {
       {/* Training Curves */}
       {hasJobId && (
         <div className="space-y-4">
-          <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
+          <h3 className="text-sm font-semibold text-gray-300 flex items-center gap-2">
             <TrendingDown className="w-4 h-4 text-brand-500" />
             Training Curves
           </h3>
@@ -167,7 +167,7 @@ export default function ModelMetricsTab({ model }: ModelMetricsTabProps) {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* Loss Curve */}
               <Card padding="md">
-                <p className="text-sm font-medium text-gray-700 mb-4">Training Loss</p>
+                <p className="text-sm font-medium text-gray-300 mb-4">Training Loss</p>
                 <div className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartData}>
@@ -210,7 +210,7 @@ export default function ModelMetricsTab({ model }: ModelMetricsTabProps) {
 
               {/* Learning Rate Curve */}
               <Card padding="md">
-                <p className="text-sm font-medium text-gray-700 mb-4">Learning Rate</p>
+                <p className="text-sm font-medium text-gray-300 mb-4">Learning Rate</p>
                 <div className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartData}>
@@ -269,7 +269,7 @@ export default function ModelMetricsTab({ model }: ModelMetricsTabProps) {
       {/* Combined overview chart if we have both metrics and job data */}
       {!metricsLoading && chartData.length > 0 && metricEntries.length > 0 && (
         <Card padding="md">
-          <p className="text-sm font-medium text-gray-700 mb-4">
+          <p className="text-sm font-medium text-gray-300 mb-4">
             Loss &amp; Learning Rate (Combined)
           </p>
           <div className="h-72">

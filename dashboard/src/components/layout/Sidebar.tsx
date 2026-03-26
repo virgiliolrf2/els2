@@ -127,7 +127,7 @@ function SidebarContent() {
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-32 h-32 bg-brand-500/5 rounded-full blur-3xl pointer-events-none" />
 
       {/* Logo */}
-      <div className="h-16 flex items-center justify-between px-6 border-b border-gray-200/50 relative">
+      <div className="h-16 flex items-center justify-between px-6 border-b border-white/[0.06] relative">
         <div className="flex items-center gap-2.5">
           <ElysiumLogo size={32} />
           <span className="text-lg font-display font-semibold tracking-tight text-gradient">

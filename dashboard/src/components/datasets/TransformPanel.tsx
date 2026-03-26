@@ -59,7 +59,7 @@ function Section({
         <div className="w-8 h-8 rounded-lg bg-brand-50 flex items-center justify-center text-brand-500 shrink-0">
           {icon}
         </div>
-        <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
+        <h3 className="text-sm font-semibold text-white">{title}</h3>
       </div>
       {children}
     </Card>
@@ -80,8 +80,8 @@ function FeedbackBanner({ feedback }: { feedback: FeedbackState }) {
         className={`
           flex items-center gap-2 text-sm px-3 py-2 rounded-xl border
           ${isSuccess
-            ? 'bg-emerald-50 border-emerald-200/50 text-emerald-700'
-            : 'bg-red-50 border-red-200/50 text-red-700'
+            ? 'bg-emerald-500/10 border-emerald-200/50 text-emerald-400'
+            : 'bg-red-500/10 border-red-200/50 text-red-400'
           }
         `}
       >
@@ -158,8 +158,8 @@ function ColumnOperations({
             className={`
               flex items-center gap-3 p-2.5 rounded-xl border transition-colors
               ${config.drop
-                ? 'border-red-200 bg-red-50/50'
-                : 'border-gray-100 bg-white'
+                ? 'border-red-200 bg-red-500/10'
+                : 'border-white/[0.06] bg-white/5'
               }
             `}
           >
@@ -170,9 +170,9 @@ function ColumnOperations({
                 onChange={(e) => updateConfig(i, { renamed: e.target.value })}
                 disabled={config.drop}
                 className={`
-                  w-full text-sm font-mono px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white
+                  w-full text-sm font-mono px-2.5 py-1.5 rounded-lg border border-white/10 bg-white/5 text-white
                   focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent
-                  disabled:opacity-50 disabled:bg-gray-50
+                  disabled:opacity-50 disabled:bg-white/[0.03]
                 `}
                 title={config.original}
               />
@@ -188,8 +188,8 @@ function ColumnOperations({
               className={`
                 p-2 rounded-lg transition-colors shrink-0
                 ${config.drop
-                  ? 'bg-red-100 text-red-600 hover:bg-red-200'
-                  : 'text-gray-400 hover:text-red-500 hover:bg-red-50'
+                  ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
+                  : 'text-gray-400 hover:text-red-500 hover:bg-red-500/10'
                 }
               `}
               title={config.drop ? 'Keep column' : 'Drop column'}

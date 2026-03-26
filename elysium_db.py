@@ -834,6 +834,30 @@ class ElysiumDB:
             cur.execute(self._fix_query("SELECT * FROM users WHERE wallet_id=%s"), (wallet_id,))
             return cur.fetchone()
 
+    def set_payout_address(self, wallet_id, address):
+        """Save user's payout address (ERC-20 / USDT)."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                try:
+                    cur.execute(self._fix_query("ALTER TABLE users ADD COLUMN payout_address TEXT DEFAULT NULL"))
+                except Exception:
+                    pass
+                cur.execute(self._fix_query("UPDATE users SET payout_address=%s WHERE wallet_id=%s"), (address, wallet_id))
+                return True
+        except Exception as e:
+            print(f"[DB] Set Payout Address Error: {e}")
+            return False
+
+    def get_payout_address(self, wallet_id):
+        """Get user's payout address."""
+        try:
+            with self.get_cursor() as cur:
+                cur.execute(self._fix_query("SELECT payout_address FROM users WHERE wallet_id=%s"), (wallet_id,))
+                row = cur.fetchone()
+                return row.get('payout_address') if row else None
+        except Exception:
+            return None
+
     def update_spending_limit(self, wallet_id, limit):
         """Update user's spending limit per job. None = no limit."""
         try:
@@ -1105,6 +1129,16 @@ class ElysiumDB:
     def cancel_subscription(self, wallet_id):
         with self.get_cursor(commit=True) as cur:
             cur.execute(self._fix_query("UPDATE user_subscriptions SET status='canceled' WHERE wallet_id=%s"), (wallet_id,))
+
+    def reset_subscription_period(self, wallet_id):
+        """Reset GPU hours used and advance billing period (called on invoice.payment_succeeded)."""
+        import time as _time
+        now = _time.time()
+        period_end = now + (30 * 24 * 60 * 60)
+        with self.get_cursor(commit=True) as cur:
+            cur.execute(self._fix_query(
+                "UPDATE user_subscriptions SET gpu_hours_used = 0, current_period_start = %s, current_period_end = %s WHERE wallet_id=%s AND status='active'"
+            ), (now, period_end, wallet_id))
 
     def get_user_plan(self, wallet_id):
         """Get the billing plan details for a user's active subscription."""
@@ -1413,6 +1447,54 @@ class ElysiumDB:
                 completed_at REAL
             )
         """ % ("SERIAL PRIMARY KEY" if self.type == "POSTGRES" else "INTEGER PRIMARY KEY AUTOINCREMENT")))
+
+    def init_swarm_allocator(self):
+        """Initialize SwarmAllocator schema (safe to call multiple times)."""
+        try:
+            with self.get_cursor(commit=True) as cur:
+                auto_pk = "SERIAL PRIMARY KEY" if self.type == "POSTGRES" else "INTEGER PRIMARY KEY AUTOINCREMENT"
+
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS worker_allocations (
+                        worker_id TEXT PRIMARY KEY,
+                        current_role TEXT DEFAULT 'standby',
+                        assigned_role TEXT DEFAULT 'standby',
+                        transition_state TEXT DEFAULT 'stable',
+                        fitness_scores TEXT,
+                        last_assignment_ts REAL DEFAULT 0,
+                        drain_deadline REAL DEFAULT 0,
+                        idle_since REAL
+                    )
+                """)
+
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS allocation_history (
+                        id %s,
+                        worker_id TEXT,
+                        old_role TEXT,
+                        new_role TEXT,
+                        reason TEXT,
+                        timestamp REAL
+                    )
+                """ % auto_pk)
+
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS demand_snapshots (
+                        id %s,
+                        timestamp REAL,
+                        training_demand REAL DEFAULT 0,
+                        inference_demand REAL DEFAULT 0,
+                        aggregation_demand REAL DEFAULT 0,
+                        validation_demand REAL DEFAULT 0,
+                        preprocessing_demand REAL DEFAULT 0,
+                        total_workers INTEGER DEFAULT 0,
+                        utilization REAL DEFAULT 0
+                    )
+                """ % auto_pk)
+
+            print("[DB] SwarmAllocator schema initialized (3 tables)")
+        except Exception as e:
+            print(f"[DB] SwarmAllocator schema init error: {e}")
 
     def init_webgpu_schema(self):
         """Initialize WebGPU browser worker schema (safe to call multiple times)."""
@@ -2294,12 +2376,17 @@ class ElysiumDB:
             print(f"[DB] register_model error: {e}")
             return None
 
-    def get_registry_models(self, wallet_id, limit=50):
+    def get_registry_models(self, wallet_id=None, limit=50):
         try:
             with self.get_cursor() as cur:
-                cur.execute(self._fix_query(
-                    "SELECT * FROM model_registry WHERE wallet_id=%s ORDER BY created_at DESC LIMIT %s"
-                ), (wallet_id, limit))
+                if wallet_id:
+                    cur.execute(self._fix_query(
+                        "SELECT * FROM model_registry WHERE wallet_id=%s ORDER BY created_at DESC LIMIT %s"
+                    ), (wallet_id, limit))
+                else:
+                    cur.execute(self._fix_query(
+                        "SELECT * FROM model_registry ORDER BY created_at DESC LIMIT %s"
+                    ), (limit,))
                 return cur.fetchall()
         except Exception:
             return []

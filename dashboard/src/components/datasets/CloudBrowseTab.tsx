@@ -68,10 +68,10 @@ export default function CloudBrowseTab() {
   if (!loadingAccounts && (!accounts || accounts.length === 0)) {
     return (
       <div className="flex flex-col items-center justify-center py-10 text-center">
-        <div className="w-12 h-12 rounded-2xl bg-gray-100 flex items-center justify-center mb-3">
+        <div className="w-12 h-12 rounded-2xl bg-white/[0.06] flex items-center justify-center mb-3">
           <Settings className="w-5 h-5 text-gray-400" />
         </div>
-        <p className="text-sm font-medium text-gray-700 mb-1">
+        <p className="text-sm font-medium text-gray-300 mb-1">
           No cloud accounts connected
         </p>
         <p className="text-xs text-gray-500 mb-4">
@@ -163,13 +163,13 @@ export default function CloudBrowseTab() {
 
       {/* File/folder list */}
       {selectedAccountId && (
-        <div className="border border-gray-200 rounded-xl overflow-hidden max-h-[280px] overflow-y-auto">
+        <div className="border border-white/10 rounded-xl overflow-hidden max-h-[280px] overflow-y-auto">
           {loadingBrowse ? (
             <div className="flex items-center justify-center py-8">
               <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
             </div>
           ) : browseResult?.items && browseResult.items.length > 0 ? (
-            <div className="divide-y divide-gray-100">
+            <div className="divide-y divide-white/[0.06]">
               {browseResult.items.map((item) => {
                 const isSelected = item.type === 'file' && selectedFile === item.name
                 return (
@@ -178,8 +178,8 @@ export default function CloudBrowseTab() {
                     onClick={() => handleItemClick(item)}
                     className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${
                       isSelected
-                        ? 'bg-brand-50 border-brand-200'
-                        : 'hover:bg-gray-50'
+                        ? 'bg-brand-500/10 border-brand-200'
+                        : 'hover:bg-white/[0.06]'
                     }`}
                   >
                     {item.type === 'folder' ? (
@@ -187,7 +187,7 @@ export default function CloudBrowseTab() {
                     ) : (
                       <FileText className="w-4 h-4 text-gray-400 shrink-0" />
                     )}
-                    <span className="text-sm text-gray-900 flex-1 truncate">
+                    <span className="text-sm text-white flex-1 truncate">
                       {item.name}
                     </span>
                     {item.type === 'file' && item.size != null && (
@@ -232,7 +232,7 @@ export default function CloudBrowseTab() {
 
       {/* Success */}
       {importFromCloud.isSuccess && importFromCloud.data && (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200/50">
+        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-200/50">
           <div className="flex items-center gap-2 text-sm text-emerald-700">
             <CheckCircle2 className="w-4 h-4" />
             <span>
@@ -245,7 +245,7 @@ export default function CloudBrowseTab() {
 
       {/* Error */}
       {importFromCloud.isError && (
-        <div className="p-3 rounded-xl bg-red-50 border border-red-200/50">
+        <div className="p-3 rounded-xl bg-red-500/10 border border-red-200/50">
           <div className="flex items-center gap-2 text-sm text-red-700">
             <AlertCircle className="w-4 h-4" />
             <span>{importFromCloud.error instanceof Error ? importFromCloud.error.message : 'Import failed'}</span>

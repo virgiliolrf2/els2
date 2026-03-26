@@ -32,11 +32,11 @@ export default function KanbanModelCard({
       layout
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm hover:shadow-card transition-shadow"
+      className="bg-white/5 rounded-xl border border-white/10 p-4 shadow-sm hover:shadow-card transition-shadow"
     >
       <div className="flex items-start justify-between mb-3">
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-gray-900 truncate">{name}</p>
+          <p className="text-sm font-semibold text-white truncate">{name}</p>
           {version != null && (
             <span className="text-[11px] font-mono text-gray-400">v{version}</span>
           )}
@@ -64,7 +64,7 @@ export default function KanbanModelCard({
       </div>
 
       {/* Divider */}
-      <div className="border-t border-gray-100 pt-3 flex items-center gap-2">
+      <div className="border-t border-white/[0.06] pt-3 flex items-center gap-2">
         {onPromote && stage !== 'production' && (
           <Button size="sm" onClick={onPromote} icon={<ArrowRight className="w-3.5 h-3.5" />}>
             Promote

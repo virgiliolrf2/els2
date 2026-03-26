@@ -16,7 +16,7 @@ export default function Sparkline({
   const chartData = data.map((v, i) => ({ i, v }))
 
   if (chartData.length < 2) {
-    return <div style={{ width, height }} className="bg-gray-50 rounded" />
+    return <div style={{ width, height }} className="bg-white/[0.03] rounded" />
   }
 
   return (

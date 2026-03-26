@@ -113,7 +113,7 @@ export default function Pipelines() {
                   className={`w-full text-left px-4 py-3 rounded-xl transition-all ${
                     activePipeline?.id === p.id
                       ? 'bg-brand-gradient text-white shadow-brand-sm'
-                      : 'bg-white border border-gray-100 text-gray-700 hover:border-gray-200 hover:shadow-soft'
+                      : 'bg-surface-2 border border-white/[0.06] text-gray-300 hover:border-white/10 hover:shadow-soft'
                   }`}
                 >
                   <div className="flex items-center gap-2">
@@ -187,13 +187,13 @@ export default function Pipelines() {
               {activePipeline.runs && activePipeline.runs.length > 0 && (
                 <motion.div {...fadeScale(0.1)}>
                   <Card>
-                    <h3 className="text-sm font-display font-semibold text-gray-900 mb-4 flex items-center gap-2">
+                    <h3 className="text-sm font-display font-semibold text-white mb-4 flex items-center gap-2">
                       <Clock className="w-4 h-4 text-gray-400" />
                       Run History
                     </h3>
                     <div className="relative pl-6 space-y-4">
                       {/* Vertical timeline line */}
-                      <div className="absolute left-[11px] top-1 bottom-1 w-0.5 bg-gray-200 rounded-full" />
+                      <div className="absolute left-[11px] top-1 bottom-1 w-0.5 bg-white/10 rounded-full" />
 
                       {activePipeline.runs.map((run) => {
                         const isSuccess = run.status === 'completed'
@@ -205,15 +205,15 @@ export default function Pipelines() {
                               isSuccess ? 'bg-emerald-500' : isFailed ? 'bg-red-500' : 'bg-blue-500 animate-pulse'
                             }`} />
                             <div className={`flex-1 p-3 rounded-xl border ${
-                              isSuccess ? 'bg-emerald-50/30 border-emerald-200/40' :
-                              isFailed ? 'bg-red-50/30 border-red-200/40' :
-                              'bg-blue-50/30 border-blue-200/40'
+                              isSuccess ? 'bg-emerald-500/5 border-emerald-500/15' :
+                              isFailed ? 'bg-red-500/5 border-red-500/15' :
+                              'bg-blue-500/5 border-blue-500/15'
                             }`}>
                               <div className="flex items-center gap-2">
                                 {isSuccess ? <CheckCircle className="w-3.5 h-3.5 text-emerald-500" /> :
                                  isFailed ? <XCircle className="w-3.5 h-3.5 text-red-500" /> :
                                  <Play className="w-3.5 h-3.5 text-blue-500 animate-pulse" />}
-                                <span className="text-sm font-medium text-gray-900">Run #{run.id}</span>
+                                <span className="text-sm font-medium text-white">Run #{run.id}</span>
                                 <Badge variant={isSuccess ? 'success' : isFailed ? 'error' : 'info'} className="text-[10px]">
                                   {run.status}
                                 </Badge>
@@ -242,17 +242,17 @@ export default function Pipelines() {
           <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. nightly-retrain" />
           <Input label="Description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional..." />
           <div>
-            <label className="block text-[13px] font-semibold text-gray-700 mb-3">Template</label>
+            <label className="block text-[13px] font-semibold text-gray-300 mb-3">Template</label>
             <div className="space-y-2">
               {Object.entries(templates).map(([key, tpl]) => (
                 <button
                   key={key}
                   onClick={() => setSelectedTemplate(key)}
                   className={`w-full text-left px-5 py-4 rounded-xl border-2 transition-all ${
-                    selectedTemplate === key ? 'border-brand-500 bg-brand-50' : 'border-gray-200 hover:border-gray-300'
+                    selectedTemplate === key ? 'border-brand-500 bg-brand-500/10' : 'border-white/10 hover:border-white/20'
                   }`}
                 >
-                  <h4 className="text-sm font-semibold text-gray-900">{tpl.name}</h4>
+                  <h4 className="text-sm font-semibold text-white">{tpl.name}</h4>
                   <p className="text-xs text-gray-500 mt-0.5">{tpl.description}</p>
                   <div className="flex items-center gap-1 mt-2">
                     {tpl.steps.map((s, i) => (
@@ -275,9 +275,9 @@ export default function Pipelines() {
       {/* Confirm Delete */}
       <Modal open={!!showConfirmDelete} onClose={() => setShowConfirmDelete(null)} title="Delete Pipeline" size="sm">
         <div className="space-y-6 pt-1">
-          <div className="flex items-start gap-3.5 p-4 bg-red-50 rounded-xl border border-red-200/50">
-            <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-            <p className="text-[14px] text-red-700 leading-relaxed">
+          <div className="flex items-start gap-3.5 p-4 bg-red-500/10 rounded-xl border border-red-500/20">
+            <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+            <p className="text-[14px] text-red-300 leading-relaxed">
               This will permanently delete <strong>{showConfirmDelete?.name}</strong> and all its run history.
             </p>
           </div>

@@ -3566,6 +3566,14 @@ def api_heartbeat():
     except Exception:
         pass
 
+    # Update SwarmAllocator with worker telemetry
+    try:
+        _alloc = app.config.get('SWARM_ALLOCATOR')
+        if _alloc and d.get('worker_id'):
+            _alloc.update_worker(d['worker_id'], d)
+    except Exception as _alloc_err:
+        print(f"[ALLOC] update_worker error: {_alloc_err}", flush=True)
+
     # Return peers from any active mission
     peers = CURRENT_MISSION.get("initial_peers", [])
     active_jid = get_any_active_job_id()
@@ -3576,6 +3584,17 @@ def api_heartbeat():
     resp = {"status": "ack", "peers": peers}
     if d.get('worker_id') and WORKER_AUTH_ENABLED:
         resp["auth_token"] = generate_worker_token(d['worker_id'])
+
+    # Inject SwarmAllocator role assignment into heartbeat response
+    try:
+        _alloc = app.config.get('SWARM_ALLOCATOR')
+        if _alloc and d.get('worker_id'):
+            role_assignment = _alloc.get_role_assignment(d['worker_id'])
+            if role_assignment:
+                resp["role_assignment"] = role_assignment
+    except Exception:
+        pass
+
     return jsonify(resp)
 
 @app.route('/api/job/config/<worker_id>')
@@ -3851,17 +3870,27 @@ def api_signup():
     
     pw_hash = generate_password_hash(password)
     res_wid = DB.register_user(email, pw_hash, wallet_id, time.time(), verification_code)
-    
+
     if res_wid:
+        # Apply referral code if provided
+        referral_code = request.form.get('referral_code', '').strip()
+        if referral_code:
+            try:
+                referrer = DB.apply_referral_code(wallet_id, referral_code)
+                if referrer:
+                    log_master(f"Referral applied: {referral_code} → {wallet_id} (referrer: {referrer})")
+            except Exception as e:
+                log_master(f"Referral apply error: {e}", type="WARN")
+
         # Send verification code via email
         try:
             send_verification_code_email(email, verification_code)
             log_master(f"📧 Verification code sent to {email}")
         except Exception as e:
             log_master(f"⚠️ Failed to send verification email: {e}", type="ERROR")
-        
+
         return jsonify({
-            "status": "ok", 
+            "status": "ok",
             "message": "Account created! Check your email for the verification code.",
             "email": email,
             "show_verification": True
@@ -4923,6 +4952,15 @@ def restore_client_jobs():
                 job_dict['status'] = 'QUEUED'
                 DB.update_job_status(job_id, 'QUEUED')
             CLIENT_JOBS[job_id] = job_dict
+
+            # Re-schedule QUEUED jobs so workers can pick them up
+            if job_dict.get('status') == 'QUEUED' and job_dict.get('spec'):
+                try:
+                    SCHEDULER.schedule_job(job_dict['spec'])
+                    log_master(f"♻️ Re-scheduled job {job_id}")
+                except Exception as e2:
+                    log_master(f"⚠️ Failed to re-schedule {job_id}: {e2}")
+
         if jobs:
             log_master(f"♻️ Restored {len(jobs)} client jobs from database")
     except Exception as e:
@@ -5145,6 +5183,13 @@ def deduct_credits(wallet_id, amount, job_id, description="Training"):
             ), (wallet_id, -amount, time.time(), f"{description} (job: {job_id})"))
         
         log_master(f"💳 Deducted ${amount:.2f} from {wallet_id[:8]} for {description}. Balance: ${new_balance:.2f}")
+
+        # Process referral earnings (5% to referrer, non-blocking)
+        try:
+            DB.process_referral_earnings(wallet_id, amount)
+        except Exception:
+            pass
+
         return True
     except Exception as e:
         log_master(f"💳 DEDUCT ERROR: {e}", type="ERROR")
@@ -8026,6 +8071,18 @@ def api_v1_jobs():
         if pay_amount > 0:
             CLIENT_JOBS[job_id]['logs'].append(f"[{time.strftime('%H:%M:%S')}] Credits deducted: ${pay_amount:.2f}")
 
+        # ---- DEPLOY TO SCHEDULER (required for worker assignment) ----
+        mission = _new_mission(job_id)
+        mission["spec"] = spec
+        with ACTIVE_MISSIONS_LOCK:
+            ACTIVE_MISSIONS[job_id] = mission
+        CURRENT_MISSION["job_id"] = job_id
+        CURRENT_MISSION["status"] = "ACTIVE"
+        CURRENT_MISSION["spec"] = spec
+        SCHEDULER.schedule_job(spec)
+        CLIENT_JOBS[job_id]['status'] = 'ACTIVE'
+        CLIENT_JOBS[job_id]['logs'].append(f"[{time.strftime('%H:%M:%S')}] Job deployed to swarm")
+
         log_master(f"🚀 API Job: {job_id} by {wallet_id[:8]} (${pay_amount:.2f} deducted)")
 
         return jsonify({
@@ -10082,6 +10139,31 @@ if __name__ == "__main__":
         return jsonify(DIPACO_ENGINE.get_stats())
 
     print("[BOOT] Elysium Protocol v2 endpoints registered.")
+
+    # ─── SwarmAllocator: Intelligent Dynamic Worker Role Allocation ───
+    SWARM_ALLOCATOR = None
+    try:
+        from services.swarm_allocator import SwarmAllocator, AllocatorConfig
+        from routes.allocation import init_allocation_routes
+
+        DB.init_swarm_allocator()
+
+        SWARM_ALLOCATOR = SwarmAllocator(
+            scheduler=SCHEDULER,
+            inference_mesh=INFERENCE_MESH,
+            gravity_engine=GRAVITY_ENGINE,
+            geo_router=GEO_ROUTER,
+            db=DB,
+            config=AllocatorConfig(),
+            log_fn=log_master,
+        )
+        SWARM_ALLOCATOR.start()
+        app.config['SWARM_ALLOCATOR'] = SWARM_ALLOCATOR
+
+        init_allocation_routes(app, SWARM_ALLOCATOR, log_fn=log_master)
+        print("[BOOT] SwarmAllocator initialized (7 roles, 10s cycle, demand-driven).")
+    except Exception as e:
+        print(f"[BOOT] SwarmAllocator skipped: {e}")
 
     # Register export routes
     if HAS_EXPORT:

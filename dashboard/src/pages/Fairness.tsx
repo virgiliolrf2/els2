@@ -120,14 +120,14 @@ export default function Fairness() {
                   onClick={() => setSelectedReportId(report.id)}
                   className={`group flex items-center gap-3 px-5 py-3 rounded-xl text-sm font-medium transition-all whitespace-nowrap ${
                     isActive
-                      ? 'bg-white shadow-md border border-gray-200 text-gray-900'
-                      : 'bg-gray-50 border border-gray-100 text-gray-500 hover:bg-gray-100 hover:text-gray-700'
+                      ? 'bg-surface-2 shadow-md border border-white/10 text-white'
+                      : 'bg-white/[0.03] border border-white/[0.06] text-gray-500 hover:bg-white/10 hover:text-gray-300'
                   }`}
                 >
                   <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
                     passes
-                      ? isActive ? 'bg-emerald-100' : 'bg-emerald-50'
-                      : isActive ? 'bg-red-100' : 'bg-red-50'
+                      ? isActive ? 'bg-emerald-500/20' : 'bg-emerald-500/10'
+                      : isActive ? 'bg-red-500/20' : 'bg-red-500/10'
                   }`}>
                     {passes ? (
                       <ShieldCheck className={`w-4 h-4 ${isActive ? 'text-emerald-600' : 'text-emerald-400'}`} />
@@ -150,7 +150,7 @@ export default function Fairness() {
             <div className="space-y-6">
               {/* §0 — Compliance Verdict Hero */}
               <motion.div {...slideIn(0.03)}>
-                <div className="relative overflow-hidden rounded-2xl border border-gray-200/50">
+                <div className="relative overflow-hidden rounded-2xl border border-white/10">
                   <div className={`absolute inset-0 ${
                     overallPass
                       ? 'bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900'
@@ -207,9 +207,9 @@ export default function Fairness() {
               {/* §1 — Pass / Fail Scorecard */}
               <motion.div {...slideIn(0.06)}>
                 <Card className="!p-0 overflow-hidden">
-                  <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100 bg-gray-50/40">
+                  <div className="flex items-center gap-3 px-6 py-4 border-b border-white/[0.06] bg-white/[0.03]">
                     <div className="flex items-center justify-center w-6 h-6 rounded-md bg-gray-900 text-white text-[10px] font-bold font-mono">§1</div>
-                    <h3 className="text-sm font-display font-semibold text-gray-900">Compliance Criteria</h3>
+                    <h3 className="text-sm font-display font-semibold text-white">Compliance Criteria</h3>
                     <ClipboardList className="w-4 h-4 text-gray-400" />
                   </div>
                   <div className="p-6">
@@ -243,9 +243,9 @@ export default function Fairness() {
               {/* §2 — Bias Metrics with Zone Bars */}
               <motion.div {...slideIn(0.09)}>
                 <Card className="!p-0 overflow-hidden">
-                  <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100 bg-gray-50/40">
+                  <div className="flex items-center gap-3 px-6 py-4 border-b border-white/[0.06] bg-white/[0.03]">
                     <div className="flex items-center justify-center w-6 h-6 rounded-md bg-gray-900 text-white text-[10px] font-bold font-mono">§2</div>
-                    <h3 className="text-sm font-display font-semibold text-gray-900">Bias Metrics</h3>
+                    <h3 className="text-sm font-display font-semibold text-white">Bias Metrics</h3>
                     <BarChart3 className="w-4 h-4 text-gray-400" />
                   </div>
                   <div className="p-6 space-y-4">
@@ -262,14 +262,14 @@ export default function Fairness() {
                       const isWarning = !isGood && (key === 'disparate_impact' ? val >= 0.6 : absVal < 0.2)
                       const barColor = isGood ? 'bg-emerald-500' : isWarning ? 'bg-amber-500' : 'bg-red-500'
                       const statusLabel = isGood ? 'PASS' : isWarning ? 'WARN' : 'FAIL'
-                      const statusColor = isGood ? 'text-emerald-600 bg-emerald-50 border-emerald-200/50'
-                        : isWarning ? 'text-amber-600 bg-amber-50 border-amber-200/50'
-                        : 'text-red-600 bg-red-50 border-red-200/50'
+                      const statusColor = isGood ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                        : isWarning ? 'text-amber-400 bg-amber-500/10 border-amber-500/20'
+                        : 'text-red-400 bg-red-500/10 border-red-500/20'
 
                       return (
                         <div key={key} className="group">
                           <div className="flex items-center justify-between mb-1.5">
-                            <span className="text-xs font-medium text-gray-700">{label}</span>
+                            <span className="text-xs font-medium text-gray-300">{label}</span>
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-mono text-gray-500">{val.toFixed(4)}</span>
                               <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${statusColor}`}>
@@ -278,7 +278,7 @@ export default function Fairness() {
                             </div>
                           </div>
                           {/* Zone bar with thresholds */}
-                          <div className="relative h-3 bg-gray-100 rounded-full overflow-hidden">
+                          <div className="relative h-3 bg-white/[0.06] rounded-full overflow-hidden">
                             <div
                               className={`h-full rounded-full transition-all duration-700 ${barColor}`}
                               style={{ width: `${pct}%` }}
@@ -295,15 +295,15 @@ export default function Fairness() {
               {d.group_accuracies && (
                 <motion.div {...slideIn(0.12)}>
                   <Card className="!p-0 overflow-hidden">
-                    <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100 bg-gray-50/40">
+                    <div className="flex items-center gap-3 px-6 py-4 border-b border-white/[0.06] bg-white/[0.03]">
                       <div className="flex items-center justify-center w-6 h-6 rounded-md bg-gray-900 text-white text-[10px] font-bold font-mono">§3</div>
-                      <h3 className="text-sm font-display font-semibold text-gray-900">Group Comparison</h3>
+                      <h3 className="text-sm font-display font-semibold text-white">Group Comparison</h3>
                       <Users className="w-4 h-4 text-gray-400" />
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm">
                         <thead>
-                          <tr className="border-b border-gray-200 bg-gray-50/60">
+                          <tr className="border-b border-white/10 bg-white/[0.03]">
                             <th className="py-3 px-6 text-left text-[10px] font-bold text-gray-400 uppercase tracking-wider">Metric</th>
                             <th className="py-3 px-6 text-right">
                               <span className="text-[10px] font-bold uppercase tracking-wider text-blue-500">Unprotected</span>
@@ -314,7 +314,7 @@ export default function Fairness() {
                             <th className="py-3 px-6 text-right text-[10px] font-bold text-gray-400 uppercase tracking-wider">Gap</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-gray-100">
+                        <tbody className="divide-y divide-white/[0.06]">
                           {[
                             { label: 'Accuracy', data: d.group_accuracies },
                             { label: 'Positive Rate', data: d.group_positive_rates },
@@ -323,12 +323,12 @@ export default function Fairness() {
                           ].map(({ label, data }) => {
                             if (!data) return null
                             const gap = Math.abs(data.unprotected - data.protected)
-                            const gapSeverity = gap < 0.05 ? 'text-emerald-600' : gap < 0.1 ? 'text-amber-600' : 'text-red-600'
+                            const gapSeverity = gap < 0.05 ? 'text-emerald-400' : gap < 0.1 ? 'text-amber-400' : 'text-red-400'
                             return (
-                              <tr key={label} className="hover:bg-gray-50/70">
-                                <td className="py-3 px-6 font-medium text-gray-700">{label}</td>
-                                <td className="py-3 px-6 text-right font-mono text-blue-700">{(data.unprotected * 100).toFixed(1)}%</td>
-                                <td className="py-3 px-6 text-right font-mono text-violet-700">{(data.protected * 100).toFixed(1)}%</td>
+                              <tr key={label} className="hover:bg-white/[0.06]">
+                                <td className="py-3 px-6 font-medium text-gray-300">{label}</td>
+                                <td className="py-3 px-6 text-right font-mono text-blue-400">{(data.unprotected * 100).toFixed(1)}%</td>
+                                <td className="py-3 px-6 text-right font-mono text-violet-400">{(data.protected * 100).toFixed(1)}%</td>
                                 <td className={`py-3 px-6 text-right font-mono font-bold ${gapSeverity}`}>
                                   {(gap * 100).toFixed(1)}pp
                                 </td>
@@ -346,9 +346,9 @@ export default function Fairness() {
               {Object.keys(activeReport.feature_importance || {}).length > 0 && (
                 <motion.div {...slideIn(0.15)}>
                   <Card className="!p-0 overflow-hidden">
-                    <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100 bg-gray-50/40">
+                    <div className="flex items-center gap-3 px-6 py-4 border-b border-white/[0.06] bg-white/[0.03]">
                       <div className="flex items-center justify-center w-6 h-6 rounded-md bg-gray-900 text-white text-[10px] font-bold font-mono">§4</div>
-                      <h3 className="text-sm font-display font-semibold text-gray-900">Feature Importance</h3>
+                      <h3 className="text-sm font-display font-semibold text-white">Feature Importance</h3>
                       <Fingerprint className="w-4 h-4 text-gray-400" />
                     </div>
                     <div className="p-6 space-y-3">
@@ -357,8 +357,8 @@ export default function Fairness() {
                         .map(([feat, score], idx) => (
                           <div key={feat} className="flex items-center gap-4">
                             <span className="text-[10px] font-mono text-gray-300 w-5">{String(idx + 1).padStart(2, '0')}</span>
-                            <span className="text-sm text-gray-700 w-32 truncate font-medium">{feat}</span>
-                            <div className="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                            <span className="text-sm text-gray-300 w-32 truncate font-medium">{feat}</span>
+                            <div className="flex-1 h-2.5 bg-white/[0.06] rounded-full overflow-hidden">
                               <div
                                 className="h-full bg-brand-gradient rounded-full transition-all duration-500"
                                 style={{ width: `${Math.round(score * 100)}%` }}
@@ -376,9 +376,9 @@ export default function Fairness() {
 
               {/* Report Footer — Official Document Seal */}
               <motion.div {...slideIn(0.18)}>
-                <div className="relative overflow-hidden rounded-xl border border-gray-200/60">
-                  <div className="absolute inset-0 bg-gradient-to-r from-gray-50 via-white to-gray-50" />
-                  <div className="absolute right-6 top-1/2 -translate-y-1/2 w-20 h-20 rounded-full border-2 border-dashed border-gray-200 flex items-center justify-center opacity-20">
+                <div className="relative overflow-hidden rounded-xl border border-white/10">
+                  <div className="absolute inset-0 bg-gradient-to-r from-white/[0.03] via-white/5 to-white/[0.03]" />
+                  <div className="absolute right-6 top-1/2 -translate-y-1/2 w-20 h-20 rounded-full border-2 border-dashed border-white/10 flex items-center justify-center opacity-20">
                     <Scale className="w-8 h-8 text-gray-400" />
                   </div>
                   <div className="relative flex items-center justify-between px-5 py-4">
@@ -417,7 +417,7 @@ export default function Fairness() {
       <Modal open={showCreate} onClose={() => setShowCreate(false)} title="New Fairness Report" size="sm">
         <div className="space-y-5 pt-1">
           <div>
-            <label className="block text-[13px] font-semibold text-gray-700 mb-2">Select Model</label>
+            <label className="block text-[13px] font-semibold text-gray-300 mb-2">Select Model</label>
             {registryModels.length === 0 ? (
               <p className="text-sm text-gray-400">No models in registry. Register a model first.</p>
             ) : (
@@ -428,11 +428,11 @@ export default function Fairness() {
                     onClick={() => setSelectedModel(model.id)}
                     className={`w-full text-left px-4 py-3 rounded-xl border-2 transition-all ${
                       selectedModel === model.id
-                        ? 'border-brand-500 bg-brand-50'
-                        : 'border-gray-200 hover:border-gray-300'
+                        ? 'border-brand-500 bg-brand-500/10'
+                        : 'border-white/10 hover:border-white/20'
                     }`}
                   >
-                    <span className="text-sm font-medium text-gray-900">{model.name}</span>
+                    <span className="text-sm font-medium text-white">{model.name}</span>
                     <span className="text-xs text-gray-400 ml-2">v{model.version} &middot; {model.stage}</span>
                   </button>
                 ))}
@@ -450,25 +450,25 @@ export default function Fairness() {
         {modelCard && (
           <div className="space-y-6">
             <div className="grid grid-cols-2 gap-4">
-              <div className="bg-gray-50 rounded-xl p-4 border border-gray-100">
+              <div className="bg-white/[0.03] rounded-xl p-4 border border-white/[0.06]">
                 <p className="text-[10px] text-gray-400 uppercase font-bold tracking-wider mb-1">Model</p>
-                <p className="text-sm font-display font-semibold text-gray-900">{modelCard.model_name}</p>
+                <p className="text-sm font-display font-semibold text-white">{modelCard.model_name}</p>
               </div>
-              <div className="bg-gray-50 rounded-xl p-4 border border-gray-100">
+              <div className="bg-white/[0.03] rounded-xl p-4 border border-white/[0.06]">
                 <p className="text-[10px] text-gray-400 uppercase font-bold tracking-wider mb-1">Version</p>
-                <p className="text-sm font-mono font-bold text-gray-900">v{modelCard.version}</p>
+                <p className="text-sm font-mono font-bold text-white">v{modelCard.version}</p>
               </div>
             </div>
-            {modelCard.description && <p className="text-sm text-gray-600 leading-relaxed">{modelCard.description}</p>}
+            {modelCard.description && <p className="text-sm text-gray-400 leading-relaxed">{modelCard.description}</p>}
             {modelCard.ethical_considerations && modelCard.ethical_considerations.length > 0 && (
               <div>
-                <h4 className="text-sm font-display font-semibold text-gray-700 mb-2 flex items-center gap-2">
+                <h4 className="text-sm font-display font-semibold text-gray-300 mb-2 flex items-center gap-2">
                   <Scale className="w-3.5 h-3.5 text-gray-400" />
                   Ethical Considerations
                 </h4>
                 <ul className="space-y-1.5">
                   {modelCard.ethical_considerations.map((note: string, i: number) => (
-                    <li key={i} className="text-sm text-gray-600 flex items-start gap-2">
+                    <li key={i} className="text-sm text-gray-400 flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-amber-400 mt-1.5 shrink-0" />
                       {note}
                     </li>
@@ -478,13 +478,13 @@ export default function Fairness() {
             )}
             {modelCard.limitations && modelCard.limitations.length > 0 && (
               <div>
-                <h4 className="text-sm font-display font-semibold text-gray-700 mb-2 flex items-center gap-2">
+                <h4 className="text-sm font-display font-semibold text-gray-300 mb-2 flex items-center gap-2">
                   <ShieldX className="w-3.5 h-3.5 text-gray-400" />
                   Limitations
                 </h4>
                 <ul className="space-y-1.5">
                   {modelCard.limitations.map((lim: string, i: number) => (
-                    <li key={i} className="text-sm text-gray-600 flex items-start gap-2">
+                    <li key={i} className="text-sm text-gray-400 flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-red-400 mt-1.5 shrink-0" />
                       {lim}
                     </li>

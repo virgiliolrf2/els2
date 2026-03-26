@@ -15,7 +15,7 @@ export default function Slider({ label, value, onChange, min, max, step = 1, hin
     <div className="space-y-2">
       {label && (
         <div className="flex items-center justify-between">
-          <label className="text-sm font-medium text-gray-700">{label}</label>
+          <label className="text-sm font-medium text-gray-300">{label}</label>
           <span className="text-sm font-mono text-brand-500 bg-brand-50 px-2 py-0.5 rounded-lg border border-brand-200/30">
             {value}
           </span>

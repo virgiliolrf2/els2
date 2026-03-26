@@ -15,9 +15,9 @@ import { useTranslation } from '@/i18n/translations'
 import { useOAuthPopup } from '@/hooks/useOAuthPopup'
 
 const PROVIDER_STYLE: Record<string, { iconKey: string; border: string; bg: string; dot: string }> = {
-  huggingface: { iconKey: 'huggingface', border: 'border-amber-200', bg: 'bg-amber-50/60', dot: 'bg-amber-400' },
-  s3:          { iconKey: 's3',          border: 'border-orange-200', bg: 'bg-orange-50/60', dot: 'bg-orange-400' },
-  gcs:         { iconKey: 'gcs',         border: 'border-blue-200',   bg: 'bg-blue-50/60',   dot: 'bg-blue-400' },
+  huggingface: { iconKey: 'huggingface', border: 'border-amber-500/30', bg: 'bg-amber-500/10', dot: 'bg-amber-400' },
+  s3:          { iconKey: 's3',          border: 'border-orange-500/30', bg: 'bg-orange-500/10', dot: 'bg-orange-400' },
+  gcs:         { iconKey: 'gcs',         border: 'border-blue-500/30',   bg: 'bg-blue-500/10',   dot: 'bg-blue-400' },
 }
 
 const AWS_REGIONS = [

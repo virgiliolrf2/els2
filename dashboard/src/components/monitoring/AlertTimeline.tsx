@@ -39,7 +39,7 @@ export default function AlertTimeline({ alerts, onDismiss, onDismissAll }: Alert
           <div className="flex-1 min-w-0 pb-4">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs font-medium text-gray-900 truncate">{alert.message}</p>
+                <p className="text-xs font-medium text-white truncate">{alert.message}</p>
                 <p className="text-[10px] text-gray-400 mt-0.5">
                   {new Date((alert.created_at || 0) * 1000).toLocaleTimeString()}
                   {' '}&middot;{' '}{alert.alert_type}

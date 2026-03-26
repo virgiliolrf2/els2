@@ -204,7 +204,7 @@ export default function Monitoring() {
                       <div className="flex items-center justify-between mb-4">
                         <div className="flex items-center gap-3">
                           <div className={`w-2.5 h-2.5 rounded-full ${m.status === 'active' ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`} />
-                          <h4 className="text-sm font-display font-semibold text-gray-900">{m.model_name}</h4>
+                          <h4 className="text-sm font-display font-semibold text-white">{m.model_name}</h4>
                           <Badge variant={m.status === 'active' ? 'success' : 'default'}>{m.status}</Badge>
                         </div>
                         <Button
@@ -240,11 +240,11 @@ export default function Monitoring() {
             {/* Right — Alert Timeline */}
             <motion.div {...slideIn(0.1)} className="lg:w-80 shrink-0">
               <Card className="!p-5 sticky top-6">
-                <h3 className="text-sm font-display font-semibold text-gray-900 mb-4 flex items-center gap-2">
+                <h3 className="text-sm font-display font-semibold text-white mb-4 flex items-center gap-2">
                   <Bell className="w-4 h-4 text-amber-500" />
                   Alert Timeline
                   {unacked.length > 0 && (
-                    <span className="ml-auto text-xs font-mono bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">
+                    <span className="ml-auto text-xs font-mono bg-amber-500/15 text-amber-300 px-2 py-0.5 rounded-full">
                       {unacked.length}
                     </span>
                   )}
@@ -264,7 +264,7 @@ export default function Monitoring() {
       <Modal open={showCreate} onClose={() => setShowCreate(false)} title="New Monitor" size="sm">
         <div className="space-y-5 pt-1">
           <div>
-            <label className="block text-[13px] font-semibold text-gray-700 mb-2">Select Model</label>
+            <label className="block text-[13px] font-semibold text-gray-300 mb-2">Select Model</label>
             {registryModels.length === 0 ? (
               <p className="text-sm text-gray-400">No models in registry. Register a model first.</p>
             ) : (
@@ -274,10 +274,10 @@ export default function Monitoring() {
                     key={model.id}
                     onClick={() => setSelectedModel(model.id)}
                     className={`w-full text-left px-4 py-3 rounded-xl border-2 transition-all ${
-                      selectedModel === model.id ? 'border-brand-500 bg-brand-50' : 'border-gray-200 hover:border-gray-300'
+                      selectedModel === model.id ? 'border-brand-500 bg-brand-500/10' : 'border-white/10 hover:border-white/20'
                     }`}
                   >
-                    <span className="text-sm font-medium text-gray-900">{model.name}</span>
+                    <span className="text-sm font-medium text-white">{model.name}</span>
                     <span className="text-xs text-gray-400 ml-2">v{model.version} &middot; {model.stage}</span>
                   </button>
                 ))}

@@ -118,7 +118,7 @@ export default function Tuning() {
                 className={`px-4 py-2 rounded-xl text-sm font-medium transition-all whitespace-nowrap ${
                   (activeJobId === job.id)
                     ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-lg shadow-amber-500/20'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200 border border-transparent'
+                    : 'bg-white/[0.06] text-gray-400 hover:bg-white/10 border border-transparent'
                 }`}
               >
                 {job.name}
@@ -136,7 +136,7 @@ export default function Tuning() {
                 <motion.div {...fadeScale(0.03)}>
                   <div className="flex items-stretch gap-4">
                     {/* Best Trial Card */}
-                    <div className="flex-1 relative overflow-hidden rounded-2xl border border-amber-200/50 bg-gradient-to-r from-amber-50 via-amber-100/30 to-amber-50">
+                    <div className="flex-1 relative overflow-hidden rounded-2xl border border-amber-500/20 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-amber-500/10">
                       <div className="absolute top-0 right-0 w-32 h-32 bg-amber-300/10 rounded-full blur-[50px]" />
                       <div className="relative p-5 flex items-center gap-4">
                         <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
@@ -144,15 +144,15 @@ export default function Tuning() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 mb-1">
-                            <span className="text-sm font-display font-bold text-amber-800">Best Trial #{bestTrial.trial_number}</span>
+                            <span className="text-sm font-display font-bold text-amber-200">Best Trial #{bestTrial.trial_number}</span>
                             <Badge variant="warning">winner</Badge>
                           </div>
                           <div className="flex items-center gap-4 flex-wrap">
-                            <span className="text-sm text-amber-700">
+                            <span className="text-sm text-amber-300">
                               Loss: <span className="font-mono font-bold">{bestTrial.metrics?.loss != null ? Number(bestTrial.metrics.loss).toFixed(4) : '--'}</span>
                             </span>
                             {Object.entries(bestTrial.params || {}).slice(0, 3).map(([k, v]) => (
-                              <span key={k} className="text-xs text-amber-600 bg-amber-100/60 px-2 py-0.5 rounded-lg">
+                              <span key={k} className="text-xs text-amber-400 bg-amber-500/15 px-2 py-0.5 rounded-lg">
                                 {k}: <span className="font-mono font-semibold">{String(v)}</span>
                               </span>
                             ))}
@@ -162,7 +162,7 @@ export default function Tuning() {
                     </div>
 
                     {/* Progress Ring Card */}
-                    <div className="w-40 shrink-0 rounded-2xl border border-gray-200 bg-white flex flex-col items-center justify-center p-4">
+                    <div className="w-40 shrink-0 rounded-2xl border border-white/10 bg-surface-2 flex flex-col items-center justify-center p-4">
                       <div className="relative w-20 h-20">
                         <svg className="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
                           <circle cx="40" cy="40" r="34" fill="none" stroke="#f3f4f6" strokeWidth="6" />
@@ -183,7 +183,7 @@ export default function Tuning() {
                           </defs>
                         </svg>
                         <div className="absolute inset-0 flex items-center justify-center">
-                          <span className="text-lg font-display font-bold text-gray-900">{progressPct}%</span>
+                          <span className="text-lg font-display font-bold text-white">{progressPct}%</span>
                         </div>
                       </div>
                       <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mt-2">
@@ -203,7 +203,7 @@ export default function Tuning() {
                       <div className="px-6 pt-5 pb-2 flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <Target className="w-4 h-4 text-gray-400" />
-                          <h3 className="text-sm font-display font-semibold text-gray-900">Search Space</h3>
+                          <h3 className="text-sm font-display font-semibold text-white">Search Space</h3>
                         </div>
                         <div className="flex items-center gap-4 text-xs text-gray-500">
                           <span className="flex items-center gap-1.5">
@@ -254,7 +254,7 @@ export default function Tuning() {
                   <motion.div {...fadeScale(0.09)} className="lg:w-80 shrink-0">
                     <div className="flex items-center gap-2 mb-3">
                       <Zap className="w-4 h-4 text-gray-400" />
-                      <h3 className="text-sm font-display font-semibold text-gray-900">All Trials</h3>
+                      <h3 className="text-sm font-display font-semibold text-white">All Trials</h3>
                       <span className="text-xs text-gray-400 ml-auto font-mono">{detailJob.trials.length}</span>
                     </div>
                     <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1 scrollbar-thin">
@@ -275,9 +275,9 @@ export default function Tuning() {
                                 {isBest && <Trophy className="w-3.5 h-3.5 text-amber-500" />}
                               </div>
                               <span className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                                isCompleted ? 'bg-emerald-50 text-emerald-600' :
-                                isFailed ? 'bg-red-50 text-red-600' :
-                                'bg-blue-50 text-blue-600'
+                                isCompleted ? 'bg-emerald-500/10 text-emerald-400' :
+                                isFailed ? 'bg-red-500/10 text-red-400' :
+                                'bg-blue-500/10 text-blue-400'
                               }`}>
                                 {isCompleted ? <CheckCircle className="w-3 h-3" /> :
                                  isFailed ? <XCircle className="w-3 h-3" /> :
@@ -287,20 +287,20 @@ export default function Tuning() {
                             </div>
                             <div className="flex items-baseline justify-between mb-2">
                               <span className="text-xs text-gray-500">Loss</span>
-                              <span className={`font-mono text-sm font-bold ${isBest ? 'text-amber-600' : 'text-gray-900'}`}>
+                              <span className={`font-mono text-sm font-bold ${isBest ? 'text-amber-400' : 'text-white'}`}>
                                 {trial.metrics?.loss != null ? Number(trial.metrics.loss).toFixed(4) : '--'}
                               </span>
                             </div>
                             {trial.duration && (
                               <div className="flex items-baseline justify-between mb-2">
                                 <span className="text-xs text-gray-500">Duration</span>
-                                <span className="font-mono text-xs text-gray-600">{Number(trial.duration).toFixed(1)}s</span>
+                                <span className="font-mono text-xs text-gray-400">{Number(trial.duration).toFixed(1)}s</span>
                               </div>
                             )}
                             {Object.keys(trial.params || {}).length > 0 && (
                               <div className="flex flex-wrap gap-1 mt-1">
                                 {Object.entries(trial.params || {}).map(([k, v]) => (
-                                  <span key={k} className="text-[10px] font-mono bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">
+                                  <span key={k} className="text-[10px] font-mono bg-white/[0.06] text-gray-400 px-1.5 py-0.5 rounded">
                                     {k}={String(v)}
                                   </span>
                                 ))}
@@ -325,14 +325,14 @@ export default function Tuning() {
           <Input label="Base Model" value={baseModel} onChange={(e) => setBaseModel(e.target.value)} placeholder="e.g. meta-llama/Llama-3.2-1B" />
           <Input label="Dataset" value={dataset} onChange={(e) => setDataset(e.target.value)} placeholder="Dataset name or path" />
           <div>
-            <label className="block text-[13px] font-semibold text-gray-700 mb-2">Strategy</label>
+            <label className="block text-[13px] font-semibold text-gray-300 mb-2">Strategy</label>
             <div className="grid grid-cols-3 gap-2">
               {(['bayesian', 'random', 'grid'] as const).map((s) => (
                 <button
                   key={s}
                   onClick={() => setStrategy(s)}
                   className={`py-3 rounded-xl border-2 text-sm font-semibold transition-all ${
-                    strategy === s ? 'border-amber-500 bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-lg shadow-amber-500/20' : 'border-gray-200 text-gray-600 hover:border-gray-300'
+                    strategy === s ? 'border-amber-500 bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-lg shadow-amber-500/20' : 'border-white/10 text-gray-400 hover:border-white/20'
                   }`}
                 >
                   {STRATEGY_LABELS[s]}

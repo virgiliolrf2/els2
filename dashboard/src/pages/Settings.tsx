@@ -16,6 +16,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import { SkeletonList } from '@/components/ui/Skeleton'
 import Badge from '@/components/ui/Badge'
 import { useApiKeys, useCreateApiKey, useDeleteApiKey } from '@/api/keys'
+import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { useToast } from '@/hooks/useToast'
 import { fadeUp } from '@/utils/animations'
@@ -84,6 +85,7 @@ export default function Settings() {
 
   /* ── Wallet ── */
   const [walletAddress, setWalletAddress] = useState('')
+  const [savingAddress, setSavingAddress] = useState(false)
   const balance = user?.balance ?? 0
 
   /* ── Provider settings ── */
@@ -99,6 +101,10 @@ export default function Settings() {
     setMaxGpuPercent(ps.maxGpuPercent)
     setIdleThreshold(ps.idleThreshold)
     setNotifications(loadNotificationPrefs())
+    // Load payout address from backend
+    api.get('/client/billing/payout-address').then(r => {
+      if (r.data?.address) setWalletAddress(r.data.address)
+    }).catch(() => {})
   }, [])
 
   /* ── Handlers ── */
@@ -171,7 +177,7 @@ export default function Settings() {
           {/* Create Key */}
           <motion.div {...fadeUp(0)}>
             <Card>
-              <h2 className="text-lg font-display font-semibold text-gray-900 mb-1">Create New API Key</h2>
+              <h2 className="text-lg font-display font-semibold text-white mb-1">Create New API Key</h2>
               <p className="text-sm text-gray-500 mb-4">
                 API keys authenticate requests to the Elysium API. Keep them secret.
               </p>
@@ -200,16 +206,16 @@ export default function Settings() {
                 <motion.div
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: 'auto' }}
-                  className="mt-4 p-4 bg-emerald-50 border border-emerald-200/50 rounded-xl"
+                  className="mt-4 p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl"
                 >
                   <div className="flex items-start gap-3">
-                    <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                    <CheckCircle className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-emerald-700 mb-1">
+                      <p className="text-sm font-medium text-emerald-300 mb-1">
                         Key created! Copy it now — it won't be shown again.
                       </p>
                       <div className="flex items-center gap-2">
-                        <code className="text-sm font-mono text-emerald-800 bg-emerald-100 px-3 py-1.5 rounded-lg break-all select-all flex-1">
+                        <code className="text-sm font-mono text-emerald-200 bg-emerald-500/15 px-3 py-1.5 rounded-lg break-all select-all flex-1">
                           {newKeyValue}
                         </code>
                         <Button
@@ -231,7 +237,7 @@ export default function Settings() {
           {/* Existing Keys */}
           <motion.div {...fadeUp(0.08)}>
             <Card>
-              <h2 className="text-lg font-display font-semibold text-gray-900 mb-4">Your API Keys</h2>
+              <h2 className="text-lg font-display font-semibold text-white mb-4">Your API Keys</h2>
               {loadingKeys ? (
                 <SkeletonList rows={3} />
               ) : !apiKeys || apiKeys.length === 0 ? (
@@ -240,16 +246,16 @@ export default function Settings() {
                   <p className="text-sm text-gray-500">No API keys yet. Create one above to get started.</p>
                 </div>
               ) : (
-                <div className="divide-y divide-gray-100">
+                <div className="divide-y divide-white/[0.06]">
                   {apiKeys.map((key) => (
                     <div key={key.id} className="flex items-center justify-between py-3.5 first:pt-0 last:pb-0">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-gray-100 flex items-center justify-center shrink-0">
+                        <div className="w-9 h-9 rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0">
                           <Key className="w-4 h-4 text-gray-500" />
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium text-gray-900">{key.name}</span>
+                            <span className="text-sm font-medium text-white">{key.name}</span>
                             <Badge variant="default">{key.key_prefix}...</Badge>
                           </div>
                           <p className="text-xs text-gray-400 mt-0.5">
@@ -263,7 +269,7 @@ export default function Settings() {
                         variant="ghost"
                         onClick={() => setDeleteTarget(key.id)}
                         icon={<Trash2 className="w-4 h-4" />}
-                        className="text-gray-400 hover:!text-red-500 hover:!bg-red-50"
+                        className="text-gray-400 hover:!text-red-500 hover:!bg-red-500/10"
                       >
                         Delete
                       </Button>
@@ -281,15 +287,15 @@ export default function Settings() {
         <div className="space-y-6">
           <motion.div {...fadeUp(0)}>
             <Card>
-              <h2 className="text-lg font-display font-semibold text-gray-900 mb-4">Wallet Overview</h2>
+              <h2 className="text-lg font-display font-semibold text-white mb-4">Wallet Overview</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
                 <div className="bg-brand-gradient-subtle rounded-xl p-5">
                   <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-[0.12em] mb-1">Balance</p>
-                  <p className="text-3xl font-bold text-gray-900 font-mono tracking-tight">
+                  <p className="text-3xl font-bold text-white font-mono tracking-tight">
                     ${balance.toFixed(4)}
                   </p>
                 </div>
-                <div className="bg-gray-50 rounded-xl p-5 border border-gray-100">
+                <div className="bg-white/[0.03] rounded-xl p-5 border border-white/[0.06]">
                   <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-[0.12em] mb-1">Status</p>
                   <div className="flex items-center gap-2 mt-1">
                     <Badge variant="success" dot>Active</Badge>
@@ -308,8 +314,19 @@ export default function Settings() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={!walletAddress.trim()}
-                  onClick={() => showSuccess('Wallet address saved')}
+                  disabled={!walletAddress.trim() || savingAddress}
+                  loading={savingAddress}
+                  onClick={async () => {
+                    setSavingAddress(true)
+                    try {
+                      await api.post('/client/billing/payout-address', { address: walletAddress.trim() })
+                      showSuccess('Wallet address saved')
+                    } catch {
+                      showError('Failed to save address')
+                    } finally {
+                      setSavingAddress(false)
+                    }
+                  }}
                 >
                   Save Address
                 </Button>
@@ -325,7 +342,7 @@ export default function Settings() {
           <motion.div {...fadeUp(0)}>
             <Card>
               <div className="flex items-center gap-3 mb-1">
-                <h2 className="text-lg font-display font-semibold text-gray-900">GPU Resource Limits</h2>
+                <h2 className="text-lg font-display font-semibold text-white">GPU Resource Limits</h2>
                 <Badge variant="purple">Provider</Badge>
               </div>
               <p className="text-sm text-gray-500 mb-6">
@@ -359,7 +376,7 @@ export default function Settings() {
           {/* Quick presets */}
           <motion.div {...fadeUp(0.08)}>
             <Card>
-              <h2 className="text-lg font-display font-semibold text-gray-900 mb-4">Quick Presets</h2>
+              <h2 className="text-lg font-display font-semibold text-white mb-4">Quick Presets</h2>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {[
                   { label: 'Maximum Earnings', desc: '100% GPU, 5% idle threshold', gpu: 100, idle: 5 },
@@ -373,11 +390,11 @@ export default function Settings() {
                       onClick={() => saveProviderSetting(preset.gpu, preset.idle)}
                       className={`text-left p-4 rounded-xl border-2 transition-all duration-200 ${
                         isActive
-                          ? 'border-brand-500 bg-brand-50'
-                          : 'border-gray-200 bg-white hover:border-gray-300 hover:shadow-card'
+                          ? 'border-brand-500 bg-brand-500/10'
+                          : 'border-white/10 bg-surface-2 hover:border-white/20 hover:shadow-card'
                       }`}
                     >
-                      <p className={`text-sm font-semibold ${isActive ? 'text-brand-700' : 'text-gray-900'}`}>
+                      <p className={`text-sm font-semibold ${isActive ? 'text-brand-400' : 'text-white'}`}>
                         {preset.label}
                       </p>
                       <p className="text-xs text-gray-500 mt-0.5">{preset.desc}</p>
@@ -395,15 +412,15 @@ export default function Settings() {
         <div className="space-y-6">
           <motion.div {...fadeUp(0)}>
             <Card>
-              <h2 className="text-lg font-display font-semibold text-gray-900 mb-1">Notification Preferences</h2>
+              <h2 className="text-lg font-display font-semibold text-white mb-1">Notification Preferences</h2>
               <p className="text-sm text-gray-500 mb-6">
                 Choose which events trigger notifications in the desktop app and dashboard.
               </p>
-              <div className="divide-y divide-gray-100">
+              <div className="divide-y divide-white/[0.06]">
                 {NOTIFICATION_OPTIONS.map(({ key, label, description }) => (
                   <div key={key} className="flex items-center justify-between py-4 first:pt-0 last:pb-0">
                     <div className="pr-4">
-                      <p className="text-sm font-medium text-gray-900">{label}</p>
+                      <p className="text-sm font-medium text-white">{label}</p>
                       <p className="text-xs text-gray-500 mt-0.5">{description}</p>
                     </div>
                     <Toggle

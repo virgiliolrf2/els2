@@ -50,7 +50,7 @@ export default function ProgressRing({
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-2xl font-display font-semibold text-gray-900">
+        <span className="text-2xl font-display font-semibold text-white">
           {Math.round(progress)}%
         </span>
       </div>

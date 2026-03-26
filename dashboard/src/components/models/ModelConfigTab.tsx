@@ -114,21 +114,21 @@ function ConfigSection({ title, icon, entries }: ConfigSectionProps) {
 
   return (
     <Card padding="none">
-      <div className="px-5 py-3.5 border-b border-gray-100 flex items-center gap-2">
+      <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center gap-2">
         {icon}
-        <h3 className="text-sm font-semibold text-gray-700">{title}</h3>
+        <h3 className="text-sm font-semibold text-gray-300">{title}</h3>
         <Badge variant="default">{keys.length}</Badge>
       </div>
-      <div className="divide-y divide-gray-50">
+      <div className="divide-y divide-white/[0.03]">
         {keys.map((key) => (
           <div
             key={key}
-            className="px-5 py-3 flex items-center justify-between hover:bg-gray-50/50 transition-colors"
+            className="px-5 py-3 flex items-center justify-between hover:bg-white/[0.06] transition-colors"
           >
-            <span className="text-sm text-gray-600">
+            <span className="text-sm text-gray-400">
               {key.replace(/_/g, ' ')}
             </span>
-            <div className="text-sm text-gray-900">
+            <div className="text-sm text-white">
               {formatConfigValue(entries[key])}
             </div>
           </div>
@@ -214,7 +214,7 @@ export default function ModelConfigTab({ model }: ModelConfigTabProps) {
           <button
             type="button"
             onClick={() => setRawExpanded(!rawExpanded)}
-            className="w-full px-5 py-3.5 flex items-center gap-2 hover:bg-gray-50 transition-colors text-left"
+            className="w-full px-5 py-3.5 flex items-center gap-2 hover:bg-white/[0.06] transition-colors text-left"
           >
             {rawExpanded ? (
               <ChevronDown className="w-4 h-4 text-gray-400" />

@@ -63,7 +63,7 @@ export default function ModelToolbar({
       </div>
 
       {/* View mode toggle */}
-      <div className="flex items-center rounded-xl border border-gray-200 bg-white p-0.5">
+      <div className="flex items-center rounded-xl border border-white/10 bg-white/5 p-0.5">
         {viewModes.map(({ mode, icon, label }) => (
           <motion.button
             key={mode}
@@ -75,14 +75,14 @@ export default function ModelToolbar({
               relative p-2 rounded-lg transition-colors duration-200
               ${viewMode === mode
                 ? 'text-brand-600'
-                : 'text-gray-400 hover:text-gray-600'
+                : 'text-gray-400 hover:text-gray-300'
               }
             `}
           >
             {viewMode === mode && (
               <motion.div
                 layoutId="viewModeHighlight"
-                className="absolute inset-0 bg-brand-50 rounded-lg border border-brand-200/40"
+                className="absolute inset-0 bg-brand-500/10 rounded-lg border border-brand-200/40"
                 transition={{ type: 'spring', stiffness: 400, damping: 30 }}
               />
             )}

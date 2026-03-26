@@ -124,9 +124,9 @@ export default function ABTesting() {
                   className={`relative px-5 py-3 rounded-xl text-sm font-medium transition-all whitespace-nowrap border-2 ${
                     isActive
                       ? hasWinner
-                        ? 'border-emerald-400 bg-emerald-50/80 text-emerald-800 shadow-sm'
-                        : 'border-blue-400 bg-gradient-to-r from-blue-50 to-violet-50 text-blue-800 shadow-sm'
-                      : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:shadow-sm'
+                        ? 'border-emerald-400 bg-emerald-500/10 text-emerald-300 shadow-sm'
+                        : 'border-blue-400 bg-gradient-to-r from-blue-500/10 to-violet-500/10 text-blue-300 shadow-sm'
+                      : 'border-white/10 bg-surface-2 text-gray-400 hover:border-white/20 hover:shadow-sm'
                   }`}
                 >
                   <div className="flex items-center gap-2">
@@ -226,8 +226,8 @@ export default function ABTesting() {
               {/* Traffic Split Bar — Animated */}
               <motion.div {...slideIn(0.1)}>
                 <Card className="!p-5">
-                  <h3 className="text-sm font-display font-semibold text-gray-700 mb-3">Traffic Split</h3>
-                  <div className="flex h-5 rounded-full overflow-hidden shadow-inner bg-gray-100">
+                  <h3 className="text-sm font-display font-semibold text-gray-300 mb-3">Traffic Split</h3>
+                  <div className="flex h-5 rounded-full overflow-hidden shadow-inner bg-white/[0.06]">
                     <motion.div
                       initial={{ width: 0 }}
                       animate={{ width: `${Math.round((1 - (detail.traffic_split || 0.5)) * 100)}%` }}
@@ -257,19 +257,19 @@ export default function ABTesting() {
                 <motion.div {...slideIn(0.15)}>
                   <Card className="!p-0 overflow-hidden">
                     <div className="px-5 pt-4 pb-3">
-                      <h3 className="text-sm font-display font-semibold text-gray-700">Metrics Comparison</h3>
+                      <h3 className="text-sm font-display font-semibold text-gray-300">Metrics Comparison</h3>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm">
                         <thead>
-                          <tr className="border-y border-gray-200 bg-gray-50/60">
+                          <tr className="border-y border-white/10 bg-white/[0.03]">
                             <th className="py-2.5 px-4 text-left text-[10px] font-bold text-gray-400 uppercase tracking-wider">Metric</th>
                             <th className="py-2.5 px-4 text-right text-[10px] font-bold text-blue-400 uppercase tracking-wider">A</th>
                             <th className="py-2.5 px-4 text-right text-[10px] font-bold text-violet-400 uppercase tracking-wider">B</th>
                             <th className="py-2.5 px-4 text-right text-[10px] font-bold text-gray-400 uppercase tracking-wider">Delta</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-gray-100">
+                        <tbody className="divide-y divide-white/[0.06]">
                           {[
                             { label: 'Success Rate', a: aSuccessRate * 100, b: bSuccessRate * 100, fmt: (v: number) => `${v.toFixed(1)}%`, higher: true },
                             { label: 'Avg Latency', a: metricsA.avg_latency, b: metricsB.avg_latency, fmt: (v: number) => `${v.toFixed(0)}ms`, higher: false },
@@ -279,12 +279,12 @@ export default function ABTesting() {
                             const delta = row.b - row.a
                             const isBetter = row.higher ? delta > 0 : delta < 0
                             return (
-                              <tr key={row.label} className="hover:bg-gray-50">
-                                <td className="py-2.5 px-4 font-medium text-gray-700">{row.label}</td>
+                              <tr key={row.label} className="hover:bg-white/[0.06]">
+                                <td className="py-2.5 px-4 font-medium text-gray-300">{row.label}</td>
                                 <td className="py-2.5 px-4 text-right font-mono">{row.fmt(row.a)}</td>
                                 <td className="py-2.5 px-4 text-right font-mono">{row.fmt(row.b)}</td>
                                 <td className={`py-2.5 px-4 text-right font-mono flex items-center justify-end gap-1 ${
-                                  delta === 0 ? 'text-gray-400' : isBetter ? 'text-emerald-600' : 'text-red-600'
+                                  delta === 0 ? 'text-gray-400' : isBetter ? 'text-emerald-400' : 'text-red-400'
                                 }`}>
                                   {delta !== 0 && (isBetter ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
                                   {delta > 0 ? '+' : ''}{row.fmt(delta)}
@@ -304,30 +304,30 @@ export default function ABTesting() {
                 <motion.div {...slideIn(0.2)}>
                   <div className={`flex items-center gap-4 px-5 py-3.5 rounded-xl border ${
                     suggestedWinner
-                      ? 'bg-emerald-50/50 border-emerald-200/50'
-                      : 'bg-gray-50 border-gray-200/50'
+                      ? 'bg-emerald-500/10 border-emerald-500/20'
+                      : 'bg-white/[0.03] border-white/10'
                   }`}>
                     {suggestedWinner ? (
                       <>
-                        <div className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center">
-                          <Trophy className="w-4 h-4 text-emerald-600" />
+                        <div className="w-8 h-8 rounded-lg bg-emerald-500/20 flex items-center justify-center">
+                          <Trophy className="w-4 h-4 text-emerald-400" />
                         </div>
                         <div className="flex-1">
-                          <p className="text-sm font-semibold text-emerald-800">
+                          <p className="text-sm font-semibold text-emerald-300">
                             Variant {suggestedWinner.toUpperCase()} is leading
                           </p>
-                          <p className="text-xs text-emerald-600/70">
+                          <p className="text-xs text-emerald-400/70">
                             Higher success rate{suggestedWinner === 'b' && bLatency <= aLatency ? ' and lower latency' : ''}
                           </p>
                         </div>
                       </>
                     ) : (
                       <>
-                        <div className="w-8 h-8 rounded-lg bg-gray-100 flex items-center justify-center">
+                        <div className="w-8 h-8 rounded-lg bg-white/[0.06] flex items-center justify-center">
                           <GitMerge className="w-4 h-4 text-gray-500" />
                         </div>
                         <div className="flex-1">
-                          <p className="text-sm font-semibold text-gray-700">No clear winner yet</p>
+                          <p className="text-sm font-semibold text-gray-300">No clear winner yet</p>
                           <p className="text-xs text-gray-500">Continue collecting data for a decisive result</p>
                         </div>
                       </>
@@ -354,14 +354,14 @@ export default function ABTesting() {
         <div className="space-y-5 pt-1">
           <Input label="Test Name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. llama-v1-vs-v2" />
           <div>
-            <label className="block text-[13px] font-semibold text-gray-700 mb-2">Model A (Control)</label>
+            <label className="block text-[13px] font-semibold text-gray-300 mb-2">Model A (Control)</label>
             {registryModels.length === 0 ? (
               <p className="text-sm text-gray-400">No models in registry.</p>
             ) : (
               <div className="space-y-2 max-h-36 overflow-y-auto">
                 {registryModels.filter((m) => m.stage === 'production' || m.stage === 'staging').map((model) => (
-                  <button key={model.id} onClick={() => setModelAId(model.id)} className={`w-full text-left px-4 py-3 rounded-xl border-2 transition-all ${modelAId === model.id ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-gray-300'}`}>
-                    <span className="text-sm font-medium text-gray-900">{model.name}</span>
+                  <button key={model.id} onClick={() => setModelAId(model.id)} className={`w-full text-left px-4 py-3 rounded-xl border-2 transition-all ${modelAId === model.id ? 'border-blue-500 bg-blue-500/10' : 'border-white/10 hover:border-white/20'}`}>
+                    <span className="text-sm font-medium text-white">{model.name}</span>
                     <span className="text-xs text-gray-400 ml-2">v{model.version} &middot; {model.stage}</span>
                   </button>
                 ))}
@@ -369,18 +369,18 @@ export default function ABTesting() {
             )}
           </div>
           <div>
-            <label className="block text-[13px] font-semibold text-gray-700 mb-2">Model B (Challenger)</label>
+            <label className="block text-[13px] font-semibold text-gray-300 mb-2">Model B (Challenger)</label>
             <div className="space-y-2 max-h-36 overflow-y-auto">
               {registryModels.filter((m) => m.id !== modelAId && (m.stage === 'production' || m.stage === 'staging')).map((model) => (
-                <button key={model.id} onClick={() => setModelBId(model.id)} className={`w-full text-left px-4 py-3 rounded-xl border-2 transition-all ${modelBId === model.id ? 'border-violet-500 bg-violet-50' : 'border-gray-200 hover:border-gray-300'}`}>
-                  <span className="text-sm font-medium text-gray-900">{model.name}</span>
+                <button key={model.id} onClick={() => setModelBId(model.id)} className={`w-full text-left px-4 py-3 rounded-xl border-2 transition-all ${modelBId === model.id ? 'border-violet-500 bg-violet-500/10' : 'border-white/10 hover:border-white/20'}`}>
+                  <span className="text-sm font-medium text-white">{model.name}</span>
                   <span className="text-xs text-gray-400 ml-2">v{model.version} &middot; {model.stage}</span>
                 </button>
               ))}
             </div>
           </div>
           <div>
-            <label className="block text-[13px] font-semibold text-gray-700 mb-2">Traffic to Variant B: {trafficSplit}%</label>
+            <label className="block text-[13px] font-semibold text-gray-300 mb-2">Traffic to Variant B: {trafficSplit}%</label>
             <input type="range" min="5" max="95" step="5" value={trafficSplit} onChange={(e) => setTrafficSplit(Number(e.target.value))} className="w-full accent-brand-500" />
             <div className="flex justify-between text-xs text-gray-400 mt-1"><span>A: {100 - trafficSplit}%</span><span>B: {trafficSplit}%</span></div>
           </div>
@@ -393,9 +393,9 @@ export default function ABTesting() {
       {/* Confirm Stop */}
       <Modal open={!!showConfirmStop} onClose={() => setShowConfirmStop(null)} title="Stop A/B Test" size="sm">
         <div className="space-y-6 pt-1">
-          <div className="flex items-start gap-3.5 p-4 bg-red-50 rounded-xl border border-red-200/50">
-            <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-            <p className="text-[14px] text-red-700">This will stop the test and freeze all metrics.</p>
+          <div className="flex items-start gap-3.5 p-4 bg-red-500/10 rounded-xl border border-red-500/20">
+            <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+            <p className="text-[14px] text-red-300">This will stop the test and freeze all metrics.</p>
           </div>
           <div className="flex gap-3">
             <Button variant="ghost" className="flex-1" onClick={() => setShowConfirmStop(null)}>Cancel</Button>
@@ -407,9 +407,9 @@ export default function ABTesting() {
       {/* Confirm Promote */}
       <Modal open={!!showConfirmPromote} onClose={() => setShowConfirmPromote(null)} title="Promote Winner" size="sm">
         <div className="space-y-6 pt-1">
-          <div className="flex items-start gap-3.5 p-4 bg-amber-50 rounded-xl border border-amber-200/50">
-            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-            <p className="text-[14px] text-amber-700">Variant {showConfirmPromote?.winner?.toUpperCase()} will be promoted to production.</p>
+          <div className="flex items-start gap-3.5 p-4 bg-amber-500/10 rounded-xl border border-amber-500/20">
+            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-[14px] text-amber-300">Variant {showConfirmPromote?.winner?.toUpperCase()} will be promoted to production.</p>
           </div>
           <div className="flex gap-3">
             <Button variant="ghost" className="flex-1" onClick={() => setShowConfirmPromote(null)}>Cancel</Button>

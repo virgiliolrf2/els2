@@ -118,7 +118,7 @@ export default function ModelPlaygroundTab({ model }: ModelPlaygroundTabProps) {
       <div className="lg:col-span-2 space-y-4">
         {/* Prompt */}
         <Card padding="md">
-          <label className="block text-sm font-medium text-gray-700 mb-2">
+          <label className="block text-sm font-medium text-gray-300 mb-2">
             Prompt
           </label>
           <textarea
@@ -128,7 +128,7 @@ export default function ModelPlaygroundTab({ model }: ModelPlaygroundTabProps) {
             rows={5}
             placeholder="Enter your prompt..."
             className="
-              w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm
+              w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white
               placeholder:text-gray-400 resize-none font-mono
               focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent
             "
@@ -151,7 +151,7 @@ export default function ModelPlaygroundTab({ model }: ModelPlaygroundTabProps) {
         {/* Response */}
         <Card padding="md">
           <div className="flex items-center justify-between mb-3">
-            <label className="text-sm font-medium text-gray-700">
+            <label className="text-sm font-medium text-gray-300">
               Response
             </label>
             {response && !loading && (
@@ -163,7 +163,7 @@ export default function ModelPlaygroundTab({ model }: ModelPlaygroundTabProps) {
 
           <div
             className={`
-              min-h-[200px] rounded-xl border border-gray-200 bg-gray-50 px-4 py-3
+              min-h-[200px] rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3
               ${loading ? 'flex items-center justify-center' : ''}
             `}
           >
@@ -184,7 +184,7 @@ export default function ModelPlaygroundTab({ model }: ModelPlaygroundTabProps) {
               <motion.pre
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                className="text-sm text-gray-800 font-mono whitespace-pre-wrap leading-relaxed"
+                className="text-sm text-white/90 font-mono whitespace-pre-wrap leading-relaxed"
               >
                 {response}
               </motion.pre>
@@ -205,7 +205,7 @@ export default function ModelPlaygroundTab({ model }: ModelPlaygroundTabProps) {
       <div className="space-y-4">
         {/* Parameters */}
         <Card padding="md">
-          <h3 className="text-sm font-semibold text-gray-700 mb-4 flex items-center gap-2">
+          <h3 className="text-sm font-semibold text-gray-300 mb-4 flex items-center gap-2">
             <Settings2 className="w-4 h-4 text-brand-500" />
             Parameters
           </h3>
@@ -243,7 +243,7 @@ export default function ModelPlaygroundTab({ model }: ModelPlaygroundTabProps) {
         {/* History */}
         <Card padding="md">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-gray-300 flex items-center gap-2">
               <Clock className="w-4 h-4 text-brand-500" />
               History
             </h3>
@@ -270,12 +270,12 @@ export default function ModelPlaygroundTab({ model }: ModelPlaygroundTabProps) {
                   exit={{ opacity: 0, scale: 0.95 }}
                   onClick={() => handleHistorySelect(entry)}
                   className="
-                    w-full text-left p-3 rounded-xl border border-gray-100 bg-gray-50
-                    hover:bg-brand-50 hover:border-brand-200/50
+                    w-full text-left p-3 rounded-xl border border-white/[0.06] bg-white/[0.03]
+                    hover:bg-brand-500/10 hover:border-brand-200/50
                     transition-colors duration-200
                   "
                 >
-                  <p className="text-xs font-mono text-gray-700 truncate mb-1.5">
+                  <p className="text-xs font-mono text-gray-300 truncate mb-1.5">
                     {entry.prompt}
                   </p>
                   <div className="flex items-center gap-3 text-[11px] text-gray-400">

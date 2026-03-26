@@ -47,7 +47,7 @@ export default function ChatMessage({ message, onConfirm, onReject }: Props) {
           className={`px-3.5 py-2.5 text-sm leading-relaxed ${
             isUser
               ? 'bg-gradient-to-br from-brand-500 to-brand-600 text-white rounded-2xl rounded-br-sm'
-              : 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100 rounded-2xl rounded-bl-sm'
+              : 'bg-white/[0.06] text-gray-100 rounded-2xl rounded-bl-sm'
           }`}
         >
           {formatInlineMarkdown(message.content)}

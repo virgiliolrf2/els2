@@ -29,7 +29,7 @@ function CellTooltip({ content }: { content: string }) {
   return (
     <td
       ref={ref}
-      className="py-2.5 px-3 text-sm text-gray-700 max-w-[240px] truncate relative cursor-default"
+      className="py-2.5 px-3 text-sm text-gray-300 max-w-[240px] truncate relative cursor-default"
       onMouseEnter={() => truncated && setOpen(true)}
       onMouseLeave={() => setOpen(false)}
       title={truncated ? content : undefined}
@@ -120,14 +120,14 @@ export default function DataTable({ filename }: DataTableProps) {
       </div>
 
       {/* Table */}
-      <div className="overflow-x-auto rounded-xl border border-gray-200">
+      <div className="overflow-x-auto rounded-xl border border-white/10">
         <table className="w-full text-sm">
           <thead>
-            <tr className="bg-gray-50/80 border-b border-gray-200">
+            <tr className="bg-white/[0.03] border-b border-white/10">
               {data.columns.map((col) => (
                 <th
                   key={col}
-                  className="text-left py-2.5 px-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer select-none hover:text-gray-700 transition-colors"
+                  className="text-left py-2.5 px-3 text-xs font-medium text-gray-500 uppercase tracking-wider cursor-pointer select-none hover:text-gray-300 transition-colors"
                   onClick={() => handleSort(col)}
                 >
                   <div className="flex items-center gap-1">
@@ -158,9 +158,9 @@ export default function DataTable({ filename }: DataTableProps) {
               <tr
                 key={i}
                 className={`
-                  border-b border-gray-50 transition-colors
-                  ${i % 2 === 0 ? 'bg-white' : 'bg-gray-50/40'}
-                  hover:bg-brand-50/30
+                  border-b border-white/[0.03] transition-colors
+                  ${i % 2 === 0 ? 'bg-transparent' : 'bg-white/[0.02]'}
+                  hover:bg-brand-500/5
                 `}
               >
                 {data.columns.map((col) => (
@@ -186,7 +186,7 @@ export default function DataTable({ filename }: DataTableProps) {
             type="button"
             onClick={() => setPage(1)}
             disabled={page <= 1}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
             title="First page"
           >
             <ChevronsLeft className="w-4 h-4" />
@@ -195,22 +195,22 @@ export default function DataTable({ filename }: DataTableProps) {
             type="button"
             onClick={() => setPage((p) => Math.max(1, p - 1))}
             disabled={page <= 1}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
             title="Previous page"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
 
-          <span className="text-sm text-gray-600 px-2">
-            Page <span className="font-medium text-gray-900">{page}</span> of{' '}
-            <span className="font-medium text-gray-900">{totalPages}</span>
+          <span className="text-sm text-gray-400 px-2">
+            Page <span className="font-medium text-white">{page}</span> of{' '}
+            <span className="font-medium text-white">{totalPages}</span>
           </span>
 
           <button
             type="button"
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
             disabled={page >= totalPages}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
             title="Next page"
           >
             <ChevronRight className="w-4 h-4" />
@@ -219,7 +219,7 @@ export default function DataTable({ filename }: DataTableProps) {
             type="button"
             onClick={() => setPage(totalPages)}
             disabled={page >= totalPages}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
             title="Last page"
           >
             <ChevronsRight className="w-4 h-4" />

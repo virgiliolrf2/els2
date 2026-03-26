@@ -15,6 +15,7 @@ import { runTextInference, runVisionInference, runAudioInference, runClassifyInf
 import type { InferenceParams, InferenceResponse } from '@/api/inference'
 import { useJobs } from '@/api/jobs'
 import { useRegistryModels } from '@/api/registry'
+import { useAuthStore } from '@/store/auth'
 
 /* ── Types ── */
 
@@ -922,6 +923,11 @@ export default function Playground() {
         repetition_penalty: 1.15,
     })
 
+    // ── Credit gate: require positive balance to use Test Studio ──
+    const { user } = useAuthStore()
+    const userBalance = user?.balance ?? 0
+    const hasCredits = userBalance > 0
+
     const studio = STUDIOS.find((s) => s.key === activeStudio)!
 
     return (
@@ -934,6 +940,31 @@ export default function Playground() {
                 </Button>
             }
         >
+            {/* ── Credit paywall banner ── */}
+            {!hasCredits && (
+                <motion.div
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="flex items-center justify-between gap-4 px-5 py-4 rounded-xl mb-6 bg-amber-500/10 border border-amber-500/20"
+                >
+                    <div className="flex items-center gap-3">
+                        <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0" />
+                        <div>
+                            <p className="text-sm font-semibold text-amber-300">Credits Required</p>
+                            <p className="text-xs text-gray-400 mt-0.5">
+                                Test Studio uses inference credits. Each request costs a small amount based on tokens processed.
+                            </p>
+                        </div>
+                    </div>
+                    <Button
+                        size="sm"
+                        onClick={() => navigate('/billing')}
+                        icon={<Sparkles className="w-3.5 h-3.5" />}
+                    >
+                        Add Credits
+                    </Button>
+                </motion.div>
+            )}
             {/* Studio type selector */}
             <motion.div
                 initial={{ opacity: 0, y: -8 }}

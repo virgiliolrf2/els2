@@ -74,7 +74,7 @@ export default function DataProfileGrid({ filename }: DataProfileGridProps) {
             <div>
               <p className="text-xs text-gray-500">Quality</p>
               <div className="flex items-center gap-2">
-                <span className="text-lg font-semibold text-gray-900">
+                <span className="text-lg font-semibold text-white">
                   {avgQuality.toFixed(0)}%
                 </span>
                 <Badge variant={quality.variant}>{quality.text}</Badge>
@@ -86,12 +86,12 @@ export default function DataProfileGrid({ filename }: DataProfileGridProps) {
         {/* Total rows */}
         <Card padding="sm">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-blue-500 shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-500 shrink-0">
               <Rows3 className="w-5 h-5" />
             </div>
             <div>
               <p className="text-xs text-gray-500">Rows</p>
-              <p className="text-lg font-semibold text-gray-900">
+              <p className="text-lg font-semibold text-white">
                 {stats.total_rows.toLocaleString()}
               </p>
             </div>
@@ -101,12 +101,12 @@ export default function DataProfileGrid({ filename }: DataProfileGridProps) {
         {/* Columns */}
         <Card padding="sm">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-purple-50 flex items-center justify-center text-purple-500 shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-purple-500/10 flex items-center justify-center text-purple-500 shrink-0">
               <Columns3 className="w-5 h-5" />
             </div>
             <div>
               <p className="text-xs text-gray-500">Columns</p>
-              <p className="text-lg font-semibold text-gray-900">
+              <p className="text-lg font-semibold text-white">
                 {stats.columns.length}
               </p>
             </div>
@@ -116,12 +116,12 @@ export default function DataProfileGrid({ filename }: DataProfileGridProps) {
         {/* File format */}
         <Card padding="sm">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center text-amber-500 shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-500 shrink-0">
               <FileType2 className="w-5 h-5" />
             </div>
             <div>
               <p className="text-xs text-gray-500">Format</p>
-              <p className="text-sm font-semibold text-gray-900 uppercase">
+              <p className="text-sm font-semibold text-white uppercase">
                 {stats.format}
               </p>
             </div>
@@ -131,7 +131,7 @@ export default function DataProfileGrid({ filename }: DataProfileGridProps) {
         {/* Detected format */}
         <Card padding="sm">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-500 shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-500 shrink-0">
               <BarChart3 className="w-5 h-5" />
             </div>
             <div>

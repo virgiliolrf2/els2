@@ -165,7 +165,7 @@ export default function SplitConfigurator({
 
       {/* Split preview */}
       <Card padding="md">
-        <p className="text-sm font-medium text-gray-700 mb-3">Split Preview</p>
+        <p className="text-sm font-medium text-gray-300 mb-3">Split Preview</p>
         <div className="flex rounded-xl overflow-hidden h-8">
           <motion.div
             className="bg-emerald-500 flex items-center justify-center"
@@ -201,21 +201,21 @@ export default function SplitConfigurator({
         <div className="grid grid-cols-3 gap-3 mt-3 text-center">
           <div>
             <Badge variant="success">Train</Badge>
-            <p className="text-sm font-semibold text-gray-900 mt-1">
+            <p className="text-sm font-semibold text-white mt-1">
               {trainRows.toLocaleString()}
             </p>
             <p className="text-xs text-gray-500">rows</p>
           </div>
           <div>
             <Badge variant="warning">Validation</Badge>
-            <p className="text-sm font-semibold text-gray-900 mt-1">
+            <p className="text-sm font-semibold text-white mt-1">
               {valRows.toLocaleString()}
             </p>
             <p className="text-xs text-gray-500">rows</p>
           </div>
           <div>
             <Badge variant="info">Test</Badge>
-            <p className="text-sm font-semibold text-gray-900 mt-1">
+            <p className="text-sm font-semibold text-white mt-1">
               {testRows.toLocaleString()}
             </p>
             <p className="text-xs text-gray-500">rows</p>
@@ -251,7 +251,7 @@ export default function SplitConfigurator({
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="p-4 rounded-xl bg-emerald-50 border border-emerald-200/50"
+          className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-200/50"
         >
           <div className="flex items-center gap-2 text-sm font-medium text-emerald-700 mb-2">
             <CheckCircle2 className="w-4 h-4" />
@@ -269,7 +269,7 @@ export default function SplitConfigurator({
 
       {/* Error */}
       {splitMutation.isError && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200/50">
+        <div className="p-4 rounded-xl bg-red-500/10 border border-red-200/50">
           <div className="flex items-center gap-2 text-sm text-red-700">
             <AlertCircle className="w-4 h-4" />
             {splitMutation.error instanceof Error ? splitMutation.error.message : 'Failed to split dataset'}

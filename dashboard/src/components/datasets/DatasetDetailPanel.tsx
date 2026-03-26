@@ -85,11 +85,11 @@ export default function DatasetDetailPanel({
         transition={{ duration: 0.3, ease: 'easeInOut' }}
         className="overflow-hidden"
       >
-        <div className="bg-white rounded-2xl shadow-card border border-gray-100 mt-4">
+        <div className="bg-surface-2 rounded-2xl shadow-card border border-white/[0.06] mt-4">
           {/* Header */}
-          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.06]">
             <div className="flex items-center gap-3 min-w-0">
-              <h2 className="text-lg font-display font-semibold text-gray-900 truncate">
+              <h2 className="text-lg font-display font-semibold text-white truncate">
                 {filename}
               </h2>
             </div>
@@ -124,7 +124,7 @@ export default function DatasetDetailPanel({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors ml-2"
+                className="p-2 rounded-lg text-gray-400 hover:text-gray-300 hover:bg-white/10 transition-colors ml-2"
                 title="Close"
               >
                 <X className="w-5 h-5" />

@@ -26,7 +26,7 @@ export default function DriftGauge({ score, threshold, label }: DriftGaugeProps)
           </span>
         </div>
       )}
-      <div className="relative h-3 bg-gray-100 rounded-full overflow-hidden">
+      <div className="relative h-3 bg-white/[0.06] rounded-full overflow-hidden">
         {/* Fill */}
         <motion.div
           initial={{ width: 0 }}

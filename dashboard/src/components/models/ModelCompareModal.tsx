@@ -112,14 +112,14 @@ export default function ModelCompareModal({ open, onClose, modelIds }: ModelComp
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-gray-100">
+                <tr className="border-b border-white/[0.06]">
                   <th className="text-left py-3 pr-4 text-xs font-semibold text-gray-500 uppercase tracking-wider w-32">
                     Model
                   </th>
                   {result.models.map((m) => (
                     <th key={m.id} className="text-left py-3 px-3">
                       <div className="space-y-1">
-                        <p className="text-sm font-semibold text-gray-900">{m.name}</p>
+                        <p className="text-sm font-semibold text-white">{m.name}</p>
                         <div className="flex items-center gap-1.5">
                           <Badge variant="purple">v{m.version}</Badge>
                           <Badge variant={stageBadgeVariant[m.stage] ?? 'default'} dot>
@@ -137,14 +137,14 @@ export default function ModelCompareModal({ open, onClose, modelIds }: ModelComp
           {/* Metrics Comparison */}
           {result.metric_keys.length > 0 && (
             <Card padding="none">
-              <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-2">
+              <div className="px-5 py-3 border-b border-white/[0.06] flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-brand-500" />
-                <h3 className="text-sm font-semibold text-gray-700">Metrics</h3>
+                <h3 className="text-sm font-semibold text-gray-300">Metrics</h3>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="bg-gray-50/50">
+                    <tr className="bg-white/[0.03]">
                       <th className="text-left px-5 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider w-40">
                         Metric
                       </th>
@@ -158,12 +158,12 @@ export default function ModelCompareModal({ open, onClose, modelIds }: ModelComp
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-50">
+                  <tbody className="divide-y divide-white/[0.03]">
                     {result.metric_keys.map((metricKey) => {
                       const bestIdx = findBestIndex(result.models, metricKey)
                       return (
-                        <tr key={metricKey} className="hover:bg-gray-50/50 transition-colors">
-                          <td className="px-5 py-3 text-gray-600 font-medium">
+                        <tr key={metricKey} className="hover:bg-white/[0.06] transition-colors">
+                          <td className="px-5 py-3 text-gray-400 font-medium">
                             {metricKey.replace(/_/g, ' ')}
                           </td>
                           {result.models.map((m, idx) => {
@@ -175,8 +175,8 @@ export default function ModelCompareModal({ open, onClose, modelIds }: ModelComp
                                 className={`
                                   px-5 py-3 text-right font-mono
                                   ${isBest
-                                    ? 'text-emerald-600 font-semibold bg-emerald-50/50'
-                                    : 'text-gray-700'
+                                    ? 'text-emerald-400 font-semibold bg-emerald-500/10'
+                                    : 'text-gray-300'
                                   }
                                 `}
                               >
@@ -202,15 +202,15 @@ export default function ModelCompareModal({ open, onClose, modelIds }: ModelComp
             if (diffKeys.length === 0) return null
             return (
               <Card padding="none">
-                <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-2">
+                <div className="px-5 py-3 border-b border-white/[0.06] flex items-center gap-2">
                   <Settings className="w-4 h-4 text-gray-400" />
-                  <h3 className="text-sm font-semibold text-gray-700">Configuration Differences</h3>
+                  <h3 className="text-sm font-semibold text-gray-300">Configuration Differences</h3>
                   <Badge variant="default">{diffKeys.length}</Badge>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="bg-gray-50/50">
+                      <tr className="bg-white/[0.03]">
                         <th className="text-left px-5 py-2.5 text-xs font-medium text-gray-500 uppercase tracking-wider w-40">
                           Config Key
                         </th>
@@ -224,14 +224,14 @@ export default function ModelCompareModal({ open, onClose, modelIds }: ModelComp
                         ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-50">
+                    <tbody className="divide-y divide-white/[0.03]">
                       {diffKeys.map((key) => (
-                        <tr key={key} className="hover:bg-gray-50/50 transition-colors">
-                          <td className="px-5 py-3 text-gray-600 font-medium">
+                        <tr key={key} className="hover:bg-white/[0.06] transition-colors">
+                          <td className="px-5 py-3 text-gray-400 font-medium">
                             {key.replace(/_/g, ' ')}
                           </td>
                           {result.models.map((m) => (
-                            <td key={m.id} className="px-5 py-3 text-gray-700 font-mono text-xs">
+                            <td key={m.id} className="px-5 py-3 text-gray-300 font-mono text-xs">
                               {formatConfigValue(m.config[key])}
                             </td>
                           ))}
@@ -246,14 +246,14 @@ export default function ModelCompareModal({ open, onClose, modelIds }: ModelComp
 
           {/* Tags Comparison */}
           <Card padding="none">
-            <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-2">
+            <div className="px-5 py-3 border-b border-white/[0.06] flex items-center gap-2">
               <Tag className="w-4 h-4 text-gray-400" />
-              <h3 className="text-sm font-semibold text-gray-700">Tags</h3>
+              <h3 className="text-sm font-semibold text-gray-300">Tags</h3>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="bg-gray-50/50">
+                  <tr className="bg-white/[0.03]">
                     {result.models.map((m) => (
                       <th
                         key={m.id}

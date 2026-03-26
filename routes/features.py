@@ -282,9 +282,73 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
 
         return None, "Provide a valid job_id or model name"
 
+    # ── Inference Billing Helpers ─────────────────────────────────────
+    # Pricing: $0.21/1M input tokens, $0.50/1M output tokens (small tier default)
+    INFERENCE_INPUT_RATE = 0.21   # per 1M tokens
+    INFERENCE_OUTPUT_RATE = 0.50  # per 1M tokens
+    INFERENCE_MIN_CHARGE = 0.0001  # minimum charge per request (~$0.0001)
+
+    def _resolve_inference_user():
+        """Authenticate user and check they have credits for inference."""
+        wallet_id = None
+        # Try API key first
+        api_key = request.headers.get('X-API-Key') or request.headers.get(
+            'Authorization', '').replace('Bearer ', '')
+        if api_key and api_key.startswith('elk_'):
+            key_hash = hashlib.sha256(api_key.encode()).hexdigest()
+            key_data = db.get_api_key_by_hash(key_hash)
+            if key_data:
+                wallet_id = key_data.get('wallet_id')
+        # Fallback to session
+        if not wallet_id and 'user_id' in flask.session:
+            user = db.get_user_by_email(flask.session['user_id'])
+            if user:
+                wallet_id = user.get('wallet_id')
+        return wallet_id
+
+    def _check_inference_balance(wallet_id):
+        """Return user balance or None if user not found."""
+        if not wallet_id:
+            return None
+        try:
+            with db.get_cursor() as cur:
+                cur.execute(db._fix_query("SELECT balance FROM users WHERE wallet_id=%s"), (wallet_id,))
+                row = cur.fetchone()
+                return float(row['balance']) if row else None
+        except Exception:
+            return None
+
+    def _bill_inference(wallet_id, prompt_tokens, completion_tokens, model_id=""):
+        """Deduct inference cost from user balance and log transaction."""
+        if not wallet_id:
+            return 0.0
+        cost = (prompt_tokens * INFERENCE_INPUT_RATE + completion_tokens * INFERENCE_OUTPUT_RATE) / 1_000_000
+        cost = max(cost, INFERENCE_MIN_CHARGE)
+        try:
+            with db.get_cursor(commit=True) as cur:
+                cur.execute(db._fix_query(
+                    "UPDATE users SET balance = balance - %s WHERE wallet_id=%s AND balance >= %s"
+                ), (cost, wallet_id, cost))
+                if cur.rowcount > 0:
+                    cur.execute(db._fix_query(
+                        "INSERT INTO transactions (wallet_id, amount, timestamp, description) VALUES (%s, %s, %s, %s)"
+                    ), (wallet_id, -cost, time.time(), f"Test Studio inference ({model_id}): {prompt_tokens}+{completion_tokens} tokens"))
+            log_master(f"💳 Test Studio billed ${cost:.6f} to {wallet_id[:8]}... ({prompt_tokens}+{completion_tokens} tokens)")
+        except Exception as e:
+            logger.warning(f"Inference billing failed: {e}")
+        return cost
+
     @app.route('/api/inference', methods=['POST'])
     def api_inference():
-        """Run inference on a completed model (LLM / Code)."""
+        """Run inference on a completed model (LLM / Code). Requires credits."""
+        # ── Auth & billing gate ──
+        wallet_id = _resolve_inference_user()
+        if not wallet_id:
+            return jsonify({"error": "Authentication required. Please log in or provide an API key."}), 401
+        balance = _check_inference_balance(wallet_id)
+        if balance is not None and balance <= 0:
+            return jsonify({"error": "Insufficient credits. Please add credits in Billing to use Test Studio.", "code": "INSUFFICIENT_CREDITS"}), 402
+
         d = request.json or {}
         prompt = d.get('prompt', '')
         system_prompt = d.get('system_prompt', '')
@@ -386,10 +450,16 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
                 if idx > 0:
                     generated = generated[:idx]
 
+            # ── Bill for tokens used ──
+            prompt_tokens = inputs['input_ids'].shape[1]
+            completion_tokens = outputs[0].shape[0] - prompt_tokens
+            cost = _bill_inference(wallet_id, prompt_tokens, completion_tokens, d.get('model', d.get('job_id', '')))
+
             return jsonify({
                 "response": generated.strip(),
                 "output": generated.strip(),
                 "model": d.get('model', d.get('job_id', '')),
+                "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "cost": round(cost, 6)},
             })
 
         except Exception as e:
@@ -398,7 +468,15 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
 
     @app.route('/api/inference/vision', methods=['POST'])
     def api_inference_vision():
-        """Run inference on an image using a vision model."""
+        """Run inference on an image using a vision model. Requires credits."""
+        # ── Auth & billing gate ──
+        wallet_id = _resolve_inference_user()
+        if not wallet_id:
+            return jsonify({"error": "Authentication required."}), 401
+        balance = _check_inference_balance(wallet_id)
+        if balance is not None and balance <= 0:
+            return jsonify({"error": "Insufficient credits.", "code": "INSUFFICIENT_CREDITS"}), 402
+
         model_name = request.form.get('model', request.form.get('job_id', ''))
         prompt = request.form.get('prompt', 'Describe this image in detail')
         temperature = float(request.form.get('temperature', 0.7))
@@ -457,6 +535,7 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
                     with torch.no_grad():
                         out = model.generate(**inputs, max_new_tokens=max_tokens)
                     result_text = processor.decode(out[0], skip_special_tokens=True)
+                    _bill_inference(wallet_id, max(1, len(prompt) // 4), max(1, len(result_text) // 4), model_name)
                     return jsonify({"response": result_text, "type": "caption"})
 
                 elif cached[0] == 'vit-cls':
@@ -473,6 +552,7 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
                     for score, idx in zip(top5.values[0], top5.indices[0]):
                         label = model.config.id2label.get(idx.item(), f"class_{idx.item()}")
                         labels_list.append({"label": label, "score": round(score.item(), 4)})
+                    _bill_inference(wallet_id, 50, 20, model_name)  # flat charge for classification
                     return jsonify({
                         "response": f"Image classified as: {labels_list[0]['label']} ({labels_list[0]['score']*100:.1f}%)",
                         "labels": labels_list,
@@ -490,6 +570,7 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
                         pipe = _inference_cache[cache_key]
                     result = pipe(image)
                     caption = result[0].get('generated_text', str(result))
+                    _bill_inference(wallet_id, 50, max(1, len(caption) // 4), "default-captioning")
                     return jsonify({
                         "response": caption,
                         "type": "caption",
@@ -508,7 +589,15 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
 
     @app.route('/api/inference/audio', methods=['POST'])
     def api_inference_audio():
-        """Transcribe audio using a speech-to-text model (Whisper)."""
+        """Transcribe audio using a speech-to-text model (Whisper). Requires credits."""
+        # ── Auth & billing gate ──
+        wallet_id = _resolve_inference_user()
+        if not wallet_id:
+            return jsonify({"error": "Authentication required."}), 401
+        balance = _check_inference_balance(wallet_id)
+        if balance is not None and balance <= 0:
+            return jsonify({"error": "Insufficient credits.", "code": "INSUFFICIENT_CREDITS"}), 402
+
         model_name = request.form.get('model', '')
 
         if 'audio' not in request.files:
@@ -547,6 +636,7 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
 
                 result = pipe(tmp_path)
                 transcription = result.get('text', str(result)) if isinstance(result, dict) else str(result)
+                _bill_inference(wallet_id, 100, max(1, len(transcription) // 4), model_name or "whisper-base")
 
                 return jsonify({
                     "transcription": transcription,
@@ -570,7 +660,15 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
 
     @app.route('/api/inference/classify', methods=['POST'])
     def api_inference_classify():
-        """Run text classification inference."""
+        """Run text classification inference. Requires credits."""
+        # ── Auth & billing gate ──
+        wallet_id = _resolve_inference_user()
+        if not wallet_id:
+            return jsonify({"error": "Authentication required."}), 401
+        balance = _check_inference_balance(wallet_id)
+        if balance is not None and balance <= 0:
+            return jsonify({"error": "Insufficient credits.", "code": "INSUFFICIENT_CREDITS"}), 402
+
         d = request.json or {}
         text = d.get('prompt', d.get('text', ''))
         model_name = d.get('model', d.get('model_name', ''))
@@ -604,6 +702,8 @@ def init_feature_routes(app, db, scheduler, current_mission, log_fn, training_me
                 labels = [{"label": r.get('label', ''), "score": round(r.get('score', 0), 4)} for r in results]
             else:
                 labels = [{"label": str(results), "score": 1.0}]
+
+            _bill_inference(wallet_id, max(1, len(text) // 4), 10, model_name or "sentiment-default")
 
             return jsonify({
                 "labels": sorted(labels, key=lambda x: x['score'], reverse=True),

@@ -105,12 +105,12 @@ function UploadTab() {
         {...getRootProps()}
         className={`
           flex flex-col items-center justify-center p-8 rounded-2xl border-2 border-dashed cursor-pointer transition-colors
-          ${isDragActive ? 'border-brand-500 bg-brand-50' : 'border-gray-200 hover:border-gray-300 bg-gray-50/50'}
+          ${isDragActive ? 'border-brand-500 bg-brand-50' : 'border-white/10 hover:border-white/20 bg-white/[0.03]'}
         `}
       >
         <input {...getInputProps()} />
         <CloudUpload className={`w-8 h-8 mb-2 ${isDragActive ? 'text-brand-500' : 'text-gray-400'}`} />
-        <p className="text-sm font-medium text-gray-700">
+        <p className="text-sm font-medium text-gray-300">
           Drag & drop files or click to browse
         </p>
         <p className="text-xs text-gray-500 mt-1">JSON, JSONL, CSV, Parquet</p>
@@ -123,13 +123,13 @@ function UploadTab() {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="flex items-center gap-3 p-3 rounded-xl bg-white border border-gray-100"
+            className="flex items-center gap-3 p-3 rounded-xl bg-white/5 border border-white/[0.06]"
           >
-            <div className="w-8 h-8 rounded-lg bg-gray-100 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-white/[0.06] flex items-center justify-center shrink-0">
               <FileText className="w-4 h-4 text-gray-400" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-gray-900 truncate">
+              <p className="text-sm font-medium text-white truncate">
                 {item.file.name}
               </p>
               <p className="text-xs text-gray-500">
@@ -152,7 +152,7 @@ function UploadTab() {
                 <button
                   type="button"
                   onClick={() => removeFile(item.file)}
-                  className="p-1 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+                  className="p-1 rounded-lg text-gray-400 hover:text-gray-300 hover:bg-white/10 transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -163,7 +163,7 @@ function UploadTab() {
       </AnimatePresence>
 
       {successCount > 0 && (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200/50">
+        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-200/50">
           <div className="flex items-center gap-2 text-sm text-emerald-700">
             <CheckCircle2 className="w-4 h-4" />
             <span>
@@ -302,7 +302,7 @@ function SmartImportTab() {
       </div>
 
       {isSuccess && result && (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200/50">
+        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-200/50">
           <div className="flex items-center gap-2 text-sm text-emerald-700">
             <CheckCircle2 className="w-4 h-4" />
             <span>
@@ -315,7 +315,7 @@ function SmartImportTab() {
       )}
 
       {isError && (
-        <div className="p-3 rounded-xl bg-red-50 border border-red-200/50">
+        <div className="p-3 rounded-xl bg-red-500/10 border border-red-200/50">
           <div className="flex items-center gap-2 text-sm text-red-700">
             <AlertCircle className="w-4 h-4" />
             <span>{error instanceof Error ? error.message : 'Import failed'}</span>

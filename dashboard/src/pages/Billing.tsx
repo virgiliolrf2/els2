@@ -171,8 +171,8 @@ const CARD_ELEMENT_OPTIONS = {
     base: {
       fontSize: '16px',
       fontFamily: 'Inter, system-ui, sans-serif',
-      color: '#1f2937',
-      '::placeholder': { color: '#9ca3af' },
+      color: '#e5e7eb',
+      '::placeholder': { color: '#6b7280' },
     },
     invalid: { color: '#ef4444' },
   },
@@ -662,7 +662,7 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
 
           {/* Amount selector */}
           <div>
-            <label className="block text-[13px] font-semibold text-gray-700 mb-3">Select amount</label>
+            <label className="block text-[13px] font-semibold text-text-secondary mb-3">Select amount</label>
             <div className="grid grid-cols-4 gap-3">
               {QUICK_AMOUNTS.map((amount) => (
                 <button
@@ -673,8 +673,8 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
                   }}
                   className={`py-3.5 rounded-xl border-2 text-[15px] font-bold transition-all active:scale-[0.97] ${
                     !isCustomAmount && selectedAmount === amount
-                      ? 'border-brand-500 bg-brand-50 text-brand-700'
-                      : 'border-gray-200 bg-white text-gray-700 hover:border-brand-300 hover:bg-brand-50/50'
+                      ? 'border-brand-500 bg-brand-500/15 text-brand-400'
+                      : 'border-white/10 bg-white/5 text-text-primary hover:border-brand-500/40 hover:bg-brand-500/10'
                   }`}
                 >
                   ${amount}
@@ -685,8 +685,8 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
               onClick={() => setIsCustomAmount(true)}
               className={`w-full mt-3 py-3.5 rounded-xl border-2 border-dashed text-sm font-medium transition-all ${
                 isCustomAmount
-                  ? 'border-brand-500 bg-brand-50 text-brand-700'
-                  : 'border-gray-200 text-gray-400 hover:border-gray-300 hover:text-gray-500'
+                  ? 'border-brand-500 bg-brand-500/15 text-brand-400'
+                  : 'border-white/10 text-text-tertiary hover:border-white/20 hover:text-text-secondary'
               }`}
             >
               Custom amount
@@ -775,9 +775,9 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
       {/* Cancel Modal */}
       <Modal open={showCancelModal} onClose={() => setShowCancelModal(false)} title="Cancel Subscription" size="sm">
         <div className="space-y-6 pt-1">
-          <div className="flex items-start gap-3.5 p-4 bg-amber-50 rounded-xl border border-amber-200">
-            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-            <p className="text-[14px] text-amber-700 leading-relaxed">
+          <div className="flex items-start gap-3.5 p-4 bg-amber-500/10 rounded-xl border border-amber-500/20">
+            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-[14px] text-amber-300 leading-relaxed">
               You'll be downgraded to the Starter plan immediately. Any pending extra-training charges will still be billed.
             </p>
           </div>
@@ -795,9 +795,9 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
       {/* Remove Card Modal */}
       <Modal open={showRemoveCardModal} onClose={() => setShowRemoveCardModal(false)} title="Remove Card" size="sm">
         <div className="space-y-6 pt-1">
-          <div className="flex items-start gap-3.5 p-4 bg-red-50 rounded-xl border border-red-200">
-            <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-            <p className="text-[14px] text-red-700 leading-relaxed">
+          <div className="flex items-start gap-3.5 p-4 bg-red-500/10 rounded-xl border border-red-500/20">
+            <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+            <p className="text-[14px] text-red-300 leading-relaxed">
               This will disable auto-billing and subscriptions. You can add a new card at any time.
             </p>
           </div>
@@ -815,11 +815,11 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
       {/* Enterprise Contact Modal */}
       <Modal open={showEnterpriseModal} onClose={() => setShowEnterpriseModal(false)} title="Enterprise Partnership" size="md">
         <div className="space-y-6 pt-1">
-          <div className="flex items-start gap-3.5 p-4 bg-amber-50 rounded-xl border border-amber-200/60">
-            <Building2 className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-3.5 p-4 bg-amber-500/10 rounded-xl border border-amber-500/20">
+            <Building2 className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
             <div>
-              <p className="text-[14px] font-medium text-amber-800 mb-1">Custom enterprise solutions</p>
-              <p className="text-[13px] text-amber-700 leading-relaxed">
+              <p className="text-[14px] font-medium text-amber-300 mb-1">Custom enterprise solutions</p>
+              <p className="text-[13px] text-amber-200/80 leading-relaxed">
                 Our team will work with you on dedicated GPU clusters, custom SLAs, volume pricing, and team management features.
               </p>
             </div>
@@ -827,7 +827,7 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
 
           <div className="space-y-4">
             <div>
-              <label className="block text-[13px] font-semibold text-gray-700 mb-1.5">Company</label>
+              <label className="block text-[13px] font-semibold text-text-secondary mb-1.5">Company</label>
               <Input
                 placeholder="Your company name"
                 value={enterpriseForm.company}
@@ -835,7 +835,7 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
               />
             </div>
             <div>
-              <label className="block text-[13px] font-semibold text-gray-700 mb-1.5">Email</label>
+              <label className="block text-[13px] font-semibold text-text-secondary mb-1.5">Email</label>
               <Input
                 type="email"
                 placeholder="you@company.com"
@@ -844,7 +844,7 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
               />
             </div>
             <div>
-              <label className="block text-[13px] font-semibold text-gray-700 mb-1.5">Estimated GPU hours / month</label>
+              <label className="block text-[13px] font-semibold text-text-secondary mb-1.5">Estimated GPU hours / month</label>
               <Input
                 placeholder="e.g. 250, 500, 1000+"
                 value={enterpriseForm.gpu_hours}
@@ -852,9 +852,9 @@ function BillingContent({ stripePromise }: { stripePromise: ReturnType<typeof lo
               />
             </div>
             <div>
-              <label className="block text-[13px] font-semibold text-gray-700 mb-1.5">Message (optional)</label>
+              <label className="block text-[13px] font-semibold text-text-secondary mb-1.5">Message (optional)</label>
               <textarea
-                className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent resize-none"
+                className="w-full rounded-xl border border-white/10 bg-surface-2 px-4 py-3 text-sm text-text-primary placeholder-text-tertiary focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent resize-none"
                 rows={3}
                 placeholder="Tell us about your use case, team size, or any specific requirements..."
                 value={enterpriseForm.message}

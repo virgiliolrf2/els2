@@ -76,12 +76,12 @@ const TagEditor = forwardRef<HTMLDivElement, TagEditorProps>(
     return (
       <div ref={ref} className={`space-y-1.5 ${className}`}>
         {label && (
-          <label className="block text-sm font-medium text-gray-700">{label}</label>
+          <label className="block text-sm font-medium text-gray-300">{label}</label>
         )}
         <div ref={containerRef} className="relative">
           <div
             className={`
-              flex flex-wrap items-center gap-1.5 w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm
+              flex flex-wrap items-center gap-1.5 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm
               focus-within:ring-2 focus-within:ring-brand-500 focus-within:border-transparent
               transition-shadow duration-200
             `}
@@ -121,7 +121,7 @@ const TagEditor = forwardRef<HTMLDivElement, TagEditorProps>(
           </div>
 
           {showSuggestions && filtered.length > 0 && (
-            <div className="absolute z-20 mt-1 w-full rounded-xl border border-gray-200 bg-white shadow-lg py-1 max-h-48 overflow-y-auto">
+            <div className="absolute z-20 mt-1 w-full rounded-xl border border-white/10 bg-surface-2 shadow-lg py-1 max-h-48 overflow-y-auto">
               {filtered.map((suggestion, idx) => (
                 <button
                   key={suggestion}
@@ -133,7 +133,7 @@ const TagEditor = forwardRef<HTMLDivElement, TagEditorProps>(
                   onMouseEnter={() => setHighlightedIndex(idx)}
                   className={`
                     w-full text-left px-3 py-1.5 text-sm transition-colors
-                    ${idx === highlightedIndex ? 'bg-brand-50 text-brand-700' : 'text-gray-700 hover:bg-gray-50'}
+                    ${idx === highlightedIndex ? 'bg-brand-500/10 text-brand-400' : 'text-gray-300 hover:bg-white/[0.06]'}
                   `}
                 >
                   {suggestion}

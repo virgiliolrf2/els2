@@ -368,6 +368,13 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
                 'price_monthly': catalog_entry['amount'] / 100,
             }
 
+        # Worker earnings available for transfer
+        worker_earnings = 0.0
+        try:
+            worker_earnings = float(db.get_worker_balance_sum(wallet_id) or 0)
+        except Exception:
+            pass
+
         return jsonify({
             'balance': float(user.get('balance', 0) or 0),
             'plan': current_plan,
@@ -378,6 +385,7 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
             'extra_hours': extra_hours,
             'extra_cost': extra_cost,
             'extra_rate': extra_rate,
+            'worker_earnings': worker_earnings,
             'transactions': [dict(t) for t in (txs[:20] if txs else [])],
             'spending_limit': user.get('spending_limit'),
             'payment_method': {
@@ -413,6 +421,26 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
             return jsonify({'success': True, 'limit': limit})
 
         return jsonify({'limit': user.get('spending_limit')})
+
+    # ──────────────────── Payout Address ────────────────────
+
+    @app.route('/api/client/billing/payout-address', methods=['GET', 'POST'])
+    def api_billing_payout_address():
+        user = resolve_user(db)
+        if not user:
+            return jsonify({'error': 'Unauthorized'}), 401
+
+        wallet_id = user['wallet_id']
+        if request.method == 'POST':
+            data = request.json or {}
+            address = (data.get('address') or '').strip()
+            if not address:
+                return jsonify({'error': 'Address is required'}), 400
+            db.set_payout_address(wallet_id, address)
+            return jsonify({'success': True, 'address': address})
+
+        address = db.get_payout_address(wallet_id)
+        return jsonify({'address': address})
 
     # ──────────────────── Auto-billing (end of month) ────────────────────
 
@@ -497,6 +525,46 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
             log_master(f"Extra charge error: {e}", type="ERROR")
             return jsonify({'error': str(e)}), 500
 
+    # ──────────────────── Worker Earnings Transfer ────────────────────
+
+    @app.route('/api/client/billing/transfer-earnings', methods=['POST'])
+    def api_transfer_worker_earnings():
+        """Transfer accumulated worker earnings to user's spendable balance."""
+        user = resolve_user(db)
+        if not user:
+            return jsonify({'error': 'Unauthorized'}), 401
+
+        wallet_id = user['wallet_id']
+        worker_balance = float(db.get_worker_balance_sum(wallet_id) or 0)
+
+        if worker_balance <= 0:
+            return jsonify({'error': 'No worker earnings to transfer', 'amount': 0}), 400
+
+        try:
+            # Atomic: add to user balance, reset worker balances, record transaction
+            with db.get_cursor(commit=True) as cur:
+                cur.execute(db._fix_query(
+                    "UPDATE users SET balance = balance + %s WHERE wallet_id = %s"
+                ), (worker_balance, wallet_id))
+                cur.execute(db._fix_query(
+                    "UPDATE workers SET balance = 0 WHERE owner_wallet_id = %s"
+                ), (wallet_id,))
+                cur.execute(db._fix_query(
+                    "INSERT INTO transactions (wallet_id, amount, timestamp, description) VALUES (%s, %s, %s, %s)"
+                ), (wallet_id, worker_balance, time.time(), f"Worker earnings transfer (${worker_balance:.4f})"))
+
+            new_balance = float(db.get_user_balance(wallet_id) or 0)
+            log_master(f"Worker earnings transfer: ${worker_balance:.4f} → {wallet_id[:8]}. New balance: ${new_balance:.2f}")
+
+            return jsonify({
+                'success': True,
+                'transferred': worker_balance,
+                'new_balance': new_balance,
+            })
+        except Exception as e:
+            log_master(f"Worker earnings transfer error: {e}", type="ERROR")
+            return jsonify({'error': str(e)}), 500
+
     # ──────────────────── Webhook (Stripe events) ────────────────────
 
     @app.route('/api/billing/webhook', methods=['POST'])
@@ -530,7 +598,12 @@ def init_billing_routes(app, db, log_fn, logo_svg, client_jobs_ref):
             if sub_id:
                 sub = db.get_subscription_by_stripe_id(sub_id)
                 if sub:
-                    log_master(f"Invoice paid for subscription {sub_id}")
+                    wallet_id = sub.get('wallet_id')
+                    if wallet_id:
+                        db.reset_subscription_period(wallet_id)
+                        log_master(f"Invoice paid for subscription {sub_id} — billing period reset for {wallet_id}")
+                    else:
+                        log_master(f"Invoice paid for subscription {sub_id}")
 
         elif event_type == 'invoice.payment_failed':
             sub_id = obj.get('subscription')

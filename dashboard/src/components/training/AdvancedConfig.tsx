@@ -63,12 +63,12 @@ export default function AdvancedConfig({ config, onChange }: Props) {
     onChange({ ...config, [key]: val })
 
   return (
-    <div className="rounded-xl border border-gray-200 overflow-hidden">
+    <div className="rounded-xl border border-white/10 overflow-hidden">
       <button
         onClick={() => setOpen(!open)}
-        className="w-full flex items-center justify-between px-5 py-4 text-left hover:bg-gray-50 transition-colors"
+        className="w-full flex items-center justify-between px-5 py-4 text-left hover:bg-white/[0.06] transition-colors"
       >
-        <span className="text-sm font-medium text-gray-700">Advanced Settings</span>
+        <span className="text-sm font-medium text-gray-300">Advanced Settings</span>
         <motion.div animate={{ rotate: open ? 180 : 0 }} transition={{ duration: 0.2 }}>
           <ChevronDown className="w-4 h-4 text-gray-400" />
         </motion.div>
@@ -83,10 +83,10 @@ export default function AdvancedConfig({ config, onChange }: Props) {
             transition={{ duration: 0.25 }}
             className="overflow-hidden"
           >
-            <div className="px-5 pb-5 space-y-5 border-t border-gray-100 pt-5">
+            <div className="px-5 pb-5 space-y-5 border-t border-white/[0.06] pt-5">
               {/* Training method */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Training Method</label>
+                <label className="block text-sm font-medium text-gray-300 mb-2">Training Method</label>
                 <div className="flex gap-2 flex-wrap">
                   {METHODS.map((m) => (
                     <button
@@ -96,7 +96,7 @@ export default function AdvancedConfig({ config, onChange }: Props) {
                         px-3 py-1.5 rounded-lg text-sm font-medium transition-colors
                         ${config.training_method === m.value
                           ? 'bg-brand-500 text-white'
-                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                          : 'bg-white/[0.06] text-gray-400 hover:bg-white/15'
                         }
                       `}
                     >
@@ -108,7 +108,7 @@ export default function AdvancedConfig({ config, onChange }: Props) {
 
               {/* Pre-training hint */}
               {config.training_method === 'pretrain' && (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl">
+                <div className="p-3 bg-amber-500/10 border border-amber-200 rounded-xl">
                   <p className="text-sm text-amber-800">
                     <strong>Pre-Training:</strong> Trains all model weights from scratch without LoRA adapters.
                     Requires more VRAM and time but produces a fully custom base model.

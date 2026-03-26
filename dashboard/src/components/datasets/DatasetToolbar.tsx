@@ -72,7 +72,7 @@ export default function DatasetToolbar({
         />
 
         {/* View toggle */}
-        <div className="flex items-center rounded-xl border border-gray-200 bg-white overflow-hidden ml-auto">
+        <div className="flex items-center rounded-xl border border-white/10 bg-white/5 overflow-hidden ml-auto">
           <button
             type="button"
             onClick={() => onViewModeChange('grid')}
@@ -80,7 +80,7 @@ export default function DatasetToolbar({
               p-2 transition-colors duration-200
               ${viewMode === 'grid'
                 ? 'bg-brand-50 text-brand-600'
-                : 'text-gray-400 hover:text-gray-600 hover:bg-gray-50'
+                : 'text-gray-400 hover:text-gray-300 hover:bg-white/[0.06]'
               }
             `}
             title="Grid view"
@@ -94,7 +94,7 @@ export default function DatasetToolbar({
               p-2 transition-colors duration-200
               ${viewMode === 'list'
                 ? 'bg-brand-50 text-brand-600'
-                : 'text-gray-400 hover:text-gray-600 hover:bg-gray-50'
+                : 'text-gray-400 hover:text-gray-300 hover:bg-white/[0.06]'
               }
             `}
             title="List view"

@@ -28,7 +28,7 @@ function SortHeader({ label, sortKeyName, sortKey, sortDir, onSort }: {
   const active = sortKey === sortKeyName
   return (
     <button
-      className="flex items-center gap-1 text-[10px] font-bold text-gray-400 uppercase tracking-[0.08em] hover:text-gray-600 transition-colors"
+      className="flex items-center gap-1 text-[10px] font-bold text-gray-400 uppercase tracking-[0.08em] hover:text-gray-300 transition-colors"
       onClick={() => onSort(sortKeyName)}
     >
       {label}
@@ -38,9 +38,9 @@ function SortHeader({ label, sortKeyName, sortKey, sortDir, onSort }: {
 }
 
 const STATUS_PILL: Record<string, { dot: string; bg: string; text: string }> = {
-  running:   { dot: 'bg-blue-500 animate-pulse', bg: 'bg-blue-50 border-blue-200/50', text: 'text-blue-700' },
-  completed: { dot: 'bg-emerald-500', bg: 'bg-emerald-50 border-emerald-200/50', text: 'text-emerald-700' },
-  failed:    { dot: 'bg-red-500', bg: 'bg-red-50 border-red-200/50', text: 'text-red-700' },
+  running:   { dot: 'bg-blue-500 animate-pulse', bg: 'bg-blue-500/10 border-blue-500/20', text: 'text-blue-400' },
+  completed: { dot: 'bg-emerald-500', bg: 'bg-emerald-500/10 border-emerald-500/20', text: 'text-emerald-400' },
+  failed:    { dot: 'bg-red-500', bg: 'bg-red-500/10 border-red-500/20', text: 'text-red-400' },
 }
 
 export default function Experiments() {
@@ -183,11 +183,11 @@ export default function Experiments() {
             <motion.div {...fadeScale(0.02)}>
               <Card padding="sm">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-violet-100 flex items-center justify-center">
-                    <Beaker className="w-5 h-5 text-violet-600" />
+                  <div className="w-10 h-10 rounded-xl bg-violet-500/10 flex items-center justify-center">
+                    <Beaker className="w-5 h-5 text-violet-400" />
                   </div>
                   <div>
-                    <p className="text-2xl font-display font-bold text-gray-900">{experiments.length}</p>
+                    <p className="text-2xl font-display font-bold text-white">{experiments.length}</p>
                     <p className="text-[11px] text-gray-500 font-medium">Total Experiments</p>
                   </div>
                 </div>
@@ -197,8 +197,8 @@ export default function Experiments() {
             <motion.div {...fadeScale(0.04)}>
               <Card padding="sm">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-100 flex items-center justify-center relative">
-                    <Activity className="w-5 h-5 text-blue-600" />
+                  <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center relative">
+                    <Activity className="w-5 h-5 text-blue-400" />
                     {runningCount > 0 && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-blue-500 rounded-full animate-ping" />}
                   </div>
                   <div>
@@ -212,11 +212,11 @@ export default function Experiments() {
             <motion.div {...fadeScale(0.06)}>
               <Card padding="sm">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center">
-                    <CheckCircle className="w-5 h-5 text-emerald-600" />
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center">
+                    <CheckCircle className="w-5 h-5 text-emerald-400" />
                   </div>
                   <div>
-                    <p className="text-2xl font-display font-bold text-emerald-600">{completedCount}</p>
+                    <p className="text-2xl font-display font-bold text-emerald-400">{completedCount}</p>
                     <p className="text-[11px] text-gray-500 font-medium">Completed</p>
                   </div>
                 </div>
@@ -226,17 +226,17 @@ export default function Experiments() {
             <motion.div {...fadeScale(0.08)}>
               <Card padding="sm">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center">
-                    <TrendingDown className="w-5 h-5 text-amber-600" />
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center">
+                    <TrendingDown className="w-5 h-5 text-amber-400" />
                   </div>
                   <div>
-                    <p className="text-2xl font-display font-bold text-gray-900 font-mono">
+                    <p className="text-2xl font-display font-bold text-white font-mono">
                       {bestExp ? Number(bestExp.metrics!.loss!).toFixed(4) : '--'}
                     </p>
                     <p className="text-[11px] text-gray-500 font-medium">Best Loss</p>
                   </div>
                   {bestExp && (
-                    <span className="ml-auto text-[10px] text-amber-600 bg-amber-50 px-2 py-0.5 rounded-lg font-semibold truncate max-w-[80px]">
+                    <span className="ml-auto text-[10px] text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-lg font-semibold truncate max-w-[80px]">
                       {bestExp.name}
                     </span>
                   )}
@@ -254,13 +254,13 @@ export default function Experiments() {
                 placeholder="Search experiments..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-300 transition-all"
+                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-white/10 bg-surface-2 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500/40 transition-all"
               />
             </div>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm text-gray-600 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-300 transition-all cursor-pointer"
+              className="px-4 py-2.5 rounded-xl border border-white/10 bg-surface-2 text-sm text-gray-400 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500/40 transition-all cursor-pointer"
             >
               <option value="">All Status</option>
               <option value="running">Running</option>
@@ -274,10 +274,10 @@ export default function Experiments() {
 
           {/* Experiment Table — Lab Notebook */}
           <motion.div {...fadeScale(0.12)}>
-            <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-card">
+            <div className="bg-surface-2 rounded-2xl border border-white/10 overflow-hidden shadow-card">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-gray-200 bg-violet-50/40">
+                  <tr className="border-b border-white/10 bg-violet-500/5">
                     <th className="py-3 px-4 text-left w-10">
                       <input
                         type="checkbox"
@@ -299,7 +299,7 @@ export default function Experiments() {
                     <th className="py-3 px-4 text-right"><SortHeader label="Date" sortKeyName="date" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} /></th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100">
+                <tbody className="divide-y divide-white/[0.06]">
                   {sorted.map((exp, idx) => {
                     const isSelected = selectedIds.has(exp.id)
                     const isBest = bestExp?.id === exp.id
@@ -314,9 +314,9 @@ export default function Experiments() {
                       <tr
                         key={exp.id}
                         className={`transition-colors cursor-pointer ${
-                          isBest ? 'bg-amber-50/30 hover:bg-amber-50/50' :
-                          isSelected ? 'bg-violet-50/30 hover:bg-violet-50/40' :
-                          'hover:bg-gray-50/70'
+                          isBest ? 'bg-amber-500/5 hover:bg-amber-500/10' :
+                          isSelected ? 'bg-violet-500/5 hover:bg-violet-500/10' :
+                          'hover:bg-white/[0.06]'
                         }`}
                         onClick={() => toggleSelect(exp.id)}
                       >
@@ -334,7 +334,7 @@ export default function Experiments() {
                         </td>
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-2">
-                            <span className="font-medium text-gray-900">{exp.name}</span>
+                            <span className="font-medium text-white">{exp.name}</span>
                             {isBest && <Badge variant="success">best</Badge>}
                           </div>
                         </td>
@@ -348,11 +348,11 @@ export default function Experiments() {
                           <div className="flex justify-center"><Sparkline data={sparkData} /></div>
                         </td>
                         <td className="py-3.5 px-4 text-right">
-                          <span className={`font-mono text-sm ${isBest ? 'text-emerald-600 font-bold' : 'text-gray-900'}`}>
+                          <span className={`font-mono text-sm ${isBest ? 'text-emerald-400 font-bold' : 'text-white'}`}>
                             {exp.metrics?.loss != null ? Number(exp.metrics.loss).toFixed(4) : '--'}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-right font-mono text-gray-900 hidden sm:table-cell">
+                        <td className="py-3.5 px-4 text-right font-mono text-white hidden sm:table-cell">
                           {exp.metrics?.accuracy != null ? `${(Number(exp.metrics.accuracy) * 100).toFixed(1)}%` : '--'}
                         </td>
                         <td className="py-3.5 px-4 text-right">
@@ -391,17 +391,17 @@ export default function Experiments() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-gray-200">
+                <tr className="border-b border-white/10">
                   <th className="py-3 px-4 text-left text-xs font-semibold text-gray-500 uppercase">Experiment</th>
                   <th className="py-3 px-4 text-left text-xs font-semibold text-gray-500 uppercase">Status</th>
                   <th className="py-3 px-4 text-right text-xs font-semibold text-gray-500 uppercase">Loss</th>
                   <th className="py-3 px-4 text-right text-xs font-semibold text-gray-500 uppercase">Accuracy</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-white/[0.06]">
                 {compareResults.map((exp) => (
-                  <tr key={exp.id} className="hover:bg-gray-50">
-                    <td className="py-3 px-4 font-medium text-gray-900">{exp.name}</td>
+                  <tr key={exp.id} className="hover:bg-white/[0.06]">
+                    <td className="py-3 px-4 font-medium text-white">{exp.name}</td>
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2">
                         <div className={`w-1.5 h-1.5 rounded-full ${STATUS_PILL[exp.status]?.dot || 'bg-gray-400'}`} />

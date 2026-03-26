@@ -57,12 +57,12 @@ export default function DatasetPicker({ value, onChange }: Props) {
               flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-colors
               ${source === s.key
                 ? 'border-brand-500 bg-brand-50'
-                : 'border-gray-100 bg-white hover:border-gray-200'
+                : 'border-white/[0.06] bg-white/5 hover:border-white/10'
               }
             `}
           >
             <s.icon className={`w-5 h-5 ${source === s.key ? 'text-brand-500' : 'text-gray-400'}`} />
-            <span className={`text-sm font-medium ${source === s.key ? 'text-brand-700' : 'text-gray-600'}`}>
+            <span className={`text-sm font-medium ${source === s.key ? 'text-brand-400' : 'text-gray-400'}`}>
               {s.label}
             </span>
           </button>
@@ -85,7 +85,7 @@ export default function DatasetPicker({ value, onChange }: Props) {
           {...getRootProps()}
           className={`
             flex flex-col items-center justify-center p-10 rounded-xl border-2 border-dashed cursor-pointer transition-colors
-            ${isDragActive ? 'border-brand-500 bg-brand-50' : 'border-gray-200 hover:border-gray-300 bg-gray-50'}
+            ${isDragActive ? 'border-brand-500 bg-brand-500/10' : 'border-white/10 hover:border-white/20 bg-white/[0.03]'}
           `}
         >
           <input {...getInputProps()} />
@@ -94,7 +94,7 @@ export default function DatasetPicker({ value, onChange }: Props) {
           ) : (
             <>
               <CloudUpload className={`w-10 h-10 mb-3 ${isDragActive ? 'text-brand-500' : 'text-gray-400'}`} />
-              <p className="text-sm font-medium text-gray-700">
+              <p className="text-sm font-medium text-gray-300">
                 {isDragActive ? 'Drop file here' : 'Drag & drop or click to upload'}
               </p>
               <p className="text-xs text-gray-500 mt-1">JSON, JSONL, CSV, or Parquet</p>
@@ -119,13 +119,13 @@ export default function DatasetPicker({ value, onChange }: Props) {
                 w-full flex items-center gap-3 p-3 rounded-xl border-2 text-left transition-colors
                 ${value === ds.filename
                   ? 'border-brand-500 bg-brand-50'
-                  : 'border-gray-100 bg-white hover:border-gray-200'
+                  : 'border-white/[0.06] bg-white/5 hover:border-white/10'
                 }
               `}
             >
               <FileText className="w-5 h-5 text-gray-400 shrink-0" />
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-gray-900 truncate">{ds.filename}</p>
+                <p className="text-sm font-medium text-white truncate">{ds.filename}</p>
                 <p className="text-xs text-gray-500">{ds.rows} rows &middot; {ds.format} &middot; {ds.size}</p>
               </div>
               {value === ds.filename && (
@@ -138,7 +138,7 @@ export default function DatasetPicker({ value, onChange }: Props) {
 
       {/* Selected indicator */}
       {value && (
-        <div className="flex items-center gap-2 px-4 py-3 bg-emerald-50 rounded-xl border border-emerald-200">
+        <div className="flex items-center gap-2 px-4 py-3 bg-emerald-500/10 rounded-xl border border-emerald-500/30">
           <Check className="w-4 h-4 text-emerald-500" />
           <span className="text-sm text-emerald-700 font-medium truncate">
             Dataset: <span className="font-mono">{value}</span>

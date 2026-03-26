@@ -75,18 +75,18 @@ function KanbanColumnView({
         rounded-2xl border transition-all duration-200
         ${isDragOver
           ? 'border-brand-300 bg-brand-50/30 shadow-brand-sm'
-          : 'border-gray-200 bg-gray-50/50'
+          : 'border-white/10 bg-white/[0.03]'
         }
       `}
       onDragOver={(e) => onDragOver(e, column.stage)}
       onDrop={(e) => onDropEvent(e, column.stage)}
     >
       {/* Column header */}
-      <div className="px-4 py-3 border-b border-gray-100/80">
+      <div className="px-4 py-3 border-b border-white/[0.06]">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className={`w-2 h-2 rounded-full ${column.dot}`} />
-            <h3 className="text-sm font-semibold text-gray-700">{column.label}</h3>
+            <h3 className="text-sm font-semibold text-gray-300">{column.label}</h3>
           </div>
           <Badge variant={stageBadgeVariant[column.stage] ?? 'default'}>
             {items.length}
@@ -144,7 +144,7 @@ function KanbanColumnView({
               transition-colors duration-200
               ${isDragOver
                 ? 'border-brand-300 bg-brand-50/30'
-                : 'border-gray-200 bg-white/50'
+                : 'border-white/10 bg-white/5'
               }
             `}
           >

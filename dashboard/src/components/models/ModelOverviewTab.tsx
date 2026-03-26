@@ -81,7 +81,7 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
     >
       {/* Header */}
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-xl font-display font-semibold text-gray-900">
+        <h2 className="text-xl font-display font-semibold text-white">
           {model.name}
         </h2>
         <Badge variant="purple">v{model.version}</Badge>
@@ -93,7 +93,7 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
       {/* Description */}
       <Card padding="md">
         <div className="space-y-3">
-          <label className="block text-sm font-medium text-gray-700">
+          <label className="block text-sm font-medium text-gray-300">
             Description
           </label>
           <textarea
@@ -102,7 +102,7 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
             rows={3}
             placeholder="Describe this model..."
             className="
-              w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm
+              w-full rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white
               placeholder:text-gray-400 resize-none
               focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent
             "
@@ -140,7 +140,7 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
       {/* Key Metrics */}
       {metricEntries.length > 0 && (
         <div>
-          <h3 className="text-sm font-semibold text-gray-700 mb-3">
+          <h3 className="text-sm font-semibold text-gray-300 mb-3">
             Key Metrics
           </h3>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
@@ -149,7 +149,7 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
                 <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">
                   {key.replace(/_/g, ' ')}
                 </p>
-                <p className="text-lg font-semibold font-mono text-gray-900">
+                <p className="text-lg font-semibold font-mono text-white">
                   {formatMetricValue(value)}
                 </p>
               </Card>
@@ -160,7 +160,7 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
 
       {/* Lineage Info */}
       <Card padding="md">
-        <h3 className="text-sm font-semibold text-gray-700 mb-4">
+        <h3 className="text-sm font-semibold text-gray-300 mb-4">
           Lineage
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -183,12 +183,12 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
 
           {model.model_path && (
             <div className="flex items-start gap-3">
-              <div className="p-2 bg-gray-100 rounded-lg text-gray-500">
+              <div className="p-2 bg-white/[0.06] rounded-lg text-gray-500">
                 <FolderOpen className="w-4 h-4" />
               </div>
               <div className="min-w-0">
                 <p className="text-xs text-gray-500">Model Path</p>
-                <p className="text-sm font-mono text-gray-700 truncate">
+                <p className="text-sm font-mono text-gray-300 truncate">
                   {model.model_path}
                 </p>
               </div>
@@ -196,24 +196,24 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
           )}
 
           <div className="flex items-start gap-3">
-            <div className="p-2 bg-gray-100 rounded-lg text-gray-500">
+            <div className="p-2 bg-white/[0.06] rounded-lg text-gray-500">
               <Calendar className="w-4 h-4" />
             </div>
             <div>
               <p className="text-xs text-gray-500">Created</p>
-              <p className="text-sm text-gray-700">
+              <p className="text-sm text-gray-300">
                 {formatTimestamp(model.created_at)}
               </p>
             </div>
           </div>
 
           <div className="flex items-start gap-3">
-            <div className="p-2 bg-gray-100 rounded-lg text-gray-500">
+            <div className="p-2 bg-white/[0.06] rounded-lg text-gray-500">
               <Clock className="w-4 h-4" />
             </div>
             <div>
               <p className="text-xs text-gray-500">Last Updated</p>
-              <p className="text-sm text-gray-700">
+              <p className="text-sm text-gray-300">
                 {formatTimestamp(model.updated_at)}
               </p>
             </div>
@@ -224,7 +224,7 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
       {/* Deployment Info */}
       {deployment && (
         <Card padding="md">
-          <h3 className="text-sm font-semibold text-gray-700 mb-4 flex items-center gap-2">
+          <h3 className="text-sm font-semibold text-gray-300 mb-4 flex items-center gap-2">
             <Globe className="w-4 h-4 text-brand-500" />
             Deployment
           </h3>
@@ -232,7 +232,7 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
             {deployment.endpoint_name && (
               <div>
                 <p className="text-xs text-gray-500">Endpoint</p>
-                <p className="text-sm font-medium text-gray-900">
+                <p className="text-sm font-medium text-white">
                   {deployment.endpoint_name}
                 </p>
               </div>
@@ -242,7 +242,7 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
                 <Server className="w-3.5 h-3.5 text-gray-400 mt-0.5" />
                 <div>
                   <p className="text-xs text-gray-500">Instance Type</p>
-                  <p className="text-sm font-mono text-gray-700">
+                  <p className="text-sm font-mono text-gray-300">
                     {deployment.instance_type}
                   </p>
                 </div>
@@ -251,7 +251,7 @@ export default function ModelOverviewTab({ model }: ModelOverviewTabProps) {
             {deployment.deployed_at && (
               <div>
                 <p className="text-xs text-gray-500">Deployed</p>
-                <p className="text-sm text-gray-700">
+                <p className="text-sm text-gray-300">
                   {formatTimestamp(deployment.deployed_at)}
                 </p>
               </div>

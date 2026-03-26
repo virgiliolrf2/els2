@@ -27,10 +27,10 @@ const FORMAT_ICON: Record<string, React.ReactNode> = {
 }
 
 const FORMAT_COLOR: Record<string, string> = {
-  json: 'bg-amber-100 text-amber-600',
-  jsonl: 'bg-purple-100 text-purple-600',
-  csv: 'bg-emerald-100 text-emerald-600',
-  parquet: 'bg-blue-100 text-blue-600',
+  json: 'bg-amber-500/20 text-amber-400',
+  jsonl: 'bg-purple-500/20 text-purple-400',
+  csv: 'bg-emerald-500/20 text-emerald-400',
+  parquet: 'bg-blue-500/20 text-blue-400',
 }
 
 const FORMAT_BADGE_VARIANT: Record<string, 'success' | 'info' | 'warning' | 'purple' | 'default'> = {
@@ -76,7 +76,7 @@ export default function DatasetCard({
   const [hovered, setHovered] = useState(false)
 
   const fmt = dataset.format.toLowerCase()
-  const iconBg = FORMAT_COLOR[fmt] ?? 'bg-gray-100 text-gray-500'
+  const iconBg = FORMAT_COLOR[fmt] ?? 'bg-white/[0.06] text-gray-500'
   const icon = FORMAT_ICON[fmt] ?? <FileText className="w-5 h-5" />
   const badgeVariant = FORMAT_BADGE_VARIANT[fmt] ?? 'default'
   const displayTags = tags ?? dataset.tags ?? []
@@ -97,7 +97,7 @@ export default function DatasetCard({
             type="checkbox"
             checked={selected}
             onChange={(e) => onSelect(e.target.checked)}
-            className="w-4 h-4 rounded-md border-gray-300 text-brand-500 focus:ring-brand-500
+            className="w-4 h-4 rounded-md border-white/15 text-brand-500 focus:ring-brand-500
                        cursor-pointer transition-opacity duration-200
                        opacity-0 group-hover:opacity-100 data-[checked]:opacity-100"
             style={{ opacity: selected ? 1 : undefined }}
@@ -124,7 +124,7 @@ export default function DatasetCard({
           </div>
 
           {/* Filename */}
-          <p className="text-sm font-semibold text-gray-900 truncate mb-1" title={dataset.filename}>
+          <p className="text-sm font-semibold text-white truncate mb-1" title={dataset.filename}>
             {dataset.filename}
           </p>
 
@@ -144,13 +144,13 @@ export default function DatasetCard({
               {displayTags.slice(0, 4).map((tag) => (
                 <span
                   key={tag}
-                  className="inline-block px-2 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 text-gray-600"
+                  className="inline-block px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.06] text-gray-400"
                 >
                   {tag}
                 </span>
               ))}
               {displayTags.length > 4 && (
-                <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 text-gray-500">
+                <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.06] text-gray-500">
                   +{displayTags.length - 4}
                 </span>
               )}
@@ -175,7 +175,7 @@ export default function DatasetCard({
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onOpen() }}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-brand-500 hover:bg-brand-50 transition-colors"
+            className="p-1.5 rounded-lg text-gray-400 hover:text-brand-500 hover:bg-brand-500/10 transition-colors"
             title="Open"
           >
             <Eye className="w-4 h-4" />
@@ -184,7 +184,7 @@ export default function DatasetCard({
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onDownload() }}
-              className="p-1.5 rounded-lg text-gray-400 hover:text-blue-500 hover:bg-blue-50 transition-colors"
+              className="p-1.5 rounded-lg text-gray-400 hover:text-blue-500 hover:bg-blue-500/10 transition-colors"
               title="Download"
             >
               <Download className="w-4 h-4" />
@@ -194,7 +194,7 @@ export default function DatasetCard({
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onDuplicate() }}
-              className="p-1.5 rounded-lg text-gray-400 hover:text-purple-500 hover:bg-purple-50 transition-colors"
+              className="p-1.5 rounded-lg text-gray-400 hover:text-purple-500 hover:bg-purple-500/10 transition-colors"
               title="Duplicate"
             >
               <Copy className="w-4 h-4" />
@@ -203,7 +203,7 @@ export default function DatasetCard({
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onDelete() }}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+            className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-500/10 transition-colors"
             title="Delete"
           >
             <Trash2 className="w-4 h-4" />

@@ -441,7 +441,7 @@ export default function ChatBubble() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
             transition={{ duration: 0.2 }}
-            className="pointer-events-auto fixed bottom-24 right-6 w-[400px] h-[560px] max-sm:right-2 max-sm:left-2 max-sm:bottom-20 max-sm:w-auto max-sm:h-[calc(100vh-6rem)] bg-white dark:bg-gray-800 rounded-2xl shadow-elevated flex flex-col overflow-hidden border border-gray-200/50 dark:border-gray-700/50"
+            className="pointer-events-auto fixed bottom-24 right-6 w-[400px] h-[560px] max-sm:right-2 max-sm:left-2 max-sm:bottom-20 max-sm:w-auto max-sm:h-[calc(100vh-6rem)] bg-surface-2 rounded-2xl shadow-elevated flex flex-col overflow-hidden border border-white/10"
           >
             {/* Header */}
             <div className="shrink-0 bg-gradient-to-r from-brand-500 to-brand-600 px-4 py-3 flex items-center justify-between">
@@ -477,9 +477,9 @@ export default function ChatBubble() {
             {/* Messages area */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {messages.length === 0 && (
-                <div className="text-center text-sm text-gray-400 dark:text-gray-500 mt-8">
+                <div className="text-center text-sm text-gray-500 mt-8">
                   <ElysiumAIIcon size={32} className="mx-auto mb-3 text-brand-300" />
-                  <p className="font-medium text-gray-600 dark:text-gray-300">Hi! I'm Elysium AI</p>
+                  <p className="font-medium text-gray-300">Hi! I'm Elysium AI</p>
                   <p className="mt-1">Ask me about training models, managing jobs, or navigating the platform.</p>
                 </div>
               )}
@@ -496,7 +496,7 @@ export default function ChatBubble() {
               {/* Loading indicator */}
               {isLoading && (
                 <div className="flex justify-start">
-                  <div className="bg-gray-100 dark:bg-gray-700 rounded-2xl rounded-bl-sm px-4 py-3 flex gap-1.5">
+                  <div className="bg-white/[0.06] rounded-2xl rounded-bl-sm px-4 py-3 flex gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-gray-400 animate-bounce" style={{ animationDelay: '0ms' }} />
                     <span className="w-1.5 h-1.5 rounded-full bg-gray-400 animate-bounce" style={{ animationDelay: '150ms' }} />
                     <span className="w-1.5 h-1.5 rounded-full bg-gray-400 animate-bounce" style={{ animationDelay: '300ms' }} />
@@ -508,7 +508,7 @@ export default function ChatBubble() {
             </div>
 
             {/* Input bar */}
-            <div className="shrink-0 border-t border-gray-100 dark:border-gray-700 p-3">
+            <div className="shrink-0 border-t border-white/[0.06] p-3">
               <div className="flex items-end gap-2">
                 <textarea
                   ref={textareaRef}
@@ -517,7 +517,7 @@ export default function ChatBubble() {
                   onKeyDown={handleKeyDown}
                   placeholder="Ask me anything..."
                   rows={1}
-                  className="flex-1 resize-none rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-400 transition-colors"
+                  className="flex-1 resize-none rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-400 transition-colors"
                   maxLength={2000}
                 />
                 <button

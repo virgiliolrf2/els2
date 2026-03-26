@@ -303,10 +303,10 @@ function TransactionHistory({
             <div key={tx.id} className="flex items-center gap-3 py-2.5 px-1">
               <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                 isRefund
-                  ? 'bg-blue-50'
+                  ? 'bg-blue-500/10'
                   : isCredit
-                    ? 'bg-green-50'
-                    : 'bg-red-50'
+                    ? 'bg-green-500/10'
+                    : 'bg-red-500/10'
               }`}>
                 {isRefund ? (
                   <RotateCcw className="w-3.5 h-3.5 text-blue-500" />

@@ -54,7 +54,7 @@ export default function FairnessGauge({
         </svg>
         {/* Value text */}
         <div className="absolute inset-x-0 bottom-0 flex flex-col items-center">
-          <span className="text-lg font-bold text-gray-900">{value.toFixed(2)}</span>
+          <span className="text-lg font-bold text-white">{value.toFixed(2)}</span>
         </div>
       </div>
 

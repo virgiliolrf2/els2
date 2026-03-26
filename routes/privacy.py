@@ -265,7 +265,7 @@ def init_privacy_routes(app, db, datasets_dir, log_fn=None,
             retention_manager.submit_deletion_proof(
                 worker_id=worker_id, job_id=job_id,
                 dataset_id=dataset_id, workspace_hash=workspace_hash,
-                timestamp=timestamp, signature=signature,
+                signature=signature,
             )
 
         if provenance_tracker:

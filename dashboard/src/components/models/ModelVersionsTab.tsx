@@ -74,7 +74,7 @@ export default function ModelVersionsTab({ modelId }: ModelVersionsTabProps) {
       {/* Model name header */}
       {data?.name && (
         <div className="mb-6">
-          <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
+          <h3 className="text-sm font-semibold text-gray-300 flex items-center gap-2">
             <GitBranch className="w-4 h-4 text-brand-500" />
             Version History &mdash; {data.name}
           </h3>
@@ -84,7 +84,7 @@ export default function ModelVersionsTab({ modelId }: ModelVersionsTabProps) {
       {/* Timeline */}
       <div className="relative">
         {/* Vertical timeline line */}
-        <div className="absolute left-5 top-4 bottom-4 w-px bg-gradient-to-b from-brand-300 via-brand-200 to-gray-200" />
+        <div className="absolute left-5 top-4 bottom-4 w-px bg-gradient-to-b from-brand-300 via-brand-200/50 to-white/10" />
 
         <div className="space-y-4">
           {versions.map((version, index) => {
@@ -126,7 +126,7 @@ export default function ModelVersionsTab({ modelId }: ModelVersionsTabProps) {
                     {/* Version info */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
-                        <span className="text-base font-semibold font-mono text-gray-900">
+                        <span className="text-base font-semibold font-mono text-white">
                           v{version.version}
                         </span>
                         <Badge variant={variant} dot={isProduction}>
@@ -153,7 +153,7 @@ export default function ModelVersionsTab({ modelId }: ModelVersionsTabProps) {
                             >
                               <BarChart3 className="w-3 h-3" />
                               <span className="text-gray-400">{key.replace(/_/g, ' ')}:</span>
-                              <span className="font-mono text-gray-700 font-medium">
+                              <span className="font-mono text-gray-300 font-medium">
                                 {formatMetricValue(value)}
                               </span>
                             </div>

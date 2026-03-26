@@ -59,7 +59,7 @@ function Section({ title, icon, children, delay = 0 }: SectionProps) {
         <div className="flex-1 pb-6">
           <div className="flex items-center gap-2 mb-3">
             <span className="text-brand-500">{icon}</span>
-            <h3 className="text-base font-display font-semibold text-gray-900">
+            <h3 className="text-base font-display font-semibold text-white">
               {title}
             </h3>
           </div>
@@ -190,7 +190,7 @@ export default function ModelCardTab({ modelId }: ModelCardTabProps) {
         {/* Header */}
         <div className="flex items-start justify-between mb-6">
           <div>
-            <h2 className="text-2xl font-display font-bold text-gray-900">
+            <h2 className="text-2xl font-display font-bold text-white">
               {card.model_name}
             </h2>
             <div className="flex items-center gap-2 mt-2">
@@ -217,7 +217,7 @@ export default function ModelCardTab({ modelId }: ModelCardTabProps) {
         </div>
 
         {/* Meta info */}
-        <div className="flex flex-wrap items-center gap-4 text-xs text-gray-500 mb-8 pb-6 border-b border-gray-100">
+        <div className="flex flex-wrap items-center gap-4 text-xs text-gray-500 mb-8 pb-6 border-b border-white/[0.06]">
           <span className="flex items-center gap-1">
             <Calendar className="w-3.5 h-3.5" />
             {formatTimestamp(card.created_at)}
@@ -234,28 +234,28 @@ export default function ModelCardTab({ modelId }: ModelCardTabProps) {
         <div className="space-y-2">
           {/* Model Details */}
           <Section title="Model Details" icon={<FileText className="w-4 h-4" />} delay={0.05}>
-            <p className="text-sm text-gray-600 leading-relaxed">
+            <p className="text-sm text-gray-400 leading-relaxed">
               {card.description || 'No description provided.'}
             </p>
           </Section>
 
           {/* Intended Use */}
           <Section title="Intended Use" icon={<Target className="w-4 h-4" />} delay={0.1}>
-            <p className="text-sm text-gray-600 leading-relaxed">
+            <p className="text-sm text-gray-400 leading-relaxed">
               {card.intended_use || 'Not specified.'}
             </p>
           </Section>
 
           {/* Training Data */}
           <Section title="Training Data" icon={<Database className="w-4 h-4" />} delay={0.15}>
-            <p className="text-sm text-gray-600 leading-relaxed">
+            <p className="text-sm text-gray-400 leading-relaxed">
               {card.training_data || 'Not specified.'}
             </p>
           </Section>
 
           {/* Training Method */}
           <Section title="Training Method" icon={<Cpu className="w-4 h-4" />} delay={0.2}>
-            <p className="text-sm text-gray-600 leading-relaxed">
+            <p className="text-sm text-gray-400 leading-relaxed">
               {card.training_method || 'Not specified.'}
             </p>
           </Section>
@@ -265,9 +265,9 @@ export default function ModelCardTab({ modelId }: ModelCardTabProps) {
             {hpEntries.length > 0 ? (
               <div className="grid grid-cols-2 gap-x-8 gap-y-2">
                 {hpEntries.map(([key, value]) => (
-                  <div key={key} className="flex items-center justify-between py-1.5 border-b border-gray-50">
+                  <div key={key} className="flex items-center justify-between py-1.5 border-b border-white/[0.03]">
                     <span className="text-sm text-gray-500">{key.replace(/_/g, ' ')}</span>
-                    <span className="text-sm font-mono text-gray-900">{String(value)}</span>
+                    <span className="text-sm font-mono text-white">{String(value)}</span>
                   </div>
                 ))}
               </div>
@@ -279,10 +279,10 @@ export default function ModelCardTab({ modelId }: ModelCardTabProps) {
           {/* Performance Metrics */}
           <Section title="Performance Metrics" icon={<BarChart3 className="w-4 h-4" />} delay={0.3}>
             {metricEntries.length > 0 ? (
-              <div className="overflow-hidden rounded-xl border border-gray-100">
+              <div className="overflow-hidden rounded-xl border border-white/[0.06]">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="bg-gray-50">
+                    <tr className="bg-white/[0.03]">
                       <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wider">
                         Metric
                       </th>
@@ -291,11 +291,11 @@ export default function ModelCardTab({ modelId }: ModelCardTabProps) {
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-50">
+                  <tbody className="divide-y divide-white/[0.03]">
                     {metricEntries.map(([key, value]) => (
-                      <tr key={key} className="hover:bg-gray-50/50 transition-colors">
-                        <td className="px-4 py-2.5 text-gray-700">{key.replace(/_/g, ' ')}</td>
-                        <td className="px-4 py-2.5 text-right font-mono text-gray-900">
+                      <tr key={key} className="hover:bg-white/[0.06] transition-colors">
+                        <td className="px-4 py-2.5 text-gray-400">{key.replace(/_/g, ' ')}</td>
+                        <td className="px-4 py-2.5 text-right font-mono text-white">
                           {formatMetricValue(value)}
                         </td>
                       </tr>
@@ -310,14 +310,14 @@ export default function ModelCardTab({ modelId }: ModelCardTabProps) {
 
           {/* Limitations */}
           <Section title="Limitations" icon={<AlertTriangle className="w-4 h-4" />} delay={0.35}>
-            <p className="text-sm text-gray-600 leading-relaxed">
+            <p className="text-sm text-gray-400 leading-relaxed">
               {card.limitations || 'Not specified.'}
             </p>
           </Section>
 
           {/* Ethical Considerations */}
           <Section title="Ethical Considerations" icon={<Shield className="w-4 h-4" />} delay={0.4}>
-            <p className="text-sm text-gray-600 leading-relaxed">
+            <p className="text-sm text-gray-400 leading-relaxed">
               {card.ethical_considerations || 'Not specified.'}
             </p>
           </Section>

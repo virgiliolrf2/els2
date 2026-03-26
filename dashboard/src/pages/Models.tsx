@@ -123,9 +123,9 @@ export default function Models() {
   }, [kanbanItems, searchQuery, stageFilter])
 
   const columns: { stage: 'draft' | 'staging' | 'production'; label: string; dot: string; bg: string }[] = [
-    { stage: 'draft', label: 'Draft', dot: 'bg-gray-400', bg: 'bg-gray-50/50' },
-    { stage: 'staging', label: 'Staging', dot: 'bg-amber-400', bg: 'bg-amber-50/30' },
-    { stage: 'production', label: 'Production', dot: 'bg-emerald-400', bg: 'bg-emerald-50/30' },
+    { stage: 'draft', label: 'Draft', dot: 'bg-gray-400', bg: 'bg-white/[0.03]' },
+    { stage: 'staging', label: 'Staging', dot: 'bg-amber-400', bg: 'bg-amber-500/5' },
+    { stage: 'production', label: 'Production', dot: 'bg-emerald-400', bg: 'bg-emerald-500/5' },
   ]
 
   const findItem = useCallback(
@@ -274,7 +274,7 @@ export default function Models() {
       {/* Stage Count Strip — Forge Identity */}
       {!isLoading && kanbanItems.length > 0 && (
         <motion.div {...fadeUp(0)} className="mb-5">
-          <div className="flex items-center gap-3 px-5 py-3 rounded-xl bg-gradient-to-r from-emerald-50/80 via-white to-emerald-50/80 border border-emerald-200/30">
+          <div className="flex items-center gap-3 px-5 py-3 rounded-xl bg-gradient-to-r from-emerald-500/5 via-white/5 to-emerald-500/5 border border-emerald-500/15">
             <Box className="w-4 h-4 text-emerald-500" />
             <div className="flex items-center gap-4 text-sm">
               {columns.map((col) => {
@@ -282,7 +282,7 @@ export default function Models() {
                 return (
                   <span key={col.stage} className="flex items-center gap-1.5">
                     <span className={`w-2 h-2 rounded-full ${col.dot}`} />
-                    <span className="font-display font-bold text-gray-900">{count}</span>
+                    <span className="font-display font-bold text-white">{count}</span>
                     <span className="text-gray-500">{col.label}</span>
                   </span>
                 )
@@ -388,7 +388,7 @@ export default function Models() {
                     )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-gray-900 truncate">{item.name}</span>
+                        <span className="text-sm font-semibold text-white truncate">{item.name}</span>
                         {item.version && (
                           <Badge variant="purple">v{item.version}</Badge>
                         )}
@@ -455,7 +455,7 @@ export default function Models() {
                 <Card hover className="cursor-pointer" onClick={() => handleDetails(item.id)}>
                   <div className="flex items-start justify-between mb-3">
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-gray-900 truncate">{item.name}</p>
+                      <p className="text-sm font-semibold text-white truncate">{item.name}</p>
                       {item.version && (
                         <span className="text-xs text-gray-500">Version {item.version}</span>
                       )}
@@ -468,18 +468,18 @@ export default function Models() {
                     {item.loss != null && (
                       <div className="flex justify-between">
                         <span>Loss</span>
-                        <span className="font-mono text-gray-700">{item.loss.toFixed(4)}</span>
+                        <span className="font-mono text-gray-300">{item.loss.toFixed(4)}</span>
                       </div>
                     )}
                     {item.method && (
                       <div className="flex justify-between">
                         <span>Method</span>
-                        <span className="text-gray-700">{item.method}</span>
+                        <span className="text-gray-300">{item.method}</span>
                       </div>
                     )}
                     <div className="flex justify-between">
                       <span>Created</span>
-                      <span className="text-gray-700">{item.timeAgo}</span>
+                      <span className="text-gray-300">{item.timeAgo}</span>
                     </div>
                   </div>
                   {item.tags && item.tags.length > 0 && (

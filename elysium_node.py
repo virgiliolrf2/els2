@@ -91,6 +91,110 @@ CONFIG_FILE = EXEC_DIR / "elysium_config.json"
 for d in [WORKSPACE, JOBS_DIR]:
     if not d.exists(): d.mkdir(parents=True, exist_ok=True)
 
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# RoleManager — Handles dynamic role transitions from SwarmAllocator
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class RoleManager:
+    """
+    Manages worker role transitions based on SwarmAllocator instructions
+    received via heartbeat response. Implements a 4-state FSM:
+    STABLE → DRAINING → PRELOADING → TRANSITIONING → STABLE
+    """
+
+    VALID_ROLES = {"trainer", "inference", "aggregator", "pipeline_stage",
+                   "validator", "preprocessor", "standby"}
+
+    def __init__(self, initial_mode: str = "training"):
+        # Map CLI mode to role
+        role_map = {"training": "trainer", "inference": "inference", "both": "trainer"}
+        self.current_role = role_map.get(initial_mode, "trainer")
+        self.transition_state = "stable"
+        self.preload_complete = False
+        self.idle_since = None
+        self._target_role = None
+        self._drain_deadline = 0.0
+        self._preload_instructions = {}
+        self._is_busy = False  # Set by training/inference loops
+
+    def set_busy(self, busy: bool):
+        """Called by training/inference loops to signal active work."""
+        self._is_busy = busy
+        if busy:
+            self.idle_since = None
+        elif self.idle_since is None:
+            self.idle_since = time.time()
+
+    def process_heartbeat_response(self, response: dict):
+        """Parse role_assignment from heartbeat response."""
+        ra = response.get("role_assignment")
+        if not ra:
+            return
+
+        assigned_role = ra.get("assigned_role", "")
+        if assigned_role not in self.VALID_ROLES:
+            return
+
+        # Only start transition if we're stable and role is different
+        if assigned_role != self.current_role and self.transition_state == "stable":
+            self._target_role = assigned_role
+            self._drain_deadline = ra.get("drain_deadline", time.time() + 30)
+            self._preload_instructions = ra.get("preload_instructions", {})
+            self.transition_state = "draining"
+            print(f"[ROLE] Transition started: {self.current_role} → {assigned_role}", flush=True)
+
+    def tick(self):
+        """Advance FSM state. Called in main loop (~2s interval)."""
+        if self.transition_state == "draining":
+            # Check if work is drained or deadline expired
+            if not self._is_busy or time.time() > self._drain_deadline:
+                self.transition_state = "preloading"
+                self._start_preload()
+
+        elif self.transition_state == "preloading":
+            if self.preload_complete:
+                self.transition_state = "transitioning"
+                self._finalize_transition()
+
+        elif self.transition_state == "transitioning":
+            # Transition complete
+            old = self.current_role
+            self.current_role = self._target_role
+            self.transition_state = "stable"
+            self.preload_complete = False
+            self._target_role = None
+            print(f"[ROLE] Transition complete: {old} → {self.current_role}", flush=True)
+
+    def _start_preload(self):
+        """Begin preloading resources for the new role."""
+        # For most roles, preload is instant
+        # Inference requires model download — handled asynchronously
+        if self._target_role == "inference":
+            model_id = self._preload_instructions.get("model_id", "")
+            if model_id:
+                print(f"[ROLE] Preloading inference model: {model_id}", flush=True)
+                # In production: trigger async model download here
+                # For now, mark complete immediately (model will be loaded on first request)
+            self.preload_complete = True
+        else:
+            # Trainer, aggregator, validator, preprocessor, standby — no preload needed
+            self.preload_complete = True
+
+    def _finalize_transition(self):
+        """Final setup before switching to new role."""
+        pass  # Subsystem registration handled by master via allocator notifications
+
+    def get_heartbeat_fields(self) -> dict:
+        """Fields to include in heartbeat payload."""
+        return {
+            "current_role": self.current_role,
+            "transition_ack": self.transition_state,
+            "preload_complete": self.preload_complete,
+            "idle_since": self.idle_since,
+        }
+
+
 # --- EXIT CLEANUP (atexit) ---
 import atexit
 
@@ -881,6 +985,10 @@ def main():
             print("[NODE] WARNING: Inference server failed to start, falling back to training-only", flush=True)
             inference_server = None
 
+    # 2.2 RoleManager for SwarmAllocator dynamic role assignment
+    role_manager = RoleManager(initial_mode=args.mode)
+    print(f"[NODE] RoleManager initialized (initial role: {role_manager.current_role})", flush=True)
+
     # 2.5 P2P DHT Initialization
     # Start a DHT node on localhost. Initial peers would be a known bootstrap node.
     # For this MVP, we might run a separate DHT process or just init locally.
@@ -1096,7 +1204,20 @@ def main():
                 "hardware": hw,
                 "wallet_id": wallet_id,
                 "worker_mode": args.mode,
+                # SwarmAllocator role fields
+                **role_manager.get_heartbeat_fields(),
             }
+
+            # Report GPU utilization for allocator fitness scoring
+            try:
+                import subprocess as _sp
+                _nvout = _sp.check_output(
+                    ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+                    timeout=5
+                ).decode().strip()
+                heartbeat_data["gpu_utilization"] = float(_nvout.split("\n")[0]) / 100.0
+            except Exception:
+                heartbeat_data["gpu_utilization"] = 0.0
 
             # Generate TEE attestation every 30 minutes (every 900 heartbeats at 2s interval)
             if poll_count % 900 == 0 or poll_count == 0:
@@ -1130,10 +1251,19 @@ def main():
                     elif poll_count % 150 == 0:
                         inference_server.measure_capacity()
 
-            requests.post(f"{args.master_url}/api/job/heartbeat",
+            _hb_resp = requests.post(f"{args.master_url}/api/job/heartbeat",
                           json=heartbeat_data,
                           headers=_auth_headers())
-            
+
+            # Process SwarmAllocator role assignment from heartbeat response
+            try:
+                if _hb_resp.status_code == 200:
+                    _hb_json = _hb_resp.json()
+                    role_manager.process_heartbeat_response(_hb_json)
+                    role_manager.tick()
+            except Exception:
+                pass
+
             time.sleep(2)
             
         except Exception as e:
