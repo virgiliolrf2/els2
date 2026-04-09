@@ -151,14 +151,14 @@ export function useJob(id: string) {
       const res = await api.get<{ job: Job } | Job>(`/v1/jobs/${id}`)
       const job = res && 'job' in res ? res.job : res
       // Normalize backend field names
-      if (job && !job.created_at && (job as Record<string, unknown>).created) {
-        job.created_at = (job as Record<string, unknown>).created as number
+      if (job && !job.created_at && (job as unknown as Record<string, unknown>).created) {
+        job.created_at = (job as unknown as Record<string, unknown>).created as number
       }
-      if (job && !job.dataset && (job as Record<string, unknown>).hf_dataset_id) {
-        job.dataset = (job as Record<string, unknown>).hf_dataset_id as string
+      if (job && !job.dataset && (job as unknown as Record<string, unknown>).hf_dataset_id) {
+        job.dataset = (job as unknown as Record<string, unknown>).hf_dataset_id as string
       }
       if (job && !job.step) {
-        job.step = (job as Record<string, unknown>).total_steps_completed as number ?? 0
+        job.step = (job as unknown as Record<string, unknown>).total_steps_completed as number ?? 0
       }
       return job
     },

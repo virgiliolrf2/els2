@@ -98,8 +98,10 @@ def node_login():
     if not user or not check_password_hash(user.get('password_hash', ''), password):
         return jsonify({"status": "error", "message": "Invalid email or password"}), 401
 
-    if not user.get('email_verified', 0):
-        return jsonify({"status": "error", "message": "Please verify your email before logging in. Check your inbox."}), 401
+    # MVP: skip email verification check (SMTP may not be configured)
+    # TODO: re-enable when email service is production-ready
+    # if not user.get('email_verified', 0):
+    #     return jsonify({"status": "error", "message": "Please verify your email before logging in."}), 401
 
     return jsonify({"status": "ok", "wallet_id": user['wallet_id']})
 
@@ -124,19 +126,28 @@ def node_signup():
     res_wid = _DB.register_node_user(email, pw_hash, wallet_id, time.time(), verification_code)
 
     if res_wid:
-        # Try to send verification email (reuse master's SMTP helper if available)
+        # MVP: auto-verify the user so they can login immediately
+        # (SMTP may not be configured for email verification)
+        try:
+            _DB.verify_node_user_by_code(email, verification_code)
+            _log_msg(f"[NODE-AUTH] Auto-verified {email} (MVP mode)")
+        except Exception:
+            pass
+
+        # Try to send welcome email (non-blocking, best-effort)
         try:
             from elysium_master import send_verification_code_email
             send_verification_code_email(email, verification_code)
             _log_msg(f"[NODE-AUTH] Verification code sent to {email}")
         except Exception as e:
-            _log_msg(f"[NODE-AUTH] Failed to send verification email: {e}", type="ERROR")
+            _log_msg(f"[NODE-AUTH] Email send skipped: {e}", type="WARN")
 
         return jsonify({
             "status": "ok",
-            "message": "Account created! Check your email for the verification code.",
+            "message": "Account created successfully!",
+            "wallet_id": res_wid,
             "email": email,
-            "show_verification": True
+            "show_verification": False
         })
 
     return jsonify({"status": "error", "message": "Email already registered"}), 400

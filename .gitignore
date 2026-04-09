@@ -33,3 +33,33 @@ Thumbs.db
 
 # Pytest
 .pytest_cache/
+
+# Secrets & auth
+*.enc
+*_secret
+*_secret.*
+cookies.txt
+
+# Logs
+*.log
+logs/
+
+# Database files
+*.db
+*.db-shm
+*.db-wal
+
+# Temp launchers
+launch_*.bat
+
+# Backup files
+*.bak
+
+# Claude worktrees
+.claude/worktrees/
+
+# Test reports
+*_TEST_REPORT.md
+
+# Elysium local state
+.elysium/

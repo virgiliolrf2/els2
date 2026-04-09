@@ -1059,6 +1059,20 @@ def prepare_text_dataset(
     if max_samples and len(dataset) > max_samples:
         dataset = dataset.select(range(max_samples))
 
+    # Auto-detect format if "auto"
+    if format == "auto":
+        cols = dataset.column_names if hasattr(dataset, 'column_names') else []
+        if "instruction" in cols and "output" in cols:
+            format = "alpaca"
+        elif "instruction" in cols and "response" in cols:
+            format = "instruction-response"
+        elif "conversations" in cols or "messages" in cols:
+            format = "chat"
+        elif text_column in cols:
+            format = "raw"
+        else:
+            format = "alpaca"  # default fallback
+
     # Format based on type
     if format == "alpaca":
         dataset = _format_alpaca(dataset, text_column)

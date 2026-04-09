@@ -2,10 +2,12 @@
 Inference Mesh Gateway Routes — OpenAI-compatible API for distributed inference.
 
 Provides:
-  POST /v1/chat/completions  — Mesh inference gateway (stream + non-stream)
-  GET  /v1/models            — List available models on the mesh
-  POST /api/inference/mesh/deploy   — Deploy a model to the mesh
-  GET  /api/inference/mesh/status   — Mesh topology and health
+  POST /v1/chat/completions             — Mesh inference gateway (stream + non-stream)
+  GET  /v1/models                       — List available models on the mesh
+  POST /api/inference/mesh/deploy       — Deploy a model to the mesh
+  GET  /api/inference/mesh/status       — Mesh topology and health
+  GET  /api/inference/mesh/performance  — Optimizer/engine stats (RadixAttention, HiCache, speculative)
+  POST /api/inference/mesh/memory-pressure — Worker memory pressure report (triggers HiCache demotion)
   DELETE /api/inference/mesh/<model_id> — Undeploy a model
 """
 
@@ -124,15 +126,26 @@ def init_inference_mesh_routes(app, db, mesh, log_fn=None, deduct_fn=None, credi
         stream = body.get("stream", False)
         privacy_level = body.get("privacy_level", "standard")
 
+        # Extract conversation_id for cache-aware routing
+        # Clients can pass it explicitly, or we derive it from message content
+        conversation_id = body.get("conversation_id")
+        if not conversation_id:
+            try:
+                from services.inference_optimizer import InferenceOptimizer
+                conversation_id = InferenceOptimizer.extract_conversation_id(messages)
+            except Exception:
+                conversation_id = None
+
         params = {}
         for key in ("max_tokens", "temperature", "top_p", "repetition_penalty"):
             if key in body:
                 params[key] = body[key]
 
-        # Route to mesh with privacy-aware selection
+        # Route to mesh with privacy-aware + cache-aware selection
         if stream:
             result, worker_id, _ = mesh.proxy_request(
-                model_id, messages, params, stream=True, privacy_level=privacy_level)
+                model_id, messages, params, stream=True, privacy_level=privacy_level,
+                conversation_id=conversation_id)
 
             if isinstance(result, dict) and "error" in result:
                 return jsonify(result), 503
@@ -192,7 +205,8 @@ def init_inference_mesh_routes(app, db, mesh, log_fn=None, deduct_fn=None, credi
 
         else:
             result, worker_id, latency_ms = mesh.proxy_request(
-                model_id, messages, params, stream=False, privacy_level=privacy_level)
+                model_id, messages, params, stream=False, privacy_level=privacy_level,
+                conversation_id=conversation_id)
 
             if "error" in result:
                 return jsonify(result), 503
@@ -284,4 +298,90 @@ def init_inference_mesh_routes(app, db, mesh, log_fn=None, deduct_fn=None, credi
         log(f"Model '{model_id}' undeployed by {wallet_id[:8]}")
         return jsonify(result)
 
-    log("Inference mesh gateway routes registered")
+    # ── GET /api/inference/mesh/performance — Optimizer & Engine Stats ──
+
+    @app.route("/api/inference/mesh/performance", methods=["GET"])
+    def mesh_performance():
+        """
+        Returns comprehensive inference performance metrics including:
+        - Cache-aware routing hit rates
+        - RadixAttention prefix matching stats
+        - HiCache tier distribution and demotion/promotion counts
+        - Speculative decoding acceptance rates
+        - Prefill routing decisions
+        - Per-worker engine stats (vLLM/SGLang/HuggingFace)
+        """
+        perf = {"timestamp": time.time()}
+
+        # Optimizer stats (cache, prefix, prefill, speculative)
+        optimizer = app.config.get("INFERENCE_OPTIMIZER")
+        if optimizer:
+            try:
+                perf["optimizer"] = optimizer.get_stats()
+            except Exception as e:
+                perf["optimizer"] = {"error": str(e)}
+
+        # KV Cache Router stats (HiCache tiers, hit rates)
+        kv_router = app.config.get("KV_CACHE_ROUTER")
+        if kv_router:
+            try:
+                perf["kv_cache"] = kv_router.get_stats()
+            except Exception as e:
+                perf["kv_cache"] = {"error": str(e)}
+
+        # Prefix router stats (RadixAttention)
+        prefix_router = app.config.get("PREFIX_ROUTER")
+        if prefix_router:
+            try:
+                perf["prefix_router"] = prefix_router.stats
+            except Exception as e:
+                perf["prefix_router"] = {"error": str(e)}
+
+        # Speculative controller stats
+        spec_controller = app.config.get("SPECULATIVE_CONTROLLER")
+        if spec_controller:
+            try:
+                perf["speculative_controller"] = spec_controller.stats
+            except Exception as e:
+                perf["speculative_controller"] = {"error": str(e)}
+
+        # Mesh-level stats
+        try:
+            mesh_status = mesh.get_mesh_status()
+            perf["mesh"] = {
+                "total_workers": mesh_status.get("total_workers", 0),
+                "healthy_workers": mesh_status.get("healthy_workers", 0),
+                "models_served": len(mesh_status.get("models", {})),
+            }
+        except Exception:
+            pass
+
+        return jsonify(perf)
+
+    # ── POST /api/inference/mesh/memory-pressure — Worker Memory Report ──
+
+    @app.route("/api/inference/mesh/memory-pressure", methods=["POST"])
+    def mesh_memory_pressure():
+        """
+        Workers report memory pressure to trigger HiCache async demotion.
+        Body: { worker_id, vram_used_pct, ram_used_pct }
+        """
+        body = request.get_json(silent=True) or {}
+        worker_id = body.get("worker_id")
+        vram_pct = float(body.get("vram_used_pct", 0))
+        ram_pct = float(body.get("ram_used_pct", 0))
+
+        if not worker_id:
+            return jsonify({"error": "worker_id required"}), 400
+
+        kv_router = app.config.get("KV_CACHE_ROUTER")
+        if kv_router:
+            try:
+                kv_router.on_memory_pressure(worker_id, vram_pct, ram_pct)
+                return jsonify({"status": "ok", "action": "demotion_triggered"})
+            except Exception as e:
+                return jsonify({"error": str(e)}), 500
+
+        return jsonify({"status": "ok", "action": "no_kv_router"})
+
+    log("Inference mesh gateway routes registered (with performance + HiCache endpoints)")

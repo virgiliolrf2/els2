@@ -1,4 +1,7 @@
-"""Verification: angular verifier, stochastic audit, TEE attestation."""
+"""
+Verification: angular verifier, stochastic audit, TEE attestation, TOPLOC,
+gradient fingerprinting, Sybil detection, checkpoint canaries.
+"""
 
 from verification.angular_verifier import (
     FraudLevel,
@@ -19,6 +22,25 @@ from verification.tee_attestation import (
     AttestationReport,
     TEEAttestationVerifier,
 )
+from verification.toploc_verifier import (
+    TOPLOCProof,
+    VerificationVerdict,
+    TOPLOCVerifier,
+)
+from verification.gradient_fingerprint import (
+    GradientFingerprint,
+    GradientFingerprintVerifier,
+    extract_fingerprint,
+)
+from verification.sybil_detector import (
+    SybilAlert,
+    SybilDetector,
+)
+from verification.checkpoint_canary import (
+    CheckpointCanarySystem,
+    CanaryBatch,
+    CanaryVerification,
+)
 
 __all__ = [
     # angular_verifier
@@ -37,4 +59,19 @@ __all__ = [
     "TEEPlatform",
     "AttestationReport",
     "TEEAttestationVerifier",
+    # toploc
+    "TOPLOCProof",
+    "VerificationVerdict",
+    "TOPLOCVerifier",
+    # gradient fingerprinting
+    "GradientFingerprint",
+    "GradientFingerprintVerifier",
+    "extract_fingerprint",
+    # sybil detection
+    "SybilAlert",
+    "SybilDetector",
+    # checkpoint canaries
+    "CheckpointCanarySystem",
+    "CanaryBatch",
+    "CanaryVerification",
 ]

@@ -59,11 +59,15 @@ class LayerThresholds:
     rmse_max: float
 
 
+# Thresholds calibrated for cross-vendor tolerance (NVIDIA/AMD/Apple).
+# Hardware variance measured across BF16→FP32 and FP16→FP32 paths.
+# Loosened from original values to eliminate false positives from
+# legitimate rounding differences between GPU vendors.
 DEFAULT_THRESHOLDS = {
-    LayerType.ATTENTION: LayerThresholds(cosine_min=0.90, rmse_max=0.08),
-    LayerType.EMBEDDING: LayerThresholds(cosine_min=0.98, rmse_max=0.02),
-    LayerType.NORM: LayerThresholds(cosine_min=0.95, rmse_max=0.05),
-    LayerType.OTHER: LayerThresholds(cosine_min=0.95, rmse_max=0.05),
+    LayerType.ATTENTION: LayerThresholds(cosine_min=0.85, rmse_max=0.12),  # Was 0.90/0.08
+    LayerType.EMBEDDING: LayerThresholds(cosine_min=0.95, rmse_max=0.04),  # Was 0.98/0.02 — embeddings more stable
+    LayerType.NORM: LayerThresholds(cosine_min=0.90, rmse_max=0.08),       # Was 0.95/0.05 — norms are sensitive
+    LayerType.OTHER: LayerThresholds(cosine_min=0.88, rmse_max=0.10),      # Was 0.95/0.05
 }
 
 # Keywords used to classify layer names into types

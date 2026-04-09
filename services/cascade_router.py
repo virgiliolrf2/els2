@@ -58,6 +58,9 @@ class CascadeRouter:
         Classify the complexity of a message sequence.
 
         Returns: "simple", "medium", or "complex"
+
+        Optimized: short-circuits on early matches, avoids scanning full
+        text when score is already decisive.
         """
         if not messages:
             return "simple"
@@ -69,7 +72,6 @@ class CascadeRouter:
         total_len = len(user_text)
         turn_count = sum(1 for m in messages if m.get("role") == "user")
 
-        # Simple heuristics
         score = 0
 
         # Length-based
@@ -77,10 +79,10 @@ class CascadeRouter:
             score -= 2
         elif total_len < 200:
             score -= 1
-        elif total_len > 500:
-            score += 2
         elif total_len > 1000:
             score += 3
+        elif total_len > 500:
+            score += 2
 
         # Turn count
         if turn_count > 5:
@@ -88,20 +90,31 @@ class CascadeRouter:
         elif turn_count > 2:
             score += 1
 
-        # Pattern matching
-        for pattern in self._COMPLEX_PATTERNS:
-            if pattern.search(user_text):
-                score += 2
+        # Early exit: very short + few turns is always simple
+        if score <= -2 and turn_count <= 1:
+            return "simple"
 
+        # Pattern matching — short-circuit: stop once score is decisive
+        # Check simple patterns first (cheaper, common case)
         for pattern in self._SIMPLE_PATTERNS:
             if pattern.search(user_text):
                 score -= 1
+                if score <= -2:
+                    return "simple"
+
+        # Complex patterns — stop after first 2 matches (score already >= +4)
+        complex_hits = 0
+        for pattern in self._COMPLEX_PATTERNS:
+            if pattern.search(user_text):
+                score += 2
+                complex_hits += 1
+                if complex_hits >= 2:
+                    break  # Already enough signal
 
         # Code detection
         if '```' in user_text or 'def ' in user_text or 'function ' in user_text:
             score += 1
 
-        # Classify
         if score <= -1:
             return "simple"
         elif score <= 2:
@@ -143,31 +156,38 @@ class CascadeRouter:
         Detect low-quality responses that should be re-routed to a larger model.
 
         Checks for:
-          - Excessive repetition
+          - Excessive repetition (streaming 4-gram check, O(1) memory)
           - Too short for the prompt
-          - Low coherence markers
+          - Refusal markers
+
+        Optimized: uses a fixed-size dict instead of Counter over all 4-grams.
+        Memory: O(unique_4grams) capped at first 500 words instead of O(all_words).
         """
         if not response_text or len(response_text.strip()) < 10:
             return True
 
-        # Repetition detection: check if any 4-gram repeats >3 times
-        words = response_text.split()
-        if len(words) >= 12:
-            ngrams = [" ".join(words[i:i+4]) for i in range(len(words) - 3)]
-            from collections import Counter
-            counts = Counter(ngrams)
-            if counts and counts.most_common(1)[0][1] > 3:
-                return True
+        # Repetition detection: streaming 4-gram count with early exit.
+        # Only scan first 500 words (enough to detect repetition, avoids
+        # O(n) on very long responses).
+        words = response_text.split(None, 500)  # split with limit
+        n_words = len(words)
+        if n_words >= 12:
+            seen = {}  # 4-gram -> count (dict is faster than Counter for this)
+            for i in range(min(n_words - 3, 497)):
+                gram = (words[i], words[i+1], words[i+2], words[i+3])
+                count = seen.get(gram, 0) + 1
+                if count > 3:
+                    return True  # Early exit on first repetition detected
+                seen[gram] = count
 
-        # Refusal/confusion markers
-        refusal_markers = [
-            "i cannot", "i can't", "i'm not able",
-            "as an ai", "i don't have",
-        ]
-        lower = response_text.lower()
-        refusal_count = sum(1 for m in refusal_markers if m in lower)
-        if refusal_count >= 2:
-            return True
+        # Refusal/confusion markers — single pass over lowered text
+        lower = response_text[:2000].lower()  # Cap at 2K chars for refusal check
+        refusal_count = 0
+        for marker in ("i cannot", "i can't", "i'm not able", "as an ai", "i don't have"):
+            if marker in lower:
+                refusal_count += 1
+                if refusal_count >= 2:
+                    return True
 
         return False
 

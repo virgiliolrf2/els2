@@ -41,24 +41,40 @@ class ElysiumDB:
             print(f"[DB] 🚀 PostgreSQL Connected (ThreadedPool: {pool_min}-{pool_max}).")
             
         except Exception as e:
-            print(f"[DB] ⚠️ PostgreSQL failed ({e}). Switching to SQLite.")
             self.type = "SQLITE"
             import sqlite3
-            self.db_path = "elysium_local.db"
-            
-            # Simple dict factory for SQLite
+            self.db_path = os.path.abspath("elysium_local.db")
+
+            print("\n" + "=" * 70)
+            print("[DB] !! WARNING: RUNNING ON SQLITE !!")
+            print(f"[DB] PostgreSQL failed: {e}")
+            print("[DB] SQLite supports ~50 concurrent workers MAX.")
+            print("[DB] For production, set DATABASE_URL to a PostgreSQL instance.")
+            print("[DB] Example: DATABASE_URL=postgresql://user:pass@localhost:5432/elysium")
+            print("=" * 70 + "\n")
+
             def dict_factory(cursor, row):
                 d = {}
                 for idx, col in enumerate(cursor.description):
                     d[col[0]] = row[idx]
                 return d
-                
-            self.db_path = os.path.abspath(self.db_path)
+
             self._sqlite_lock = threading.RLock()
             self._dict_factory = dict_factory
             self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
             self.conn.row_factory = dict_factory
-            print(f"[DB] 📂 SQLite Connected ({self.db_path}).")
+
+            # WAL mode: allows concurrent readers + 1 writer (vs default journal
+            # which locks the entire DB on any write). Critical for multi-worker.
+            self.conn.execute("PRAGMA journal_mode=WAL")
+            # Wait up to 5 seconds for a write lock instead of instant "database is locked"
+            self.conn.execute("PRAGMA busy_timeout=5000")
+            # NORMAL sync is safe with WAL and 2x faster than FULL
+            self.conn.execute("PRAGMA synchronous=NORMAL")
+            # Increase cache to 64MB for better read performance
+            self.conn.execute("PRAGMA cache_size=-65536")
+
+            print(f"[DB] SQLite Connected ({self.db_path}) [WAL mode, busy_timeout=5s].")
 
     @contextmanager
     def get_cursor(self, commit=False):
@@ -3033,3 +3049,36 @@ class ElysiumDB:
                 return cur.fetchone()
         except Exception:
             return None
+
+    def get_worker_privacy_info_batch(self, worker_ids):
+        """Batch-fetch privacy info for multiple workers in one query.
+
+        Returns dict of worker_id -> privacy_info_dict.
+        Avoids N+1 query problem in inference worker selection.
+        """
+        if not worker_ids:
+            return {}
+        try:
+            with self.get_cursor() as cur:
+                placeholders = ",".join(["%s"] * len(worker_ids))
+                cur.execute(self._fix_query(
+                    f"SELECT worker_id, trust_score, tee_platform, tee_attested, privacy_tier, "
+                    f"total_jobs_completed, failed_jobs FROM workers WHERE worker_id IN ({placeholders})"
+                ), tuple(worker_ids))
+                rows = cur.fetchall()
+                result = {}
+                for row in rows:
+                    if isinstance(row, dict):
+                        result[row.get('worker_id', '')] = row
+                    elif isinstance(row, (tuple, list)):
+                        wid = row[0] if row else ''
+                        result[wid] = {
+                            'worker_id': wid,
+                            'trust_score': row[1] if len(row) > 1 else 0,
+                            'tee_platform': row[2] if len(row) > 2 else None,
+                            'tee_attested': row[3] if len(row) > 3 else 0,
+                            'privacy_tier': row[4] if len(row) > 4 else 'standard',
+                        }
+                return result
+        except Exception:
+            return {}

@@ -944,7 +944,13 @@ def handle_list_models(args):
 
 
 def handle_serve(args):
-    """Handle serve command — start a Flask inference server."""
+    """Handle serve command — start a Flask inference server.
+
+    Engine selection priority:
+    1. vLLM (if installed) — PagedAttention, continuous batching, chunked prefill
+    2. SGLang (if installed) — RadixAttention, prefix caching
+    3. HuggingFace Transformers (fallback) — basic model.generate()
+    """
     import torch
 
     try:
@@ -962,10 +968,51 @@ def handle_serve(args):
     model_path = args.model
     host = args.host
     port = args.port
+    use_engine = getattr(args, 'engine', 'auto')  # auto, vllm, sglang, huggingface
 
     print(f"🌐 ELS Inference Server")
     print("=" * 50)
     print(f"📦 Model: {model_path}")
+
+    # ── Try high-performance engine (vLLM/SGLang) ──
+    _vllm_engine = None
+    if use_engine in ('auto', 'vllm', 'sglang'):
+        try:
+            from services.vllm_engine import VLLMEngine, EngineConfig, HAS_VLLM, HAS_SGLANG, get_speculative_config
+
+            if HAS_VLLM or HAS_SGLANG:
+                # Get device info for auto-configuration
+                vram_mb = 0
+                device_type = "cuda"
+                try:
+                    from services.device_manager import DeviceManager
+                    _dm = DeviceManager()
+                    _dp = _dm.get_profile()
+                    vram_mb = _dp.total_vram_mb
+                    device_type = _dp.device_type.value
+                except Exception:
+                    if torch.cuda.is_available():
+                        vram_mb = torch.cuda.get_device_properties(0).total_memory // (1024 * 1024)
+
+                config = EngineConfig.auto_configure(model_path, vram_mb, device_type)
+
+                # Auto-select speculative decoding method
+                spec_config = get_speculative_config(model_path)
+                config.speculative_method = spec_config["method"]
+                if spec_config.get("speculative_model"):
+                    config.speculative_model = spec_config["speculative_model"]
+
+                _vllm_engine = VLLMEngine(config)
+                backend = _vllm_engine.load()
+                print(f"✅ High-performance engine loaded: {backend}")
+                print(f"   PagedAttention: ✓  Continuous Batching: ✓  Chunked Prefill: {config.enable_chunked_prefill}")
+                print(f"   Prefix Caching: {config.enable_prefix_caching}  KV dtype: {config.kv_cache_dtype}")
+                print(f"   Speculative: {config.speculative_method}  Max seqs: {config.max_num_seqs}")
+            else:
+                print("[SERVE] vLLM/SGLang not installed, falling back to HuggingFace")
+        except Exception as e:
+            print(f"[SERVE] High-performance engine failed ({e}), falling back to HuggingFace")
+            _vllm_engine = None
 
     model_type = _detect_model_type_from_path(model_path)
     print(f"🔍 Detected model type: {model_type}")
@@ -1140,6 +1187,8 @@ def handle_serve(args):
     @app.route("/health", methods=["GET"])
     def health():
         resp = {"status": "ok", "model": model_path, "type": model_type}
+        if _vllm_engine and _vllm_engine.loaded:
+            resp["engine"] = _vllm_engine.get_stats()
         if prefix_cache:
             resp["prefix_cache"] = prefix_cache.stats
         return jsonify(resp)
@@ -1155,8 +1204,45 @@ def handle_serve(args):
             max_tokens = int(body.get("max_tokens", 256))
             temperature = float(body.get("temperature", 0.7))
             top_p = float(body.get("top_p", 0.9))
+            top_k = int(body.get("top_k", -1))
+            frequency_penalty = float(body.get("frequency_penalty", 0.0))
+            presence_penalty = float(body.get("presence_penalty", 0.0))
+            stop = body.get("stop")
+            if isinstance(stop, str):
+                stop = [stop]
             stream = body.get("stream", False)
 
+            # ── vLLM/SGLang engine path (high-performance) ──
+            if _vllm_engine and _vllm_engine.loaded:
+                try:
+                    result = _vllm_engine.generate(
+                        messages=messages,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        top_p=top_p,
+                        top_k=top_k,
+                        frequency_penalty=frequency_penalty,
+                        presence_penalty=presence_penalty,
+                        stop=stop,
+                        stream=stream,
+                    )
+
+                    if stream:
+                        return Response(result, mimetype="text/event-stream",
+                                        headers={
+                                            "Cache-Control": "no-cache, no-store, must-revalidate",
+                                            "X-Accel-Buffering": "no",
+                                            "Content-Encoding": "identity",
+                                            "Transfer-Encoding": "chunked",
+                                            "Connection": "keep-alive",
+                                        })
+                    else:
+                        return jsonify(result)
+                except Exception as e:
+                    # Fallback to HuggingFace on engine error
+                    print(f"[SERVE] Engine error, falling back to HF: {e}")
+
+            # ── HuggingFace fallback path ──
             # Format messages to prompt (ChatML-like)
             parts = []
             for msg in messages:
@@ -1217,7 +1303,13 @@ def handle_serve(args):
                     yield "data: [DONE]\n\n"
 
                 return Response(sse_gen(), mimetype="text/event-stream",
-                                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                                headers={
+                                    "Cache-Control": "no-cache, no-store, must-revalidate",
+                                    "X-Accel-Buffering": "no",
+                                    "Content-Encoding": "identity",
+                                    "Transfer-Encoding": "chunked",
+                                    "Connection": "keep-alive",
+                                })
 
             # --- Non-streaming ---
             gen_kwargs = {
@@ -1332,7 +1424,24 @@ def handle_serve(args):
         print(f"   POST /v1/transcribe")
     print()
 
-    app.run(host=host, port=port)
+    # Enable TCP_NODELAY for immediate token delivery (disable Nagle's algorithm)
+    import socket
+    from werkzeug.serving import WSGIRequestHandler
+    WSGIRequestHandler.protocol_version = "HTTP/1.1"
+
+    # Monkey-patch to set TCP_NODELAY on all connections
+    _orig_init = WSGIRequestHandler.__init__
+
+    def _patched_init(self_req, *args, **kwargs):
+        _orig_init(self_req, *args, **kwargs)
+        try:
+            self_req.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
+
+    WSGIRequestHandler.__init__ = _patched_init
+
+    app.run(host=host, port=port, threaded=True)
 
 
 if __name__ == '__main__':

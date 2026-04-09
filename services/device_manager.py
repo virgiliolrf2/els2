@@ -98,30 +98,51 @@ class DeviceProfile:
 
 # ── GPU Performance Lookup Tables ──────────────────────────────────────
 
-# NVIDIA (CUDA) — FP16 TFLOPS
+# NVIDIA (CUDA) — FP16 Tensor Core TFLOPS (dense, not sparse)
 NVIDIA_TFLOPS = {
-    "H200": 989, "H100": 989, "A100": 312, "A6000": 155, "L40S": 366, "L40": 181,
-    "RTX 6000 Ada": 183, "RTX 5090": 420, "RTX 5080": 225, "RTX 5070 Ti": 180,
-    "RTX 5070": 125, "RTX 4090": 165, "RTX 4080 SUPER": 104, "RTX 4080": 97,
+    # Data center / HPC
+    "GH200": 989, "H200": 989, "H100": 756, "A100": 312,
+    "L40S": 183, "L40": 181, "L4": 121, "A6000": 155,
+    "A10G": 125, "A10": 125, "V100S": 130, "V100": 125,
+    "T4": 65, "P100": 19, "P40": 12,
+    # RTX 6000 Ada (workstation)
+    "RTX 6000 Ada": 183,
+    # RTX 50-series (Blackwell)
+    "RTX 5090": 210, "RTX 5080": 113, "RTX 5070 Ti": 88,
+    "RTX 5070": 62, "RTX 5060 Ti": 45, "RTX 5060": 35,
+    # RTX 40-series (Ada Lovelace)
+    "RTX 4090": 165, "RTX 4080 SUPER": 104, "RTX 4080": 97,
     "RTX 4070 Ti SUPER": 93, "RTX 4070 Ti": 81, "RTX 4070 SUPER": 70,
-    "RTX 4070": 59, "RTX 4060 Ti": 44, "RTX 4060": 30,
+    "RTX 4070": 59, "RTX 4060 Ti": 44, "RTX 4060": 30, "RTX 4050": 23,
+    # RTX 30-series (Ampere)
     "RTX 3090 Ti": 80, "RTX 3090": 71, "RTX 3080 Ti": 68, "RTX 3080": 60,
     "RTX 3070 Ti": 43, "RTX 3070": 41, "RTX 3060 Ti": 32, "RTX 3060": 25,
-    "RTX 2080 Ti": 27, "RTX 2080 SUPER": 23, "RTX 2080": 20,
-    "RTX 2070 SUPER": 18, "RTX 2070": 15, "RTX 2060": 13,
+    "RTX 3050": 16,
+    # RTX 20-series (Turing)
+    "RTX 2080 Ti": 54, "RTX 2080 SUPER": 45, "RTX 2080": 40,
+    "RTX 2070 SUPER": 36, "RTX 2070": 30, "RTX 2060 SUPER": 29, "RTX 2060": 26,
+    # GTX 16-series (Turing, no Tensor Cores — FP16 CUDA core estimate)
+    "GTX 1660 Ti": 10, "GTX 1660 SUPER": 10, "GTX 1660": 9,
+    "GTX 1650 SUPER": 9.5, "GTX 1650": 7,
+    # GTX 10-series (Pascal — FP16 CUDA core estimate)
     "GTX 1080 Ti": 11, "GTX 1080": 9, "GTX 1070": 6.5, "GTX 1060": 4.4,
-    "V100": 125, "T4": 65, "P100": 19, "A10G": 125, "A10": 125,
+    # TITAN
+    "TITAN RTX": 65, "TITAN V": 110, "TITAN Xp": 12, "TITAN X": 11,
 }
 
 # AMD (ROCm) — FP16 TFLOPS
 AMD_TFLOPS = {
+    # Instinct (data center)
     "MI300X": 1307, "MI300A": 981, "MI250X": 383, "MI250": 362, "MI210": 181,
     "MI100": 185, "MI60": 29, "MI50": 26,
+    # RDNA 3 consumer
     "RX 7900 XTX": 123, "RX 7900 XT": 103, "RX 7900 GRE": 92,
-    "RX 7800 XT": 74, "RX 7700 XT": 59, "RX 7600": 36,
+    "RX 7800 XT": 74, "RX 7700 XT": 59, "RX 7600 XT": 45, "RX 7600": 36,
+    # RDNA 2 consumer
     "RX 6950 XT": 47, "RX 6900 XT": 46, "RX 6800 XT": 41, "RX 6800": 33,
-    "RX 6700 XT": 27, "RX 6600 XT": 21,
-    "W7900": 123, "W7800": 74, "W6800": 37,
+    "RX 6700 XT": 27, "RX 6650 XT": 24, "RX 6600 XT": 21, "RX 6600": 18,
+    # Workstation
+    "W7900": 123, "W7800": 74, "W7600": 30, "W6800": 37, "W6600": 18,
 }
 
 # Apple Silicon — FP16 TFLOPS (GPU cores only, not ANE)
@@ -135,14 +156,20 @@ APPLE_TFLOPS = {
 # Intel Arc — FP16 TFLOPS
 INTEL_TFLOPS = {
     "Arc A770": 40, "Arc A750": 34, "Arc A580": 24, "Arc A380": 10, "Arc A310": 7,
-    "Arc B580": 30,
+    "Arc B580": 30, "Arc B570": 24,
+}
+
+# Qualcomm Adreno (Snapdragon X) — FP16 TFLOPS (GPU only)
+QUALCOMM_TFLOPS = {
+    "Snapdragon X Elite": 4.6, "Snapdragon X Plus": 3.8,
+    "Adreno 780": 4.6, "Adreno 740": 3.8,
 }
 
 
 def _lookup_tflops(gpu_name: str) -> float:
     """Look up FP16 TFLOPS from name, searching all vendor tables."""
     name_upper = gpu_name.upper()
-    for table in [NVIDIA_TFLOPS, AMD_TFLOPS, APPLE_TFLOPS, INTEL_TFLOPS]:
+    for table in [NVIDIA_TFLOPS, AMD_TFLOPS, APPLE_TFLOPS, INTEL_TFLOPS, QUALCOMM_TFLOPS]:
         for model, tflops in table.items():
             if model.upper() in name_upper:
                 return float(tflops)
@@ -485,8 +512,18 @@ class DeviceManager:
             )
             gpu.tflops_fp16 = _lookup_tflops(props.name)
             if gpu.tflops_fp16 == 0:
-                # Estimate from CUDA cores (rough: TFLOPS ~ cores * clock * 2 / 1e6)
-                gpu.tflops_fp16 = max(1.0, gpu.vram_mb / 300)
+                # Compute-capability-aware estimate for unknown GPUs
+                cc_major = props.major
+                if cc_major >= 12:      # Blackwell
+                    gpu.tflops_fp16 = max(1.0, gpu.vram_mb / 200)
+                elif cc_major >= 9:     # Ada Lovelace
+                    gpu.tflops_fp16 = max(1.0, gpu.vram_mb / 250)
+                elif cc_major >= 8:     # Ampere
+                    gpu.tflops_fp16 = max(1.0, gpu.vram_mb / 300)
+                elif cc_major >= 7:     # Volta / Turing
+                    gpu.tflops_fp16 = max(1.0, gpu.vram_mb / 400)
+                else:                   # Older
+                    gpu.tflops_fp16 = max(1.0, gpu.vram_mb / 500)
 
             # Driver version
             try:

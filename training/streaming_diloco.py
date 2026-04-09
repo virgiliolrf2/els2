@@ -16,7 +16,7 @@ Reference:
     (DeepMind, Jan 2025).  arXiv:2501.18512
 
 Usage:
-    diloco = StreamingDiLoCo(model, inner_optimizer, num_subsets=10,
+    diloco = StreamingDiLoCo(model, inner_optimizer, num_subsets=6,
                               inner_steps=500)
 
     for batch in dataloader:
@@ -77,7 +77,7 @@ class StreamingDiLoCo(DiLoCoEngine):
         self,
         model: nn.Module,
         inner_optimizer: torch.optim.Optimizer,
-        num_subsets: int = 10,
+        num_subsets: int = 6,
         overlap_training: bool = True,
         sync_timeout_s: float = 30.0,
         **kwargs,
@@ -90,6 +90,8 @@ class StreamingDiLoCo(DiLoCoEngine):
         self.num_subsets = num_subsets
         self.overlap_training = overlap_training
         self.sync_timeout_s = sync_timeout_s
+        self._network_weather = None  # Injected by master for adaptive timeouts
+        self._chaos_scheduler = None  # Injected by master for tier-aware sync
 
         # Build the subset partition: list of K lists of param names.
         self._subsets: List[List[str]] = self._partition_parameters()
@@ -115,6 +117,36 @@ class StreamingDiLoCo(DiLoCoEngine):
             [f"{s / 1e6:.1f}M" for s in self._subset_sizes],
             overlap_training,
         )
+
+    def set_chaos_aware(self, network_weather=None, chaos_scheduler=None):
+        """Inject NetworkWeather + ChaosScheduler for adaptive sync behavior."""
+        self._network_weather = network_weather
+        self._chaos_scheduler = chaos_scheduler
+
+    def get_adaptive_timeout(self, worker_id: str = None) -> float:
+        """
+        Return adaptive sync timeout for a worker.
+
+        Uses NetworkWeather stability data. Falls back to self.sync_timeout_s.
+        """
+        if worker_id and self._network_weather:
+            return self._network_weather.get_adaptive_timeout(
+                worker_id, base_timeout=self.sync_timeout_s
+            )
+        return self.sync_timeout_s
+
+    def get_worker_inner_steps(self, worker_id: str = None) -> int:
+        """
+        Return tier-adjusted inner_steps for a worker.
+
+        Stable workers sync more often (H=100–300).
+        Unstable workers sync less (H=1000+).
+        """
+        if worker_id and self._chaos_scheduler:
+            config = self._chaos_scheduler.get_training_config(worker_id)
+            if config.get("inner_steps", 0) > 0:
+                return config["inner_steps"]
+        return self.inner_steps
 
     def _has_param(self, name: str) -> bool:
         """Check if model has a parameter by name."""

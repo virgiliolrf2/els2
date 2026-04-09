@@ -1,3 +1,13 @@
+<!-- ================================================================
+     FUTURE FEATURE: WebGPU Browser-Based Compute
+     Status: Functional but NOT production-ready.
+     Limitations:
+       - Gradient computation is a placeholder (hash-based stub)
+       - Tokenizer is a 4-char split, not real BPE
+       - No task routing integration with elysium_master.py
+       - No ONNX models compiled for browser delivery yet
+     DO NOT DELETE — this is the foundation for browser compute.
+     ================================================================ -->
 <!DOCTYPE html>
 <html lang="en">
 
@@ -385,12 +395,13 @@
         </nav>
     </header>
 
-    <!-- Network Stats Bar -->
+    <!-- FUTURE: Network Stats Bar (depends on WebGPU scripts)
     <div class="network-bar" id="networkBar">
         <span>Browser Workers: <strong id="netWorkers">--</strong></span>
         <span>Tasks Completed: <strong id="netTasks">--</strong></span>
         <span>Total Paid: <strong id="netPaid">--</strong></span>
     </div>
+    -->
 
     <!-- Hero -->
     <section class="hero">
@@ -421,7 +432,15 @@
         </div>
     </div>
 
-    <!-- Main Panel -->
+    <!-- Coming Soon Banner -->
+    <div style="background: linear-gradient(135deg, rgba(16,185,129,0.08), rgba(6,182,212,0.08)); border: 1px solid rgba(16,185,129,0.25); border-radius: 16px; max-width: 900px; margin: 0 auto 3rem; padding: 2.5rem 2rem; text-align: center;">
+        <div style="font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--els-green); margin-bottom: 0.5rem;">Coming Soon</div>
+        <h2 style="font-size: 1.5rem; font-weight: 800; margin-bottom: 0.75rem;">Browser-Based GPU Compute</h2>
+        <p style="color: var(--els-muted); font-size: 0.95rem; max-width: 550px; margin: 0 auto; line-height: 1.6;">This feature is under active development. Soon you will be able to earn by contributing your browser's GPU power to the Elysium network. Zero downloads, zero setup.</p>
+        <p style="color: var(--els-muted); font-size: 0.85rem; margin-top: 1rem;">In the meantime, <a href="/download" style="color: var(--els-green); text-decoration: none; font-weight: 600;">download the desktop app</a> to start earning today.</p>
+    </div>
+
+    <!-- FUTURE: Uncomment when WebGPU worker is production-ready
     <div class="panel">
         <!-- Unsupported Warning -->
         <div class="unsupported" id="unsupported">
@@ -500,8 +519,9 @@
             <div class="log-container" id="logContainer"></div>
         </div>
     </div>
+    End of future WebGPU UI -->
 
-    <!-- Scripts -->
+    <!-- FUTURE: Uncomment scripts when WebGPU worker is production-ready
     <script src="js/webgpu_worker.js"></script>
     <script>
         // ── Master URL ────────────────────────────────────
@@ -641,6 +661,7 @@
             return String(n);
         }
     </script>
+    End of future WebGPU scripts -->
 </body>
 
 </html>

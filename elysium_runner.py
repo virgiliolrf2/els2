@@ -538,7 +538,11 @@ def run_work_stealing(config):
     discover_coordinator(worker_id)
 
     # ========== PHASE 1: LOAD MODEL & DATASET ==========
-    print(f"[INIT] 🧠 Loading {model_type.upper()} Model with ELS...")
+    # Ensure HuggingFace cache directory exists (prevents PermissionError on first download)
+    hf_cache = os.environ.get("HF_HOME", os.path.join(os.path.expanduser("~"), ".cache", "huggingface"))
+    os.makedirs(hf_cache, exist_ok=True)
+
+    print(f"[INIT] Loading {model_type.upper()} Model with ELS...")
 
     model = None
     tokenizer = None  # or processor
@@ -724,9 +728,24 @@ def run_work_stealing(config):
                     print(f"[INIT] ℹ️ Dataset loaded with {len(full_dataset)} samples (full mode)")
 
     except Exception as e:
-        print(f"[INIT] ❌ Model/Dataset Load Failed: {e}")
-        import traceback
-        traceback.print_exc()
+        err_msg = str(e).lower()
+        if "connection" in err_msg or "resolve" in err_msg or "ssl" in err_msg:
+            print(f"[INIT] Model download failed — check your internet connection.")
+            print(f"[INIT] Error: {e}")
+        elif "permission" in err_msg or "access" in err_msg:
+            print(f"[INIT] Permission error — cannot write to model cache directory.")
+            print(f"[INIT] Try running as administrator or check folder permissions.")
+            print(f"[INIT] Error: {e}")
+        elif "disk" in err_msg or "space" in err_msg or "no space" in err_msg:
+            print(f"[INIT] Not enough disk space to download the model.")
+            print(f"[INIT] Error: {e}")
+        elif "not found" in err_msg or "404" in err_msg:
+            print(f"[INIT] Model not found on HuggingFace Hub.")
+            print(f"[INIT] Error: {e}")
+        else:
+            print(f"[INIT] Model/Dataset load failed: {e}")
+            import traceback
+            traceback.print_exc()
         sys.exit(1)
 
     # Training config
@@ -1634,33 +1653,37 @@ def run_diloco(config):
 
     print(f"[DiLoCo] Dataset loaded: {len(dataset)} samples")
 
-    # ---- GaLore Optimizer ----
+    # ---- Optimizer Selection ----
     galore_rank = params.get('galore_rank', 128)
     galore_update_freq = params.get('galore_update_freq', 200)
     learning_rate = float(params.get('learning_rate', 1e-4))
     weight_decay = float(params.get('weight_decay', 0.01))
 
-    try:
-        from training.galore import make_galore_optimizer, estimate_vram_usage
-        optimizer = make_galore_optimizer(
-            model,
-            lr=learning_rate,
-            rank=galore_rank,
-            update_proj_freq=galore_update_freq,
-            weight_decay=weight_decay,
-        )
-        print(f"[DiLoCo] GaLore optimizer: rank={galore_rank}")
-        vram = estimate_vram_usage(model, rank=galore_rank)
-        print(f"[DiLoCo] VRAM estimate: standard={vram['total_standard_mb']:.0f}MB, "
-              f"galore={vram['total_galore_mb']:.0f}MB "
-              f"({vram['savings_percent']:.0f}% savings)")
-    except Exception as e:
-        print(f"[DiLoCo] GaLore unavailable, falling back to AdamW: {e}")
-        optimizer = torch.optim.AdamW(
-            [p for p in model.parameters() if p.requires_grad],
-            lr=learning_rate,
-            weight_decay=weight_decay,
-        )
+    if HAS_QUALITY_PIPELINE:
+        optimizer = OptimizerSelector.select(model, params, _DEVICE_PROFILE)
+        print(f"[DiLoCo] Optimizer: {optimizer.__class__.__name__} (quality-aware selection)")
+    else:
+        try:
+            from training.galore import make_galore_optimizer, estimate_vram_usage
+            optimizer = make_galore_optimizer(
+                model,
+                lr=learning_rate,
+                rank=galore_rank,
+                update_proj_freq=galore_update_freq,
+                weight_decay=weight_decay,
+            )
+            print(f"[DiLoCo] GaLore optimizer: rank={galore_rank}")
+            vram = estimate_vram_usage(model, rank=galore_rank)
+            print(f"[DiLoCo] VRAM estimate: standard={vram['total_standard_mb']:.0f}MB, "
+                  f"galore={vram['total_galore_mb']:.0f}MB "
+                  f"({vram['savings_percent']:.0f}% savings)")
+        except Exception as e:
+            print(f"[DiLoCo] GaLore unavailable, falling back to AdamW: {e}")
+            optimizer = torch.optim.AdamW(
+                [p for p in model.parameters() if p.requires_grad],
+                lr=learning_rate,
+                weight_decay=weight_decay,
+            )
 
     # ---- DiLoCo Engine ----
     inner_steps = params.get('inner_steps', 500)
@@ -1685,16 +1708,44 @@ def run_diloco(config):
         print(f"[DiLoCo] Missing training modules: {e}")
         return
 
-    engine = DiLoCoEngine(
-        model=model,
-        inner_optimizer=optimizer,
-        outer_lr=outer_lr,
-        outer_momentum=outer_momentum,
-        inner_steps=inner_steps,
-        adaptive=True,
-    )
-    print(f"[DiLoCo] Engine: H={inner_steps}, outer_lr={outer_lr}, "
+    # Quality pipeline (graceful degradation if not available)
+    HAS_QUALITY_PIPELINE = False
+    try:
+        from training.quality_pipeline import (
+            QualityAwareCompressor, ConvergenceMonitor,
+            OptimizerSelector, create_enhanced_engine,
+        )
+        HAS_QUALITY_PIPELINE = True
+    except ImportError:
+        pass
+
+    if HAS_QUALITY_PIPELINE:
+        engine = create_enhanced_engine(model, optimizer, params, _DEVICE_PROFILE)
+        print(f"[DiLoCo] Engine: {engine.__class__.__name__} (quality-aware)")
+    else:
+        engine = DiLoCoEngine(
+            model=model,
+            inner_optimizer=optimizer,
+            outer_lr=outer_lr,
+            outer_momentum=outer_momentum,
+            inner_steps=inner_steps,
+            adaptive=True,
+        )
+    print(f"[DiLoCo] Engine: H={engine.current_inner_steps}, outer_lr={outer_lr}, "
           f"outer_momentum={outer_momentum}, adaptive=True")
+
+    # ---- Quality-aware compression + convergence monitor ----
+    compressor = None
+    convergence_monitor = None
+    if HAS_QUALITY_PIPELINE:
+        compressor = QualityAwareCompressor(
+            decay=float(params.get('error_feedback_decay', 0.95)),
+            max_norm=float(params.get('error_feedback_max_norm', 10.0)),
+        )
+        convergence_monitor = ConvergenceMonitor(
+            window_size=int(params.get('convergence_window', 100)),
+        )
+        print("[DiLoCo] Quality pipeline: error feedback + convergence monitor ACTIVE")
 
     # ---- Download Global Parameters (if resuming) ----
     try:
@@ -1769,6 +1820,25 @@ def run_diloco(config):
         global_step += 1
         last_loss = loss.item()
 
+        # Convergence monitoring (quality pipeline)
+        if convergence_monitor is not None:
+            _grad_norm = sum(
+                p.grad.norm().item() ** 2
+                for p in model.parameters()
+                if p.grad is not None
+            ) ** 0.5 if any(p.grad is not None for p in model.parameters()) else 0.0
+            _action = convergence_monitor.record_step(
+                loss=last_loss, grad_norm=_grad_norm,
+                compression_quality=compressor.get_quality_metrics() if compressor else {},
+            )
+            if _action == "EMERGENCY_SYNC":
+                engine._inner_step_count = engine.current_inner_steps
+                print(f"[DiLoCo] EMERGENCY SYNC at step {global_step}")
+            elif _action == "REDUCE_LR":
+                for pg in optimizer.param_groups:
+                    pg['lr'] *= 0.5
+                print(f"[DiLoCo] LR halved: persistent degradation detected")
+
         # Report progress periodically
         if global_step % 50 == 0:
             try:
@@ -1801,24 +1871,37 @@ def run_diloco(config):
             # Compute pseudo-gradient
             pseudo_grad = engine.compute_pseudo_gradient()
 
-            # Compress to int8
-            quantized, scales = quantize_int8(pseudo_grad)
-            shapes = {name: tuple(t.shape) for name, t in pseudo_grad.items()}
-            compressed = serialize_compressed_gradient(
-                quantized, scales, shapes,
-                metadata={
+            # Compress with quality-aware error feedback (or fallback to raw int8)
+            if compressor is not None:
+                _meta = {
                     "worker_id": worker_id,
                     "job_id": job_id,
                     "outer_step": engine._outer_step_count,
                     "inner_steps_done": engine._inner_step_count,
                     "global_step": global_step,
                     "loss": loss.item(),
-                },
-            )
-
-            stats = compute_compression_stats(pseudo_grad, compressed)
-            print(f"[DiLoCo] Pseudo-gradient: {stats['original_mb']:.1f}MB → "
-                  f"{stats['compressed_mb']:.1f}MB ({stats['ratio']}x compression)")
+                }
+                compressed, _qm = compressor.compress(pseudo_grad, metadata=_meta)
+                print(f"[DiLoCo] Quality compress: SNR={_qm.get('snr_db', 0):.1f}dB "
+                      f"err_fb={_qm.get('error_feedback_norm', 0):.4f} "
+                      f"ratio={_qm.get('compression_ratio', 0):.1f}x")
+            else:
+                quantized, scales = quantize_int8(pseudo_grad)
+                shapes = {name: tuple(t.shape) for name, t in pseudo_grad.items()}
+                compressed = serialize_compressed_gradient(
+                    quantized, scales, shapes,
+                    metadata={
+                        "worker_id": worker_id,
+                        "job_id": job_id,
+                        "outer_step": engine._outer_step_count,
+                        "inner_steps_done": engine._inner_step_count,
+                        "global_step": global_step,
+                        "loss": loss.item(),
+                    },
+                )
+                stats = compute_compression_stats(pseudo_grad, compressed)
+                print(f"[DiLoCo] Pseudo-gradient: {stats['original_mb']:.1f}MB -> "
+                      f"{stats['compressed_mb']:.1f}MB ({stats['ratio']}x compression)")
 
             # Free full-size gradient dict to reclaim memory
             del pseudo_grad

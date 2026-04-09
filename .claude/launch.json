@@ -16,7 +16,7 @@
     {
       "name": "node",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["elysium_node.py", "--master_url", "http://127.0.0.1:5000"],
+      "runtimeArgs": ["elysium_node.py", "--master_url", "http://127.0.0.1:5000", "--mode", "both", "--inference_model", "TinyLlama/TinyLlama-1.1B-Chat-v1.0", "--inference_port", "8080"],
       "port": 8080
     },
     {

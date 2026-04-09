@@ -2688,6 +2688,15 @@ DILOCO_ENGINE_STATE_STEP = {}
 import threading
 DILOCO_LOCK = threading.Lock()
 
+# Quality-aware aggregation (graceful degradation)
+HAS_QUALITY_AGGREGATOR = False
+try:
+    from training.quality_aggregator import QualityAwareAggregator
+    HAS_QUALITY_AGGREGATOR = True
+except ImportError:
+    pass
+DILOCO_QUALITY_AGGREGATORS = {}  # {job_id: QualityAwareAggregator}
+
 @app.route('/api/diloco/sync', methods=['POST'])
 def api_diloco_sync():
     """
@@ -2783,52 +2792,81 @@ def api_diloco_sync():
                 serialize_compressed_gradient,
             )
 
-            # Deserialize all workers' gradients (skip corrupt ones)
-            all_grads = []
-            for wid, gb64 in DILOCO_GRADIENTS[job_id][outer_step].items():
-                try:
-                    grad_bytes = base64.b64decode(gb64)
-                    grad_dict, meta = deserialize_compressed_gradient(grad_bytes, device="cpu")
-                    all_grads.append(grad_dict)
-                except Exception as decode_err:
-                    log_master(f"⚠️ DiLoCo: corrupt gradient from {wid[:12]}: {decode_err}", type="WARN")
-                    continue
+            # Quality-aware aggregation (or fallback to inline trimmed mean)
+            if HAS_QUALITY_AGGREGATOR:
+                # Get or create quality aggregator for this job
+                if job_id not in DILOCO_QUALITY_AGGREGATORS:
+                    DILOCO_QUALITY_AGGREGATORS[job_id] = QualityAwareAggregator()
+                qa = DILOCO_QUALITY_AGGREGATORS[job_id]
 
-            if not all_grads:
-                return jsonify({"status": "error", "error": "No valid gradients after decoding"}), 500
+                # Register all workers for this step
+                for wid in DILOCO_GRADIENTS[job_id][outer_step]:
+                    qa.register_worker(wid, outer_step)
 
-            # Trimmed-mean aggregation (Byzantine-resilient)
-            import torch
-            aggregated = {}
-            param_names = all_grads[0].keys()
+                # Build worker_gradients: {worker_id: (gradient_bytes, metadata)}
+                worker_gradients = {}
+                for wid, gb64 in DILOCO_GRADIENTS[job_id][outer_step].items():
+                    try:
+                        grad_bytes = base64.b64decode(gb64)
+                        worker_gradients[wid] = (grad_bytes, {"worker_id": wid})
+                    except Exception as decode_err:
+                        log_master(f"DiLoCo: corrupt gradient from {wid[:12]}: {decode_err}", type="WARN")
 
-            for name in param_names:
-                tensors = [g[name] for g in all_grads if name in g]
-                if not tensors:
-                    continue
+                if not worker_gradients:
+                    return jsonify({"status": "error", "error": "No valid gradients"}), 500
 
-                if len(tensors) == 1:
-                    aggregated[name] = tensors[0]
-                elif len(tensors) <= 3:
-                    # Simple mean for small worker counts
-                    aggregated[name] = torch.stack(tensors).mean(dim=0)
-                else:
-                    # Trimmed mean: drop top/bottom 10% by L2 norm
-                    stacked = torch.stack(tensors)
-                    norms = stacked.reshape(len(tensors), -1).norm(dim=1)
-                    sorted_idx = norms.argsort()
-                    trim = max(1, len(tensors) // 10)
-                    kept_idx = sorted_idx[trim:-trim] if trim < len(tensors) // 2 else sorted_idx
-                    aggregated[name] = stacked[kept_idx].mean(dim=0)
+                agg_compressed, agg_metrics = qa.aggregate(
+                    worker_gradients, current_outer_step=outer_step
+                )
+                agg_b64 = base64.b64encode(agg_compressed).decode('ascii')
 
-            # Compress aggregated result
-            quantized, scales = quantize_int8(aggregated)
-            shapes = {name: tuple(t.shape) for name, t in aggregated.items()}
-            agg_compressed = serialize_compressed_gradient(
-                quantized, scales, shapes,
-                metadata={"outer_step": outer_step, "num_workers": workers_received},
-            )
-            agg_b64 = base64.b64encode(agg_compressed).decode('ascii')
+                log_master(
+                    f"DiLoCo quality-aware aggregation: job={job_id[:16]} step={outer_step} "
+                    f"workers={agg_metrics.get('workers_used', 0)}/{agg_metrics.get('workers_used', 0) + agg_metrics.get('workers_rejected', 0)} "
+                    f"quality={agg_metrics.get('quality_score', 0):.2f}",
+                    type="SUCCESS"
+                )
+            else:
+                # Fallback: original inline trimmed-mean aggregation
+                all_grads = []
+                for wid, gb64 in DILOCO_GRADIENTS[job_id][outer_step].items():
+                    try:
+                        grad_bytes = base64.b64decode(gb64)
+                        grad_dict, meta = deserialize_compressed_gradient(grad_bytes, device="cpu")
+                        all_grads.append(grad_dict)
+                    except Exception as decode_err:
+                        log_master(f"DiLoCo: corrupt gradient from {wid[:12]}: {decode_err}", type="WARN")
+                        continue
+
+                if not all_grads:
+                    return jsonify({"status": "error", "error": "No valid gradients after decoding"}), 500
+
+                import torch
+                aggregated = {}
+                param_names = all_grads[0].keys()
+                for name in param_names:
+                    tensors = [g[name] for g in all_grads if name in g]
+                    if not tensors:
+                        continue
+                    if len(tensors) == 1:
+                        aggregated[name] = tensors[0]
+                    elif len(tensors) <= 3:
+                        aggregated[name] = torch.stack(tensors).mean(dim=0)
+                    else:
+                        stacked = torch.stack(tensors)
+                        norms = stacked.reshape(len(tensors), -1).norm(dim=1)
+                        sorted_idx = norms.argsort()
+                        trim = max(1, len(tensors) // 10)
+                        kept_idx = sorted_idx[trim:-trim] if trim < len(tensors) // 2 else sorted_idx
+                        aggregated[name] = stacked[kept_idx].mean(dim=0)
+
+                quantized, scales = quantize_int8(aggregated)
+                shapes = {name: tuple(t.shape) for name, t in aggregated.items()}
+                agg_compressed = serialize_compressed_gradient(
+                    quantized, scales, shapes,
+                    metadata={"outer_step": outer_step, "num_workers": workers_received},
+                )
+                agg_b64 = base64.b64encode(agg_compressed).decode('ascii')
 
             # Cache result for late-arriving workers
             DILOCO_AGGREGATED[job_id][outer_step] = agg_b64
@@ -3065,6 +3103,73 @@ GPU_HOURLY_RATE = {
     "Tesla P40": 0.30,
     "Tesla K80": 0.08,
 
+    # ── AMD Instinct (data center) ──
+    "AMD Instinct MI300X": 4.50,
+    "AMD Instinct MI300A": 3.40,
+    "AMD Instinct MI250X": 1.30,
+    "AMD Instinct MI250": 1.20,
+    "AMD Instinct MI210": 0.60,
+    "AMD Instinct MI100": 0.60,
+    "AMD Instinct MI60": 0.15,
+    "AMD Instinct MI50": 0.12,
+
+    # ── AMD RDNA 3 (consumer) ──
+    "AMD Radeon RX 7900 XTX": 0.45,
+    "AMD Radeon RX 7900 XT": 0.38,
+    "AMD Radeon RX 7900 GRE": 0.32,
+    "AMD Radeon RX 7800 XT": 0.25,
+    "AMD Radeon RX 7700 XT": 0.20,
+    "AMD Radeon RX 7600 XT": 0.14,
+    "AMD Radeon RX 7600": 0.10,
+
+    # ── AMD RDNA 2 (consumer) ──
+    "AMD Radeon RX 6950 XT": 0.16,
+    "AMD Radeon RX 6900 XT": 0.15,
+    "AMD Radeon RX 6800 XT": 0.14,
+    "AMD Radeon RX 6800": 0.10,
+    "AMD Radeon RX 6700 XT": 0.08,
+    "AMD Radeon RX 6650 XT": 0.07,
+    "AMD Radeon RX 6600 XT": 0.06,
+    "AMD Radeon RX 6600": 0.05,
+
+    # ── AMD Workstation ──
+    "AMD Radeon Pro W7900": 0.45,
+    "AMD Radeon Pro W7800": 0.25,
+    "AMD Radeon Pro W7600": 0.12,
+    "AMD Radeon Pro W6800": 0.12,
+    "AMD Radeon Pro W6600": 0.06,
+
+    # ── Intel Arc ──
+    "Intel Arc A770": 0.12,
+    "Intel Arc A750": 0.10,
+    "Intel Arc B580": 0.09,
+    "Intel Arc B570": 0.07,
+    "Intel Arc A580": 0.07,
+    "Intel Arc A380": 0.03,
+    "Intel Arc A310": 0.02,
+
+    # ── Apple Silicon ──
+    "Apple M4 Ultra": 0.20,
+    "Apple M4 Max": 0.12,
+    "Apple M4 Pro": 0.06,
+    "Apple M4": 0.03,
+    "Apple M3 Ultra": 0.16,
+    "Apple M3 Max": 0.10,
+    "Apple M3 Pro": 0.05,
+    "Apple M3": 0.03,
+    "Apple M2 Ultra": 0.10,
+    "Apple M2 Max": 0.06,
+    "Apple M2 Pro": 0.03,
+    "Apple M2": 0.02,
+    "Apple M1 Ultra": 0.08,
+    "Apple M1 Max": 0.04,
+    "Apple M1 Pro": 0.02,
+    "Apple M1": 0.01,
+
+    # ── Qualcomm ──
+    "Qualcomm Snapdragon X Elite": 0.01,
+    "Qualcomm Snapdragon X Plus": 0.01,
+
     # Fallback
     "CPU": 0.01,
 }
@@ -3092,6 +3197,17 @@ def get_gpu_rate(gpu_name):
                 best_len = len(key)
     if best_key:
         return GPU_HOURLY_RATE[best_key]
+    # Pattern-based fallback for unknown GPUs
+    if any(k in gpu_lower for k in ["instinct", "mi300", "mi250", "mi210", "mi100"]):
+        return 0.50  # Unknown AMD data center
+    if any(k in gpu_lower for k in ["laptop", "mobile", "max-q"]):
+        return 0.03  # Laptop GPU
+    if any(k in gpu_lower for k in ["radeon", " rx "]):
+        return 0.08  # Unknown AMD consumer
+    if "arc" in gpu_lower:
+        return 0.05  # Unknown Intel Arc
+    if any(k in gpu_lower for k in ["apple", " m1", " m2", " m3", " m4"]):
+        return 0.03  # Unknown Apple Silicon
     # Unknown GPU default
     return 0.05
 
@@ -3193,9 +3309,60 @@ GPU_TFLOPS = {
     "NVIDIA RTX A4500": 95,
     "NVIDIA RTX A4000": 76,
     "NVIDIA RTX A2000": 32,
-    "NVIDIA RTX 6000 Ada": 367,
-    "NVIDIA RTX 5000 Ada": 228,
-    "NVIDIA RTX 4000 Ada": 114,
+    "NVIDIA RTX 6000 Ada": 183,
+    "NVIDIA RTX 5000 Ada": 114,
+    "NVIDIA RTX 4000 Ada": 57,
+
+    # ── AMD Instinct (data center) ──
+    "AMD Instinct MI300X": 1307,
+    "AMD Instinct MI300A": 981,
+    "AMD Instinct MI250X": 383,
+    "AMD Instinct MI250": 362,
+    "AMD Instinct MI210": 181,
+    "AMD Instinct MI100": 185,
+
+    # ── AMD RDNA 3 ──
+    "AMD Radeon RX 7900 XTX": 123,
+    "AMD Radeon RX 7900 XT": 103,
+    "AMD Radeon RX 7900 GRE": 92,
+    "AMD Radeon RX 7800 XT": 74,
+    "AMD Radeon RX 7700 XT": 59,
+    "AMD Radeon RX 7600 XT": 45,
+    "AMD Radeon RX 7600": 36,
+
+    # ── AMD RDNA 2 ──
+    "AMD Radeon RX 6950 XT": 47,
+    "AMD Radeon RX 6900 XT": 46,
+    "AMD Radeon RX 6800 XT": 41,
+    "AMD Radeon RX 6800": 33,
+    "AMD Radeon RX 6700 XT": 27,
+    "AMD Radeon RX 6600 XT": 21,
+    "AMD Radeon RX 6600": 18,
+
+    # ── Intel Arc ──
+    "Intel Arc A770": 40,
+    "Intel Arc A750": 34,
+    "Intel Arc B580": 30,
+    "Intel Arc B570": 24,
+    "Intel Arc A580": 24,
+
+    # ── Apple Silicon ──
+    "Apple M4 Ultra": 54,
+    "Apple M4 Max": 27,
+    "Apple M4 Pro": 16,
+    "Apple M4": 8,
+    "Apple M3 Ultra": 44,
+    "Apple M3 Max": 22,
+    "Apple M3 Pro": 11,
+    "Apple M3": 7,
+    "Apple M2 Ultra": 27,
+    "Apple M2 Max": 14,
+    "Apple M1 Ultra": 21,
+    "Apple M1 Max": 11,
+
+    # ── Qualcomm ──
+    "Qualcomm Snapdragon X Elite": 5,
+    "Qualcomm Snapdragon X Plus": 4,
 
     "CPU": 0.5,
 }
@@ -3566,6 +3733,29 @@ def api_heartbeat():
     except Exception:
         pass
 
+    # ── NetworkWeather: ingest per-worker connection metrics ──
+    try:
+        _nw = app.config.get('NETWORK_WEATHER')
+        if _nw and d.get('worker_id'):
+            net = d.get('network', {})
+            rtt = net.get('rtt_ms', 0.0)
+            bw = net.get('estimated_bandwidth_mbps', 0.0)
+            _nw.record_heartbeat(
+                worker_id=d['worker_id'],
+                rtt_ms=rtt,
+                bandwidth_mbps=bw,
+            )
+    except Exception:
+        pass
+
+    # ── ChaosScheduler: evaluate tier + detect disconnect risk ──
+    try:
+        _chaos = app.config.get('CHAOS_SCHEDULER')
+        if _chaos and d.get('worker_id'):
+            _chaos.evaluate(d['worker_id'])
+    except Exception:
+        pass
+
     # Update SwarmAllocator with worker telemetry
     try:
         _alloc = app.config.get('SWARM_ALLOCATOR')
@@ -3592,6 +3782,14 @@ def api_heartbeat():
             role_assignment = _alloc.get_role_assignment(d['worker_id'])
             if role_assignment:
                 resp["role_assignment"] = role_assignment
+    except Exception:
+        pass
+
+    # Inject ChaosScheduler tier + training config into heartbeat response
+    try:
+        _chaos = app.config.get('CHAOS_SCHEDULER')
+        if _chaos and d.get('worker_id'):
+            resp["chaos_tier"] = _chaos.get_training_config(d['worker_id'])
     except Exception:
         pass
 
@@ -3743,6 +3941,66 @@ def api_admin_payout():
     count = BANK.process_pending_withdrawals()
     return jsonify({"status": "ok", "processed": count})
 
+@app.route('/api/worker/withdraw', methods=['POST'])
+@_rate_limit_decorator(limit=5, window_seconds=3600)
+def api_worker_withdraw():
+    """Worker requests immediate withdrawal of earned balance.
+
+    Body: { "wallet_id": "W_xxx", "address": "0x..." (optional) }
+    Creates a PENDING withdrawal and processes it immediately.
+    Rate limited: 5 per hour per IP.
+    """
+    d = request.json or {}
+    wallet_id = d.get('wallet_id')
+    if not wallet_id:
+        return jsonify({"error": "wallet_id required"}), 400
+
+    min_payout = float(os.environ.get('MIN_PAYOUT_USD', '1.0'))
+
+    # Sum balance across all workers owned by this wallet
+    try:
+        workers = DB.get_all_workers()
+        total_balance = 0.0
+        for w in workers:
+            if isinstance(w, dict):
+                if (w.get('owner_wallet_id', '') or '') == wallet_id:
+                    total_balance += float(w.get('balance', 0) or 0)
+    except Exception as e:
+        return jsonify({"error": f"Failed to query balance: {e}"}), 500
+
+    if total_balance < min_payout:
+        return jsonify({
+            "error": f"Balance ${total_balance:.4f} below minimum ${min_payout}",
+            "balance": total_balance,
+            "min_payout": min_payout,
+        }), 400
+
+    payout_addr = d.get('address') or BANK._resolve_payout_address(wallet_id)
+    if not payout_addr:
+        return jsonify({"error": "No payout address configured. Set address in request or profile."}), 400
+
+    try:
+        with DB.get_cursor(commit=True) as cur:
+            cur.execute(DB._fix_query(
+                "INSERT INTO withdrawals (wallet_id, address, amount, status, timestamp) "
+                "VALUES (%s, %s, %s, %s, %s)"
+            ), (wallet_id, payout_addr, total_balance, 'PENDING', time.time()))
+            cur.execute(DB._fix_query(
+                "UPDATE workers SET balance = 0 WHERE owner_wallet_id=%s"
+            ), (wallet_id,))
+
+        processed = BANK.process_pending_withdrawals()
+        log_master(f"Worker withdrawal: ${total_balance:.4f} -> {payout_addr[:16]}... (processed={processed})")
+        return jsonify({
+            "status": "ok",
+            "amount": total_balance,
+            "address": payout_addr,
+            "processed": processed,
+        })
+    except Exception as e:
+        log_master(f"Worker withdrawal failed: {e}", type="ERROR")
+        return jsonify({"error": str(e)}), 500
+
 # --- AUTO-REGISTER API (Simplified Signup) ---
 @app.route('/api/auth/auto_register', methods=['POST'])
 @_rate_limit_decorator(limit=5, window_seconds=60)
@@ -3835,10 +4093,11 @@ def api_login():
         return jsonify({"status": "error", "message": "Too many attempts. Please wait and try again."}), 429
     user = DB.get_user_by_email(request.form.get('email'))
     if user and check_password_hash(user['password_hash'], request.form.get('password')):
-        # Check if email is verified
-        if not user.get('email_verified', 0):
-            return jsonify({"status": "error", "message": "Please verify your email before logging in. Check your inbox."}), 401
-        
+        # MVP: skip email verification check (SMTP may not be configured)
+        # TODO: re-enable when email service is production-ready
+        # if not user.get('email_verified', 0):
+        #     return jsonify({"status": "error", "message": "Please verify your email before logging in."}), 401
+
         is_admin = user.get('is_admin', 0)
         
         if is_admin:
@@ -4387,6 +4646,57 @@ def api_mesh_rebalance():
         return jsonify({"error": "Gravity engine not initialized"}), 503
     transfers = _grav.detect_imbalance()
     return jsonify({"recommended_transfers": transfers, "count": len(transfers)})
+
+# ─── Network Weather & Chaos Scheduler endpoints ─────────────────────
+
+@app.route('/api/mesh/weather')
+def api_mesh_weather():
+    """Network weather summary — aggregate connection quality across all workers."""
+    _nw = app.config.get('NETWORK_WEATHER')
+    if not _nw:
+        return jsonify({"error": "NetworkWeather not initialized"}), 503
+    return jsonify(_nw.summary())
+
+@app.route('/api/mesh/weather/<worker_id>')
+def api_mesh_weather_worker(worker_id):
+    """Network weather profile for a specific worker."""
+    _nw = app.config.get('NETWORK_WEATHER')
+    if not _nw:
+        return jsonify({"error": "NetworkWeather not initialized"}), 503
+    profile = _nw.get_profile(worker_id)
+    if not profile:
+        return jsonify({"error": "Worker not found"}), 404
+    return jsonify(profile.to_dict())
+
+@app.route('/api/mesh/chaos')
+def api_mesh_chaos():
+    """Chaos scheduler — tier distribution and quorum status."""
+    _chaos = app.config.get('CHAOS_SCHEDULER')
+    if not _chaos:
+        return jsonify({"error": "ChaosScheduler not initialized"}), 503
+    return jsonify({
+        **_chaos.summary(),
+        "quorum": _chaos.get_quorum_status(),
+    })
+
+@app.route('/api/mesh/chaos/<worker_id>')
+def api_mesh_chaos_worker(worker_id):
+    """Chaos scheduler state for a specific worker."""
+    _chaos = app.config.get('CHAOS_SCHEDULER')
+    if not _chaos:
+        return jsonify({"error": "ChaosScheduler not initialized"}), 503
+    state = _chaos._workers.get(worker_id)
+    if not state:
+        return jsonify({"error": "Worker not found in scheduler"}), 404
+    return jsonify(state.to_dict())
+
+@app.route('/api/mesh/gradient-bank')
+def api_mesh_gradient_bank():
+    """Gradient bank status — pending deposits from async workers."""
+    _bank = app.config.get('GRADIENT_BANK')
+    if not _bank:
+        return jsonify({"error": "GradientBank not initialized"}), 503
+    return jsonify(_bank.summary())
 
 
 # --- BILLING ENDPOINTS ---
@@ -9609,19 +9919,26 @@ def execute_client_job(job_id):
     DB.add_job_log(job_id, "Job queued for worker distribution")
 
 def background_weekly_payout_loop():
-    """Background thread: auto-payout every Monday >= 06:00 UTC."""
+    """Background thread: auto-payout on configurable interval.
+
+    Env vars:
+      PAYOUT_INTERVAL_HOURS — Hours between payout cycles (default: 1).
+                              Set to 168 for weekly (Monday-only legacy behavior).
+      MIN_PAYOUT_USD        — Minimum balance to trigger payout (default: 1.0).
+    """
     from datetime import datetime, timezone
-    _last_payout_date = None
-    log_master("💰 Weekly Payout Loop Started (Monday 06:00 UTC)")
+    _last_payout_ts = 0.0
+    _interval_hours = float(os.environ.get('PAYOUT_INTERVAL_HOURS', '1'))
+    _interval_secs = _interval_hours * 3600
+    log_master(f"Payout Loop Started (interval={_interval_hours}h)")
 
     while True:
         try:
             now = datetime.now(timezone.utc)
-            is_monday = now.weekday() == 0
-            past_6am = now.hour >= 6
             min_payout = float(os.environ.get('MIN_PAYOUT_USD', '1.0'))
+            elapsed = time.time() - _last_payout_ts
 
-            if is_monday and past_6am and _last_payout_date != now.date():
+            if elapsed >= _interval_secs:
                 log_master("💰 [PAYOUT] Monday payout cycle starting...")
                 workers = DB.get_all_workers()
                 created = 0
@@ -9673,7 +9990,7 @@ def background_weekly_payout_loop():
                 else:
                     log_master("💰 [PAYOUT] No eligible workers for payout.")
 
-                _last_payout_date = now.date()
+                _last_payout_ts = time.time()
 
         except Exception as e:
             log_master(f"💰 [PAYOUT] Error: {e}", type="ERROR")
@@ -9995,6 +10312,36 @@ if __name__ == "__main__":
         elysium_inference.init_inference_routes(app, DB, ab_router=AB_ROUTER)
         print("[BOOT] Inference API routes registered (with A/B routing).")
 
+    # ─── Network Weather (per-worker connection profiling) ──────────
+    NETWORK_WEATHER = None
+    try:
+        from services.network_weather import NetworkWeather
+        NETWORK_WEATHER = NetworkWeather(heartbeat_interval_s=2.0)
+        app.config['NETWORK_WEATHER'] = NETWORK_WEATHER
+        print("[BOOT] NetworkWeather initialized (per-worker connection profiling).")
+    except Exception as e:
+        print(f"[BOOT] NetworkWeather skipped: {e}")
+
+    # ─── Chaos Scheduler (tier-based worker management) ───────────
+    CHAOS_SCHEDULER = None
+    try:
+        from training.chaos_scheduler import ChaosScheduler
+        CHAOS_SCHEDULER = ChaosScheduler(network_weather=NETWORK_WEATHER)
+        app.config['CHAOS_SCHEDULER'] = CHAOS_SCHEDULER
+        print("[BOOT] ChaosScheduler initialized (5-tier chaos-native worker management).")
+    except Exception as e:
+        print(f"[BOOT] ChaosScheduler skipped: {e}")
+
+    # ─── Gradient Bank (store-and-forward for async workers) ──────
+    GRADIENT_BANK = None
+    try:
+        from training.gradient_bank import GradientBank
+        GRADIENT_BANK = GradientBank()
+        app.config['GRADIENT_BANK'] = GRADIENT_BANK
+        print("[BOOT] GradientBank initialized (store-and-forward gradient accumulation).")
+    except Exception as e:
+        print(f"[BOOT] GradientBank skipped: {e}")
+
     # ─── Geo Router (before Inference Mesh so it can be injected) ────
     GEO_ROUTER = None
     try:
@@ -10062,8 +10409,77 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"[BOOT] Cascade router skipped: {e}")
 
+        # Optional: KV Cache Router (cache-aware routing for conversation affinity)
+        _kv_cache_router = None
+        try:
+            from services.kv_cache_router import KVCacheRouter
+            _kv_cache_router = KVCacheRouter(max_entries=10_000, log_fn=log_master)
+            _kv_cache_router.start()
+            print("[BOOT] KV Cache Router initialized (conversation affinity routing).")
+        except Exception as e:
+            print(f"[BOOT] KV Cache Router skipped: {e}")
+
+        # Optional: Speculative Inference Engine (draft/verify across heterogeneous workers)
+        _speculative_engine = None
+        # (initialized after INFERENCE_MESH since it needs the mesh reference)
+
+        # Optional: RadixAttention prefix-aware cache router (SGLang-style)
+        _prefix_router = None
+        try:
+            from services.radix_attention import PrefixAwareCacheRouter
+            _prefix_router = PrefixAwareCacheRouter(
+                max_tree_nodes=50_000,
+                log_fn=log_master,
+            )
+            print("[BOOT] RadixAttention prefix router initialized (SGLang-style prefix caching).")
+        except Exception as e:
+            print(f"[BOOT] Prefix router skipped: {e}")
+
+        # Optional: Concurrency-aware speculative controller
+        _spec_controller = None
+        try:
+            from services.speculative_decode import SpeculativeController
+            _spec_controller = SpeculativeController()
+            print("[BOOT] Speculative controller initialized (concurrency-aware).")
+        except Exception as e:
+            print(f"[BOOT] Speculative controller skipped: {e}")
+
+        # Optional: Inference Optimizer (cache-aware + prefix + prefill + speculative + escalation)
+        _optimizer = None
+        try:
+            from services.inference_optimizer import InferenceOptimizer
+            _optimizer = InferenceOptimizer(
+                kv_cache_router=_kv_cache_router,
+                speculative_engine=None,  # injected after mesh creation
+                cascade_router=_cascade,
+                prefix_router=_prefix_router,
+                speculative_controller=_spec_controller,
+                log_fn=log_master,
+            )
+            print("[BOOT] Inference Optimizer initialized (cache-aware + RadixAttention + scored prefill + quality escalation).")
+        except Exception as e:
+            print(f"[BOOT] Inference Optimizer skipped: {e}")
+
         INFERENCE_MESH = InferenceMesh(DB, log_fn=log_master, semantic_cache=_sem_cache, cascade_router=_cascade,
-                                       geo_router=GEO_ROUTER, gravity_engine=GRAVITY_ENGINE)
+                                       geo_router=GEO_ROUTER, gravity_engine=GRAVITY_ENGINE, optimizer=_optimizer)
+
+        # Now create SpeculativeInferenceEngine (needs mesh reference)
+        try:
+            from services.speculative_inference import SpeculativeInferenceEngine
+            _speculative_engine = SpeculativeInferenceEngine(
+                inference_mesh=INFERENCE_MESH,
+                geo_router=GEO_ROUTER,
+                draft_tokens_k=5,
+                tflops_threshold=30.0,
+            )
+            # Inject into optimizer
+            if _optimizer:
+                _optimizer.speculative = _speculative_engine
+            app.config['SPECULATIVE_ENGINE'] = _speculative_engine
+            print("[BOOT] Speculative Inference Engine initialized (draft/verify pipeline).")
+        except Exception as e:
+            print(f"[BOOT] Speculative engine skipped: {e}")
+
         init_inference_mesh_routes(
             app, DB, INFERENCE_MESH,
             log_fn=log_master,
@@ -10072,7 +10488,11 @@ if __name__ == "__main__":
         )
         INFERENCE_MESH.health_check_loop()
         app.config['INFERENCE_MESH'] = INFERENCE_MESH
-        print("[BOOT] Inference Mesh initialized (gateway + geo-routing + health checks + optimizations).")
+        app.config['KV_CACHE_ROUTER'] = _kv_cache_router
+        app.config['INFERENCE_OPTIMIZER'] = _optimizer
+        app.config['PREFIX_ROUTER'] = _prefix_router
+        app.config['SPECULATIVE_CONTROLLER'] = _spec_controller
+        print("[BOOT] Inference Mesh initialized (gateway + geo-routing + RadixAttention + HiCache + speculative + health checks).")
 
         # Commercial API routes (pricing, catalog, analytics)
         try:
@@ -10365,10 +10785,37 @@ if __name__ == "__main__":
         from verification.angular_verifier import AngularVerifier
         _angular_verifier = AngularVerifier()
         app.config['ANGULAR_VERIFIER'] = _angular_verifier
-        print("[BOOT] Angular gradient verifier initialized.")
+        print("[BOOT] Angular gradient verifier initialized (cross-vendor calibrated thresholds).")
     except Exception as e:
         print(f"[BOOT] Angular gradient verifier skipped: {e}")
         app.config['ANGULAR_VERIFIER'] = None
+
+    # ─── Gradient Fingerprint Verifier (lightweight statistical PoL) ──
+    try:
+        from verification.gradient_fingerprint import GradientFingerprintVerifier
+        _gfp_verifier = GradientFingerprintVerifier()
+        app.config['GRADIENT_FINGERPRINT_VERIFIER'] = _gfp_verifier
+        print("[BOOT] Gradient fingerprint verifier initialized (0.1% overhead, >95% fraud detection).")
+    except Exception as e:
+        print(f"[BOOT] Gradient fingerprint verifier skipped: {e}")
+
+    # ─── Sybil Detector (correlation-based collusion detection) ───────
+    try:
+        from verification.sybil_detector import SybilDetector
+        _sybil_detector = SybilDetector()
+        app.config['SYBIL_DETECTOR'] = _sybil_detector
+        print("[BOOT] Sybil detector initialized (loss correlation + timing analysis).")
+    except Exception as e:
+        print(f"[BOOT] Sybil detector skipped: {e}")
+
+    # ─── Checkpoint Canary System (TEE-free verification) ─────────────
+    try:
+        from verification.checkpoint_canary import CheckpointCanarySystem
+        _canary_sys = CheckpointCanarySystem(injection_rate=50, loss_tolerance=0.15)
+        app.config['CANARY_SYSTEM'] = _canary_sys
+        print("[BOOT] Checkpoint canary system initialized (2% overhead, no TEE required).")
+    except Exception as e:
+        print(f"[BOOT] Checkpoint canary system skipped: {e}")
 
     threading.Thread(target=start_dht_service, daemon=True).start()
     threading.Thread(target=background_scheduler_loop, daemon=True).start()

@@ -1005,8 +1005,17 @@ def main():
     pub = elysium_crypto.get_public_key_pem(pk)
     wid = hashlib.sha256(pub.encode()).hexdigest()[:12]
     
-    print(f"[NODE] 🆔 Worker ID: {wid}", flush=True)
-    print(f"[NODE] 🔗 Polling Master at {args.master_url}...", flush=True)
+    # Load wallet_id from config for credit attribution
+    _node_wallet_id = None
+    try:
+        if CONFIG_FILE.exists():
+            with open(CONFIG_FILE, 'r') as f:
+                _node_wallet_id = json.load(f).get('wallet_id')
+    except Exception:
+        pass
+
+    print(f"[NODE] Worker ID: {wid} (Wallet: {_node_wallet_id or 'not linked'})", flush=True)
+    print(f"[NODE] Polling Master at {args.master_url}...", flush=True)
 
     # Generate worker token for authenticated requests
     worker_token = None
@@ -1077,6 +1086,72 @@ def main():
             except Exception:
                 pass
         return h
+
+    # ── Async Heartbeat Daemon ──────────────────────────────────────
+    # Runs in a background thread so heartbeat NEVER blocks the training loop.
+    # The main loop updates the shared payload dict; the daemon POSTs it.
+    class _HeartbeatDaemon(threading.Thread):
+        """Non-blocking heartbeat sender. Runs every 2s in a daemon thread."""
+
+        def __init__(self, master_url, auth_headers_fn):
+            super().__init__(daemon=True, name="heartbeat-daemon")
+            self._master_url = master_url
+            self._auth_headers = auth_headers_fn
+            self._stop = threading.Event()
+            self._lock = threading.Lock()
+            self._payload = {}
+            self._last_response = None
+            self._rtt_ms = 0.0
+            self._consecutive_failures = 0
+
+        def update(self, data: dict):
+            with self._lock:
+                self._payload = data
+
+        @property
+        def last_response(self):
+            return self._last_response
+
+        @property
+        def rtt_ms(self):
+            return self._rtt_ms
+
+        def stop(self):
+            self._stop.set()
+
+        def run(self):
+            while not self._stop.is_set():
+                try:
+                    with self._lock:
+                        data = dict(self._payload)
+                    if data:
+                        t0 = time.time()
+                        resp = requests.post(
+                            f"{self._master_url}/api/job/heartbeat",
+                            json=data,
+                            headers=self._auth_headers(),
+                            timeout=5,
+                        )
+                        self._rtt_ms = (time.time() - t0) * 1000.0
+                        if resp.status_code == 200:
+                            self._last_response = resp.json()
+                            self._consecutive_failures = 0
+                        else:
+                            self._consecutive_failures += 1
+                except requests.exceptions.Timeout:
+                    self._consecutive_failures += 1
+                    if self._consecutive_failures % 5 == 0:
+                        print(f"[NODE] Heartbeat timeout ({self._consecutive_failures}x)", flush=True)
+                except Exception as e:
+                    self._consecutive_failures += 1
+                    if self._consecutive_failures % 10 == 0:
+                        print(f"[NODE] Heartbeat error ({self._consecutive_failures}x): {e}", flush=True)
+
+                self._stop.wait(2)  # Non-blocking 2-second sleep
+
+    _hb_daemon = _HeartbeatDaemon(args.master_url, _auth_headers)
+    _hb_daemon.start()
+    print("[NODE] Heartbeat daemon started (async, 2s interval, timeout=5s)", flush=True)
 
     # Loop
     last_job = None
@@ -1186,83 +1261,85 @@ def main():
                              print(f"[JOB] 🏁 Process exited with code {runtime.active_process.returncode}", flush=True)
                              runtime.active_process = None
             
-            # Heartbeat - include wallet_id so worker gets credited
-            hw = get_hardware_profile() # Defined in previous versions, assumed present or simplified here
+            # ── Heartbeat (async via daemon thread) ──
+            # Build payload and hand off to daemon — NEVER blocks this loop.
+            hw = get_hardware_profile()
             wallet_id = None
             try:
                 if CONFIG_FILE.exists():
                     with open(CONFIG_FILE, 'r') as f:
                         config = json.load(f)
                         wallet_id = config.get('wallet_id')
-            except (json.JSONDecodeError, IOError) as cfg_err:
-                logger.warning(f"Failed to read config file: {cfg_err}")
+            except (json.JSONDecodeError, IOError):
+                pass
 
-            # Build heartbeat payload
             heartbeat_data = {
                 "worker_id": wid,
                 "public_key": pub,
                 "hardware": hw,
                 "wallet_id": wallet_id,
                 "worker_mode": args.mode,
-                # SwarmAllocator role fields
                 **role_manager.get_heartbeat_fields(),
             }
 
-            # Report GPU utilization for allocator fitness scoring
+            heartbeat_data["network"] = {
+                "send_ts": time.time(),
+                "rtt_ms": _hb_daemon.rtt_ms,
+                "estimated_bandwidth_mbps": hw.get("bandwidth_mbps", 0.0),
+            }
+
+            # GPU utilization
             try:
                 import subprocess as _sp
                 _nvout = _sp.check_output(
                     ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
-                    timeout=5
+                    timeout=3
                 ).decode().strip()
                 heartbeat_data["gpu_utilization"] = float(_nvout.split("\n")[0]) / 100.0
             except Exception:
                 heartbeat_data["gpu_utilization"] = 0.0
 
-            # Generate TEE attestation every 30 minutes (every 900 heartbeats at 2s interval)
+            # TEE attestation every 30 minutes
             if poll_count % 900 == 0 or poll_count == 0:
                 try:
                     from verification.tee_attestation import TEEAttestationVerifier
                     _tee = TEEAttestationVerifier()
-                    # Use our own binary as code_bytes for measurement
                     _node_path = Path(__file__).resolve()
                     _code_bytes = _node_path.read_bytes() if _node_path.exists() else b""
                     att = _tee.generate_attestation(_code_bytes, input_hash="0" * 64, output_hash="0" * 64)
                     if att:
                         heartbeat_data["tee_attestation"] = att.to_dict()
                 except Exception:
-                    pass  # TEE not available, skip silently
+                    pass
 
-            # Add inference info if running
+            # Inference info
             if inference_server and inference_server.is_running:
                 heartbeat_data["inference_port"] = args.inference_port
                 heartbeat_data["inference_models"] = [inference_server.model_id] if inference_server.model_id else []
                 heartbeat_data["inference_capacity"] = inference_server.measured_capacity
-                # Report our own routable IP so master doesn't rely on request.remote_addr
                 if getattr(args, 'public_ip', None):
                     heartbeat_data["inference_ip"] = args.public_ip
-                # Periodically check health
                 if poll_count % 5 == 0:
                     if not inference_server.health_check():
                         print("[NODE] Inference server health check failed, restarting...", flush=True)
                         inference_server.stop()
                         inference_server.start(args.inference_model)
-                    # Benchmark capacity every ~5 minutes (150 heartbeats at 2s)
                     elif poll_count % 150 == 0:
                         inference_server.measure_capacity()
 
-            _hb_resp = requests.post(f"{args.master_url}/api/job/heartbeat",
-                          json=heartbeat_data,
-                          headers=_auth_headers())
+            # Hand off to daemon (non-blocking)
+            _hb_daemon.update(heartbeat_data)
 
-            # Process SwarmAllocator role assignment from heartbeat response
-            try:
-                if _hb_resp.status_code == 200:
-                    _hb_json = _hb_resp.json()
+            # Process daemon's last response (role assignment, chaos tier)
+            _hb_json = _hb_daemon.last_response
+            if _hb_json:
+                try:
                     role_manager.process_heartbeat_response(_hb_json)
                     role_manager.tick()
-            except Exception:
-                pass
+                    if _hb_json.get('chaos_tier') and poll_count % 30 == 0:
+                        print(f"[NODE] Chaos tier: {_hb_json['chaos_tier'].get('tier_label', '?')}", flush=True)
+                except Exception:
+                    pass
 
             time.sleep(2)
             
@@ -1332,6 +1409,12 @@ def get_hardware_profile():
             "has_unified_memory": dp.has_unified_memory,
             "gpu_vendor": dp.gpus[0].vendor if dp.gpus else "none",
         }
+        # Scale compute_score by GPU usage cap so master sees effective capacity
+        gpu_cap_pct = int(os.environ.get('ELYSIUM_MAX_GPU_PERCENT', '100'))
+        gpu_cap = max(10, min(100, gpu_cap_pct)) / 100.0
+        profile["compute_score_raw"] = profile["compute_score"]
+        profile["compute_score"] = profile["compute_score"] * gpu_cap
+        profile["gpu_cap_percent"] = gpu_cap_pct
         return profile
     except Exception as _dm_err:
         print(f"[NODE] DeviceManager unavailable ({_dm_err}), using legacy detection", flush=True)
@@ -1395,7 +1478,7 @@ def get_hardware_profile():
                 pass
 
     # Compute score — use name-based lookup for accuracy, VRAM as fallback
-    profile["compute_score"] = _gpu_compute_score(profile["gpu_name"], profile["vram_mb"])
+    raw_score = _gpu_compute_score(profile["gpu_name"], profile["vram_mb"])
 
     # Multi-GPU: sum scores for all GPUs
     if profile["gpu_count"] > 1 and pynvml:
@@ -1409,10 +1492,17 @@ def get_hardware_profile():
                 mem = pynvml.nvmlDeviceGetMemoryInfo(h)
                 total += _gpu_compute_score(gname, int(mem.total / (1024 * 1024)))
             pynvml.nvmlShutdown()
-            profile["compute_score"] = total
+            raw_score = total
         except Exception:
             # Fallback: multiply single score by count
-            profile["compute_score"] *= profile["gpu_count"]
+            raw_score *= profile["gpu_count"]
+
+    # Scale compute_score by GPU usage cap so master sees effective capacity
+    gpu_cap_pct = int(os.environ.get('ELYSIUM_MAX_GPU_PERCENT', '100'))
+    gpu_cap = max(10, min(100, gpu_cap_pct)) / 100.0
+    profile["compute_score_raw"] = raw_score
+    profile["compute_score"] = raw_score * gpu_cap
+    profile["gpu_cap_percent"] = gpu_cap_pct
 
     return profile
 

@@ -14,6 +14,15 @@ Provides:
   POST /api/webgpu/models/<id>/compile   — Trigger ONNX compilation for a model
 """
 
+# ================================================================
+#  FUTURE FEATURE — Routes are functional but NOT connected to
+#  the master's task routing pipeline. The earn.html UI is hidden
+#  (commented out) until browser compute is production-ready.
+#  Key gaps: stub gradient computation, no real tokenizer,
+#  no ONNX models compiled for browser delivery.
+#  DO NOT DELETE — this is the backend for browser-based workers.
+# ================================================================
+
 import time
 import json
 import uuid

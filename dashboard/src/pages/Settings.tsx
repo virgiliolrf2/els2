@@ -102,7 +102,7 @@ export default function Settings() {
     setIdleThreshold(ps.idleThreshold)
     setNotifications(loadNotificationPrefs())
     // Load payout address from backend
-    api.get('/client/billing/payout-address').then(r => {
+    api.get('/client/billing/payout-address').then((r: any) => {
       if (r.data?.address) setWalletAddress(r.data.address)
     }).catch(() => {})
   }, [])

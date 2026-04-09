@@ -12,13 +12,14 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QPushButton, QLabel,
                              QVBoxLayout, QWidget, QTextEdit, QHBoxLayout, QFrame,
                              QGraphicsDropShadowEffect, QStackedWidget, QListWidget,
                              QListWidgetItem, QProgressBar, QLineEdit, QComboBox,
-                             QSpacerItem, QSizePolicy, QCheckBox, QSizeGrip,
+                             QSpacerItem, QSizePolicy, QCheckBox, QSizeGrip, QGridLayout,
                              QSystemTrayIcon, QMenu, QAction, QStyle, QFileDialog,
                              QMessageBox, QGraphicsOpacityEffect, QScrollArea,
                              QSpinBox)
 from PyQt5.QtCore import QThread, pyqtSignal, Qt, QSize, QPoint, QRect, QRectF, QTime, QTimer, QPropertyAnimation, QEasingCurve
 from PyQt5.QtGui import QColor, QFont, QIcon, QCursor, QMouseEvent, QPainter, QPen, QPainterPath, QLinearGradient
 import hashlib
+import math
 
 # --- LOGGING (#4 — replace silent except:pass) ---
 logging.basicConfig(level=logging.INFO, format='[%(levelname)s] %(message)s')
@@ -62,6 +63,7 @@ THEMES = {
         'warning': '#BF8700',
         'success': '#1A7F37',
         'info': '#0969DA',
+        'text_on_brand': '#FFFFFF',
     },
     'dark': {
         'bg_primary': '#0D1117',
@@ -85,8 +87,20 @@ THEMES = {
         'warning': '#D29922',
         'success': '#3FB950',
         'info': '#58A6FF',
+        'text_on_brand': '#FFFFFF',
     },
 }
+
+# --- DESIGN TOKENS ---
+DESIGN = {
+    'font_display': '40px', 'font_hero': '32px', 'font_title': '24px',
+    'font_heading': '20px', 'font_subheading': '16px', 'font_body': '14px',
+    'font_caption': '12px', 'font_overline': '11px', 'font_micro': '10px',
+    'weight_semibold': '600', 'weight_bold': '700',
+    'spacing_overline': '1px', 'spacing_brand': '2px',
+    'radius_card': '12px', 'radius_input': '10px', 'radius_sm': '8px',
+}
+
 # Placeholder — populated after load_config() is defined
 COLORS = {}
 
@@ -284,7 +298,25 @@ class NodeThread(QThread):
                 if len(l) < 100 or any(kw in l for kw in essential_keywords):
                     self.log_sig.emit(l)
 
-                if "[INIT]" in l and "Registering" in l and "(Wallet:" in l:
+                # Parse worker ID and wallet ID from node output
+                # Format: "[NODE] Worker ID: {wid} (Wallet: {wallet})"
+                if "[NODE]" in l and "Worker ID:" in l:
+                    try:
+                        wid_part = l.split("Worker ID:")[1].strip()
+                        if "(Wallet:" in wid_part:
+                            wid = wid_part.split("(Wallet:")[0].strip()
+                            wallet = wid_part.split("(Wallet:")[1].split(")")[0].strip()
+                            self.worker_id_sig.emit(wid)
+                            if wallet and wallet != "not linked":
+                                self.wallet_id_sig.emit(wallet)
+                        else:
+                            wid = wid_part.split()[0]
+                            self.worker_id_sig.emit(wid)
+                    except Exception as e:
+                        pass  # Non-fatal parse error
+
+                # Fallback: also try the old format for backwards compat
+                if "Registering" in l and "(Wallet:" in l:
                     try:
                         p1 = l.split("Registering ")[1]
                         wid = p1.split(" ")[0]
@@ -292,8 +324,8 @@ class NodeThread(QThread):
                         wallet = p2.split(")")[0]
                         self.worker_id_sig.emit(wid)
                         self.wallet_id_sig.emit(wallet)
-                    except Exception as e:
-                        log.warning(f"Node parse error: {e}")
+                    except Exception:
+                        pass
 
             # #8 — detect if process exited unexpectedly
             if self.process and self.running:
@@ -330,7 +362,8 @@ class PollThread(QThread):
             try:
                 wid = self.wallet_id or load_config().get("wallet_id")
                 if wid:
-                    r = requests.get(f"http://127.0.0.1:5000/api/wallet/balance/{wid}", timeout=2)
+                    master_ip = load_config().get("master_ip", "127.0.0.1")
+                    r = requests.get(f"http://{master_ip}:5000/api/wallet/balance/{wid}", timeout=2)
                     if r.status_code == 200:
                         self.balance_sig.emit(r.json().get('balance', 0.0))
             except Exception:
@@ -502,7 +535,7 @@ _GPU_SCORE_TABLE = [
     ("A5000",  80), ("A4500",  65), ("A4000",  55), ("A2000",  25),
     ("V100",   50), ("T4",     20), ("P100",   40), ("P40",    30),
     # RTX 50-series
-    ("5090",  120), ("5080",   85), ("5070 Ti", 65), ("5070",   55),
+    ("5090",  120), ("5080",   85), ("5070 Ti", 65), ("5070",   45),
     ("5060 Ti", 40), ("5060",  30),
     # RTX 40-series
     ("4090",   60), ("4080 SUPER", 50), ("4080",   45),
@@ -510,7 +543,7 @@ _GPU_SCORE_TABLE = [
     ("4060 Ti", 28), ("4060",   25), ("4050",   18),
     # RTX 30-series
     ("3090 Ti", 35), ("3090",   30), ("3080 Ti", 28), ("3080",   25),
-    ("3070 Ti", 22), ("3070",   20), ("3060 Ti", 18), ("3060",   15),
+    ("3070 Ti", 22), ("3070",   20), ("3060 Ti", 18), ("3060",   15), ("3050", 8),
     # RTX 20-series
     ("2080 Ti", 20), ("2080 SUPER", 18), ("2080",   16),
     ("2070 SUPER", 14), ("2070",   12), ("2060 SUPER", 11), ("2060",   10),
@@ -519,11 +552,63 @@ _GPU_SCORE_TABLE = [
     ("1650 Ti", 5), ("1650 SUPER", 6), ("1650",    5),
     # GTX 10-series
     ("1080 Ti", 12), ("1080",   10), ("1070 Ti", 8), ("1070",   7),
+    # AMD Instinct (data center)
+    ("MI300X", 500), ("MI300A", 380), ("MI250X", 150), ("MI250", 140),
+    ("MI210",  80), ("MI100",  80),
+    # AMD RDNA 3
+    ("7900 XTX", 40), ("7900 XT", 35), ("7900 GRE", 30),
+    ("7800 XT", 25), ("7700 XT", 20), ("7600 XT", 12), ("7600", 10),
+    # AMD RDNA 2
+    ("6950 XT", 18), ("6900 XT", 17), ("6800 XT", 15), ("6800", 12),
+    ("6700 XT", 10), ("6650 XT", 8), ("6600 XT", 7), ("6600", 6),
     # Intel Arc
-    ("A770",   12), ("A750",   10), ("A580",    7),
+    ("Arc B580", 9), ("Arc B570", 7),
+    ("Arc A770", 12), ("Arc A750", 10), ("Arc A580", 7),
     # Apple Silicon (MPS)
-    ("Apple M4", 15), ("Apple M3", 12), ("Apple M2", 8), ("Apple M1", 5),
+    ("Apple M4 Ultra", 30), ("Apple M4 Max", 20), ("Apple M4 Pro", 15), ("Apple M4", 12),
+    ("Apple M3 Ultra", 25), ("Apple M3 Max", 18), ("Apple M3 Pro", 12), ("Apple M3", 10),
+    ("Apple M2 Ultra", 20), ("Apple M2 Max", 14), ("Apple M2 Pro", 8), ("Apple M2", 6),
+    ("Apple M1 Ultra", 16), ("Apple M1 Max", 10), ("Apple M1 Pro", 5), ("Apple M1", 4),
+    # Qualcomm
+    ("Snapdragon X Elite", 3), ("Snapdragon X Plus", 2),
 ]
+
+# ── User-friendly error messages ──
+_FRIENDLY_ERRORS = {
+    "connection refused": "Cannot reach the Elysium server. Check your internet connection.",
+    "connection error": "Cannot reach the Elysium server. Check your internet connection.",
+    "connect timeout": "The server is taking too long to respond. Please try again.",
+    "read timeout": "The server is taking too long to respond. Please try again.",
+    "request timed out": "The server is taking too long to respond. Please try again.",
+    "timeout": "The server is taking too long to respond. Please try again.",
+    "invalid credentials": "Wrong email or password. Please try again.",
+    "login failed": "Wrong email or password. Please try again.",
+    "registration failed": "Could not create your account. Please try again.",
+    "master key fetch failed": "Cannot reach the Elysium server. Please try again later.",
+    "email already": "This email is already registered. Try logging in instead.",
+    "403": "Access denied. Please check your credentials.",
+    "500": "Something went wrong on our end. Please try again later.",
+    "502": "The server is temporarily unavailable. Please try again in a moment.",
+    "503": "The server is under maintenance. Please try again later.",
+    "network": "Network error. Check your internet connection.",
+}
+
+def friendly_error(raw_msg):
+    """Convert technical error messages to user-friendly language."""
+    msg_lower = str(raw_msg).lower()
+    for pattern, friendly in _FRIENDLY_ERRORS.items():
+        if pattern in msg_lower:
+            return friendly
+    return "Something went wrong. Please try again."
+
+def _set_tooltip(widget, text):
+    """Apply a styled tooltip to a QWidget."""
+    widget.setToolTip(text)
+    widget.setStyleSheet(widget.styleSheet() + f"""
+        QToolTip {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_primary']};
+                    border: 1px solid {COLORS['border']}; border-radius: 6px;
+                    padding: 8px 12px; font-size: 12px; }}
+    """)
 
 def gpu_compute_score(name, vram_mb=0):
     """Return a compute score for a GPU by name, with VRAM-based fallback."""
@@ -645,6 +730,244 @@ class MiniSparkline(QWidget):
         painter.end()
 
 
+# --- Animated Spinner Widget ---
+class AnimatedSpinner(QWidget):
+    """Minimal rotating arc spinner for loading states."""
+    def __init__(self, size=20, color=None, parent=None):
+        super().__init__(parent)
+        self._angle = 0
+        self._color = color or QColor(255, 255, 255)
+        self.setFixedSize(size, size)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._rotate)
+
+    def start(self):
+        self._timer.start(16)  # ~60fps
+        self.show()
+
+    def stop(self):
+        self._timer.stop()
+        self.hide()
+
+    def _rotate(self):
+        self._angle = (self._angle + 6) % 360
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        pen = QPen(self._color, 2.5, Qt.SolidLine, Qt.RoundCap)
+        p.setPen(pen)
+        margin = 3
+        rect = QRectF(margin, margin, self.width() - 2 * margin, self.height() - 2 * margin)
+        p.drawArc(rect, int(self._angle * 16), int(270 * 16))
+        # Draw faded tail
+        tail_pen = QPen(QColor(self._color.red(), self._color.green(), self._color.blue(), 60), 2.5, Qt.SolidLine, Qt.RoundCap)
+        p.setPen(tail_pen)
+        p.drawArc(rect, int((self._angle + 270) * 16), int(90 * 16))
+        p.end()
+
+
+# --- Pulsing Glow Ring Button ---
+class NodeButton(QWidget):
+    """Start/Stop button with animated glow ring and spinning-up state."""
+    clicked = pyqtSignal()
+    progress_sig = pyqtSignal(float)  # emits 0.0→1.0 during SPINNING_UP
+
+    # States: standby, spinning_up, online
+    STANDBY = 0
+    SPINNING_UP = 1
+    ONLINE = 2
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(200, 200)
+        self.setCursor(Qt.PointingHandCursor)
+        self._state = self.STANDBY
+        self._angle = 0          # ring rotation
+        self._pulse = 0.0        # 0..1 pulse phase
+        self._pulse_dir = 1
+        self._spin_angle = 0     # spinning-up arc
+        self._spin_progress = 0.0
+        self._frame = 0
+
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(16)  # 60fps
+
+    def set_state(self, state):
+        self._state = state
+        if state == self.SPINNING_UP:
+            self._spin_progress = 0.0
+        self.update()
+
+    def _tick(self):
+        self._frame += 1
+        if self._state == self.STANDBY:
+            # Gentle pulse: glow ring breathes in and out
+            self._pulse += 0.015 * self._pulse_dir
+            if self._pulse >= 1.0:
+                self._pulse_dir = -1
+            elif self._pulse <= 0.0:
+                self._pulse_dir = 1
+        elif self._state == self.SPINNING_UP:
+            self._spin_angle = (self._spin_angle + 8) % 360
+            self._spin_progress = min(1.0, self._spin_progress + 0.008)
+            self.progress_sig.emit(self._spin_progress)
+            if self._spin_progress >= 1.0:
+                self.set_state(self.ONLINE)
+        elif self._state == self.ONLINE:
+            self._angle = (self._angle + 1) % 360
+            self._pulse += 0.02 * self._pulse_dir
+            if self._pulse >= 1.0:
+                self._pulse_dir = -1
+            elif self._pulse <= 0.0:
+                self._pulse_dir = 1
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        cx, cy = self.width() / 2, self.height() / 2
+        brand = QColor(16, 185, 129)
+        info = QColor(9, 105, 218)
+        danger = QColor(248, 81, 73)
+
+        if self._state == self.STANDBY:
+            # Outer glow ring — breathing pulse
+            glow_alpha = int(20 + 35 * self._pulse)
+            glow_radius = 72 + 8 * self._pulse
+            for i in range(3):
+                r = glow_radius + i * 4
+                c = QColor(brand)
+                c.setAlpha(max(0, glow_alpha - i * 10))
+                pen = QPen(c, 2.0 - i * 0.5)
+                p.setPen(pen)
+                p.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
+
+            # Inner circle (button)
+            gradient = QLinearGradient(cx - 46, cy - 46, cx + 46, cy + 46)
+            gradient.setColorAt(0, brand)
+            gradient.setColorAt(1, QColor(5, 150, 105))
+            p.setPen(Qt.NoPen)
+            p.setBrush(gradient)
+            p.drawEllipse(QRectF(cx - 46, cy - 46, 92, 92))
+
+            # Play triangle — large, centered, unmistakable
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255))
+            tri = QPainterPath()
+            tri.moveTo(cx - 12, cy - 18)
+            tri.lineTo(cx - 12, cy + 18)
+            tri.lineTo(cx + 18, cy)
+            tri.closeSubpath()
+            p.drawPath(tri)
+
+        elif self._state == self.SPINNING_UP:
+            # Spinning arcs
+            for i in range(3):
+                c = QColor(brand)
+                c.setAlpha(80 - i * 20)
+                pen = QPen(c, 3.0 - i * 0.8, Qt.SolidLine, Qt.RoundCap)
+                p.setPen(pen)
+                r = 68 + i * 6
+                arc_rect = QRectF(cx - r, cy - r, r * 2, r * 2)
+                offset = i * 120
+                p.drawArc(arc_rect, int((self._spin_angle + offset) * 16), int(90 * 16))
+
+            # Progress ring filling up
+            prog_pen = QPen(brand, 4, Qt.SolidLine, Qt.RoundCap)
+            p.setPen(prog_pen)
+            prog_rect = QRectF(cx - 56, cy - 56, 112, 112)
+            p.drawArc(prog_rect, 90 * 16, int(-self._spin_progress * 360 * 16))
+
+            # Inner circle with pulsing brand dot
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(COLORS['bg_tertiary']))
+            p.drawEllipse(QRectF(cx - 42, cy - 42, 84, 84))
+
+            # Pulsing dot in center
+            dot_r = 8 + 3 * math.sin(self._frame * 0.1)
+            dot_c = QColor(brand)
+            dot_c.setAlpha(int(120 + 80 * math.sin(self._frame * 0.1)))
+            p.setBrush(dot_c)
+            p.drawEllipse(QRectF(cx - dot_r, cy - dot_r, dot_r * 2, dot_r * 2))
+
+        elif self._state == self.ONLINE:
+            # Circle background
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(COLORS['bg_tertiary']))
+            p.drawEllipse(QRectF(cx - 46, cy - 46, 92, 92))
+
+            # Stop square — bold, obvious
+            p.setPen(Qt.NoPen)
+            p.setBrush(danger)
+            sq = 20
+            p.drawRoundedRect(QRectF(cx - sq / 2, cy - sq / 2, sq, sq), 3, 3)
+
+        p.end()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            # Check if click is inside the central circle
+            cx, cy = self.width() / 2, self.height() / 2
+            dx, dy = event.pos().x() - cx, event.pos().y() - cy
+            if dx * dx + dy * dy <= 50 * 50:
+                self.clicked.emit()
+
+
+# --- Empty State Widget ---
+class EmptyStateWidget(QWidget):
+    """Static empty state with wallet icon and text."""
+    def __init__(self, title="No activity yet", subtitle="Start your node to begin earning", parent=None):
+        super().__init__(parent)
+        self._title = title
+        self._subtitle = subtitle
+        self.setMinimumHeight(160)
+        self.setMinimumWidth(240)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        cx, cy = w / 2, h / 2 - 12
+
+        brand = QColor(16, 185, 129)
+
+        # Wallet body
+        wallet_w, wallet_h = 48, 34
+        wx, wy = cx - wallet_w / 2, cy - wallet_h / 2
+        wallet_fill = QColor(brand)
+        wallet_fill.setAlpha(40)
+        p.setPen(QPen(brand, 1.5))
+        p.setBrush(wallet_fill)
+        p.drawRoundedRect(QRectF(wx, wy, wallet_w, wallet_h), 8, 8)
+
+        # Clasp
+        clasp = QColor(brand)
+        clasp.setAlpha(90)
+        p.setBrush(clasp)
+        p.setPen(Qt.NoPen)
+        p.drawRoundedRect(QRectF(cx + 9, cy - 6, 15, 12), 3, 3)
+
+        # Coin
+        p.setPen(QPen(QColor(255, 255, 255, 180), 1.5))
+        p.setBrush(brand)
+        p.drawEllipse(QRectF(cx + 12, cy - 4, 8, 8))
+
+        # Title
+        p.setPen(QColor(COLORS['text_secondary']))
+        p.setFont(QFont("Segoe UI", 12, QFont.DemiBold))
+        p.drawText(QRectF(0, cy + 30, w, 22), Qt.AlignCenter, self._title)
+
+        # Subtitle
+        p.setPen(QColor(COLORS['text_muted']))
+        p.setFont(QFont("Segoe UI", 10))
+        p.drawText(QRectF(0, cy + 50, w, 20), Qt.AlignCenter, self._subtitle)
+
+        p.end()
+
+
 def _make_scroll_area():
     """Create a styled QScrollArea for tab content."""
     scroll = QScrollArea()
@@ -669,27 +992,38 @@ class ModernCard(QFrame):
         bg = color or COLORS['bg_secondary']
         self.setStyleSheet(f"background-color: {bg}; border: 1px solid {COLORS['border']}; border-radius: 12px;")
         shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(20); shadow.setXOffset(0); shadow.setYOffset(3)
-        shadow_alpha = 70 if load_config().get("theme", "light") == "dark" else 30
+        shadow.setBlurRadius(16); shadow.setXOffset(0); shadow.setYOffset(3)
+        shadow_alpha = 50 if load_config().get("theme", "light") == "dark" else 18
         shadow.setColor(QColor(0, 0, 0, shadow_alpha))
         self.setGraphicsEffect(shadow)
 
     def set_accent(self, colors):
         """Set accent line: list of (pos, QColor) for gradient, QColor for solid, or None."""
         self._accent = colors
+        self._accent_progress = 1.0  # full width by default
+        self.update()
+
+    def set_accent_progress(self, progress):
+        """Set how much of the accent bar to show (0.0 to 1.0), left-to-right."""
+        self._accent_progress = max(0.0, min(1.0, progress))
         self.update()
 
     def paintEvent(self, event):
         super().paintEvent(event)
         if self._accent is not None:
+            progress = getattr(self, '_accent_progress', 1.0)
+            if progress <= 0:
+                return
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing)
             clip = QPainterPath()
             clip.addRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 11, 11)
             p.setClipPath(clip)
-            r = QRectF(1, 1, self.width() - 2, 3)
+            full_w = self.width() - 2
+            bar_w = full_w * progress
+            r = QRectF(1, 1, bar_w, 3)
             if isinstance(self._accent, list):
-                g = QLinearGradient(r.left(), 0, r.right(), 0)
+                g = QLinearGradient(1, 0, 1 + full_w, 0)
                 for pos, col in self._accent:
                     g.setColorAt(pos, col)
                 p.fillRect(r, g)
@@ -738,13 +1072,13 @@ class TitleBar(QFrame):
 
         # Brand
         self.logo = QLabel("ELYSIUM")
-        self.logo.setStyleSheet(f"color: {COLORS['text_primary']}; font-weight: 800; font-size: 12px; letter-spacing: 2.5px; border: none;")
+        self.logo.setStyleSheet(f"color: {COLORS['text_primary']}; font-weight: 700; font-size: 12px; letter-spacing: 2px; border: none;")
         layout.addWidget(self.logo)
 
         layout.addStretch()
 
         self.version = QLabel(f"v{APP_VERSION}")
-        self.version.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; border: none;")
+        self.version.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
         layout.addWidget(self.version)
 
         layout.addSpacing(20)
@@ -797,8 +1131,8 @@ class TitleBar(QFrame):
     def update_theme(self):
         self._apply_style()
         self._apply_btn_styles()
-        self.logo.setStyleSheet(f"color: {COLORS['text_primary']}; font-weight: 800; font-size: 12px; letter-spacing: 2.5px; border: none;")
-        self.version.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; border: none;")
+        self.logo.setStyleSheet(f"color: {COLORS['text_primary']}; font-weight: 700; font-size: 12px; letter-spacing: 2px; border: none;")
+        self.version.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
 
     def toggle_max(self):
         if self._parent.isMaximized():
@@ -824,7 +1158,7 @@ class AuthInput(QLineEdit):
                 border-radius: 10px;
                 color: {COLORS['text_primary']};
                 padding: 0 {right_pad} 0 16px;
-                font-size: 13px;
+                font-size: 14px;
                 selection-background-color: {COLORS['brand']};
             }}
             QLineEdit:focus {{
@@ -839,7 +1173,7 @@ class AuthInput(QLineEdit):
             self._toggle_btn = QPushButton("\u25CF\u25CF\u25CF", self)
             self._toggle_btn.setFixedSize(30, 30)
             self._toggle_btn.setCursor(Qt.PointingHandCursor)
-            self._toggle_btn.setStyleSheet(f"QPushButton {{ background: transparent; border: none; color: {COLORS['text_muted']}; font-size: 8px; }} QPushButton:hover {{ color: {COLORS['text_primary']}; }}")
+            self._toggle_btn.setStyleSheet(f"QPushButton {{ background: transparent; border: none; color: {COLORS['text_muted']}; font-size: 10px; }} QPushButton:hover {{ color: {COLORS['text_primary']}; }}")
             self._toggle_btn.clicked.connect(self._toggle_visibility)
             self._visible = False
 
@@ -866,11 +1200,11 @@ class AuthButton(QPushButton):
                     border: none;
                     border-radius: 10px;
                     font-weight: 700;
-                    font-size: 13px;
+                    font-size: 14px;
                     letter-spacing: 0.5px;
                 }}
                 QPushButton:hover {{ background-color: {COLORS['brand_hover']}; }}
-                QPushButton:pressed {{ background-color: #047857; }}
+                QPushButton:pressed {{ background-color: {COLORS['brand_hover']}; }}
                 QPushButton:disabled {{ background-color: {COLORS['bg_tertiary']}; color: {COLORS['text_muted']}; }}
             """)
         else:
@@ -903,7 +1237,7 @@ class SidebarButton(QPushButton):
                     text-align: left;
                     padding-left: 15px;
                     font-weight: 700;
-                    font-size: 13px;
+                    font-size: 14px;
                 }}
             """)
         else:
@@ -915,7 +1249,7 @@ class SidebarButton(QPushButton):
                     border-radius: 8px;
                     text-align: left;
                     padding-left: 18px;
-                    font-size: 13px;
+                    font-size: 14px;
                 }}
                 QPushButton:hover {{ background-color: {COLORS['bg_hover']}; color: {COLORS['text_primary']}; }}
             """)
@@ -932,37 +1266,42 @@ class LoginWidget(QWidget):
         l = QVBoxLayout(self)
         l.setAlignment(Qt.AlignCenter)
 
-        # Brand mark
-        brand = QLabel("\u2B22  ELYSIUM")
-        brand.setStyleSheet(f"color: {COLORS['brand']}; font-size: 14px; font-weight: 900; letter-spacing: 3px; border: none;")
-        brand.setAlignment(Qt.AlignCenter)
-        l.addWidget(brand)
-        l.addSpacing(16)
-
+        # Responsive card — max width, flexible height
         card = ModernCard()
-        card.setFixedSize(420, 530)
+        card.setMaximumWidth(440)
+        card.setMinimumWidth(360)
         cl = QVBoxLayout(card)
-        cl.setSpacing(14)
-        cl.setContentsMargins(40, 0, 40, 32)
+        cl.setSpacing(12)
+        cl.setContentsMargins(40, 32, 40, 28)
 
-        # Card top accent
-        accent = QFrame()
-        accent.setFixedHeight(3)
-        accent.setStyleSheet(f"background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {COLORS['brand']},stop:1 {COLORS['info']}); border: none; margin: 0; border-top-left-radius: 12px; border-top-right-radius: 12px;")
-        cl.addWidget(accent)
-        cl.addSpacing(24)
+        # Logo image
+        logo_path = EXEC_DIR / "images" / "els_logo_cropped.png"
+        if logo_path.exists():
+            logo_img = QLabel()
+            logo_img.setPixmap(QIcon(str(logo_path)).pixmap(QSize(48, 48)))
+            logo_img.setAlignment(Qt.AlignCenter)
+            logo_img.setStyleSheet("border: none;")
+            cl.addWidget(logo_img)
 
-        logo = QLabel("Welcome Back")
-        logo.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 22px; font-weight: 800; border: none;")
-        logo.setAlignment(Qt.AlignCenter)
-        cl.addWidget(logo)
+        # Brand name
+        brand = QLabel("ELYSIUM")
+        brand.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 12px; font-weight: 700; letter-spacing: 2px; border: none;")
+        brand.setAlignment(Qt.AlignCenter)
+        cl.addWidget(brand)
+        cl.addSpacing(8)
+
+        # Title
+        title = QLabel("Welcome Back")
+        title.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 700; border: none;")
+        title.setAlignment(Qt.AlignCenter)
+        cl.addWidget(title)
 
         sub = QLabel("Sign in to your compute node")
-        sub.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 13px; border: none;")
+        sub.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 14px; border: none;")
         sub.setAlignment(Qt.AlignCenter)
         cl.addWidget(sub)
 
-        cl.addSpacing(8)
+        cl.addSpacing(12)
 
         self.email = AuthInput("Email Address")
         self.password = AuthInput("Password", QLineEdit.Password)
@@ -973,6 +1312,8 @@ class LoginWidget(QWidget):
         cl.addWidget(self.email)
         cl.addWidget(self.password)
 
+        # Remember + Forgot on same row
+        row_rf = QHBoxLayout()
         self.chk_remember = QCheckBox("Remember Me")
         self.chk_remember.setStyleSheet(f"""
             QCheckBox {{ color: {COLORS['text_secondary']}; font-size: 12px; border: none; spacing: 8px; }}
@@ -980,9 +1321,17 @@ class LoginWidget(QWidget):
             QCheckBox::indicator:checked {{ background: {COLORS['brand']}; border-color: {COLORS['brand']}; }}
         """)
         if saved_email: self.chk_remember.setChecked(True)
-        cl.addWidget(self.chk_remember)
+        row_rf.addWidget(self.chk_remember)
+        row_rf.addStretch()
 
-        # Error label with close button
+        self.forgot_link = QPushButton("Forgot password?")
+        self.forgot_link.setCursor(Qt.PointingHandCursor)
+        self.forgot_link.setStyleSheet(f"QPushButton {{ color: {COLORS['text_muted']}; background: transparent; border: none; font-size: 12px; }} QPushButton:hover {{ color: {COLORS['brand']}; }}")
+        self.forgot_link.clicked.connect(self._on_forgot_password)
+        row_rf.addWidget(self.forgot_link)
+        cl.addLayout(row_rf)
+
+        # Error label
         self.error_row = QWidget()
         self.error_row.setStyleSheet("border: none; background: transparent;")
         err_layout = QHBoxLayout(self.error_row)
@@ -1000,24 +1349,36 @@ class LoginWidget(QWidget):
         err_layout.addWidget(self.error_close)
         cl.addWidget(self.error_row)
 
+        # Sign In button with spinner
         self.btn = AuthButton("Sign In")
         self.btn.clicked.connect(self.do_login)
+        self._spinner = AnimatedSpinner(size=20, color=QColor(255, 255, 255))
+        self._spinner.hide()
         cl.addWidget(self.btn)
 
-        # Forgot password link
-        self.forgot_link = QLabel('<a href="#" style="color: ' + COLORS['brand'] + '; font-size: 12px; text-decoration: none;">Forgot your password?</a>')
-        self.forgot_link.setStyleSheet("border: none;")
-        self.forgot_link.setAlignment(Qt.AlignCenter)
-        self.forgot_link.setCursor(Qt.PointingHandCursor)
-        self.forgot_link.setOpenExternalLinks(False)
-        self.forgot_link.linkActivated.connect(self._on_forgot_password)
-        cl.addWidget(self.forgot_link)
+        cl.addSpacing(4)
+
+        # Divider
+        div_row = QHBoxLayout()
+        div_row.setSpacing(12)
+        div_line1 = QFrame(); div_line1.setFixedHeight(1)
+        div_line1.setStyleSheet(f"background: {COLORS['border']}; border: none;")
+        div_line2 = QFrame(); div_line2.setFixedHeight(1)
+        div_line2.setStyleSheet(f"background: {COLORS['border']}; border: none;")
+        div_text = QLabel("or")
+        div_text.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
+        div_row.addWidget(div_line1, 1)
+        div_row.addWidget(div_text)
+        div_row.addWidget(div_line2, 1)
+        cl.addLayout(div_row)
+
+        cl.addSpacing(4)
 
         self.switch = AuthButton("Create an account", False)
         self.switch.clicked.connect(self.switch_signal.emit)
         cl.addWidget(self.switch)
 
-        cl.addStretch()
+        cl.addSpacing(8)
 
         # Trust indicators
         trust_bar = QHBoxLayout()
@@ -1025,7 +1386,7 @@ class LoginWidget(QWidget):
         trust_bar.addStretch()
         for icon, text in [("\u25C6", "Encrypted"), ("\u2B21", "Decentralized"), ("\u2713", "Verified")]:
             lbl = QLabel(f"{icon}  {text}")
-            lbl.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; letter-spacing: 0.5px; border: none;")
+            lbl.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
             trust_bar.addWidget(lbl)
         trust_bar.addStretch()
         cl.addLayout(trust_bar)
@@ -1053,9 +1414,14 @@ class LoginWidget(QWidget):
         self.email.setEnabled(False)
         self.password.setEnabled(False)
         self.btn.setEnabled(False)
-        self.btn.setText("\u23F3 Signing in...")
+        self.btn.setText("  Signing in...")
         self.error_label.clear()
         self.error_close.hide()
+
+        # Show spinner overlaid on the button
+        self._spinner.setParent(self.btn)
+        self._spinner.move(16, (self.btn.height() - 20) // 2)
+        self._spinner.start()
 
         # #1 — async login via AuthWorker
         url = f"http://{FORCE_MASTER_IP}:5000/api/node/auth/login"
@@ -1074,14 +1440,15 @@ class LoginWidget(QWidget):
             self.success_signal.emit()
         else:
             msg = resp.get("message", "Invalid credentials")
-            self._show_error(msg)
+            self._show_error(friendly_error(msg))
         self._reset_login_ui()
 
     def _on_login_error(self, msg):
-        self._show_error(msg)
+        self._show_error(friendly_error(msg))
         self._reset_login_ui()
 
     def _reset_login_ui(self):
+        self._spinner.stop()
         self.email.setEnabled(True)
         self.password.setEnabled(True)
         self.btn.setEnabled(True)
@@ -1099,7 +1466,7 @@ class RegisterWidget(QWidget):
 
         # Brand mark
         brand = QLabel("\u2B22  ELYSIUM")
-        brand.setStyleSheet(f"color: {COLORS['brand']}; font-size: 14px; font-weight: 900; letter-spacing: 3px; border: none;")
+        brand.setStyleSheet(f"color: {COLORS['brand']}; font-size: 14px; font-weight: 700; letter-spacing: 2px; border: none;")
         brand.setAlignment(Qt.AlignCenter)
         l.addWidget(brand)
         l.addSpacing(16)
@@ -1108,7 +1475,7 @@ class RegisterWidget(QWidget):
         card.setFixedSize(420, 580)
         cl = QVBoxLayout(card)
         cl.setSpacing(12)
-        cl.setContentsMargins(40, 0, 40, 28)
+        cl.setContentsMargins(40, 0, 40, 32)
 
         # Card top accent
         accent = QFrame()
@@ -1118,12 +1485,12 @@ class RegisterWidget(QWidget):
         cl.addSpacing(20)
 
         logo = QLabel("Join Elysium")
-        logo.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 22px; font-weight: 800; border: none;")
+        logo.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 700; border: none;")
         logo.setAlignment(Qt.AlignCenter)
         cl.addWidget(logo)
 
         sub = QLabel("Start contributing compute power")
-        sub.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 13px; border: none;")
+        sub.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 14px; border: none;")
         sub.setAlignment(Qt.AlignCenter)
         cl.addWidget(sub)
         cl.addSpacing(6)
@@ -1135,7 +1502,7 @@ class RegisterWidget(QWidget):
         self.pay_method.addItems(["PIX", "USDT (TRC20)", "USDT (ERC20)", "USDT (Polygon)", "BTC", "PayPal", "Bank Transfer (SWIFT)"])
         self.pay_method.setFixedHeight(46)
         self.pay_method.setStyleSheet(f"""
-            QComboBox {{ background: {COLORS['bg_input']}; color: {COLORS['text_primary']}; border: 1px solid {COLORS['border']}; border-radius: 10px; padding: 0 16px; font-size: 13px; }}
+            QComboBox {{ background: {COLORS['bg_input']}; color: {COLORS['text_primary']}; border: 1px solid {COLORS['border']}; border-radius: 10px; padding: 0 16px; font-size: 14px; }}
             QComboBox::drop-down {{ border: none; width: 30px; }}
             QComboBox::down-arrow {{ image: none; border: none; }}
             QComboBox QAbstractItemView {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_primary']}; selection-background-color: {COLORS['brand']}; border: 1px solid {COLORS['border']}; border-radius: 8px; padding: 4px; }}
@@ -1144,21 +1511,43 @@ class RegisterWidget(QWidget):
         self.pay_addr = AuthInput("Payment Address / Key")
 
         payout_label = QLabel("PAYOUT METHOD")
-        payout_label.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 600; letter-spacing: 1px; border: none;")
+        payout_label.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
 
         cl.addWidget(self.email)
         cl.addWidget(self.password)
 
         # Password strength indicator
         self.strength_label = QLabel("")
-        self.strength_label.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        self.strength_label.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
         self.password.textChanged.connect(self._update_password_strength)
         cl.addWidget(self.strength_label)
 
         cl.addSpacing(4)
-        cl.addWidget(payout_label)
-        cl.addWidget(self.pay_method)
-        cl.addWidget(self.pay_addr)
+
+        # Collapsible payout section
+        self.payout_toggle = QPushButton("Set up payouts (optional)  >")
+        self.payout_toggle.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {COLORS['text_secondary']}; border: none;
+                          font-size: 12px; text-align: left; padding: 4px 0; cursor: pointer; }}
+            QPushButton:hover {{ color: {COLORS['brand']}; }}
+        """)
+        self.payout_toggle.setCursor(Qt.PointingHandCursor)
+        self.payout_toggle.clicked.connect(self._toggle_payout)
+        cl.addWidget(self.payout_toggle)
+
+        self.payout_container = QWidget()
+        payout_layout = QVBoxLayout(self.payout_container)
+        payout_layout.setContentsMargins(0, 4, 0, 0)
+        payout_layout.setSpacing(8)
+        payout_layout.addWidget(payout_label)
+        payout_layout.addWidget(self.pay_method)
+        payout_layout.addWidget(self.pay_addr)
+        payout_hint = QLabel("You can configure payouts later in Settings")
+        payout_hint.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        payout_hint.setAlignment(Qt.AlignCenter)
+        payout_layout.addWidget(payout_hint)
+        self.payout_container.setVisible(False)
+        cl.addWidget(self.payout_container)
 
         # Error label
         self.error_label = QLabel("")
@@ -1166,7 +1555,9 @@ class RegisterWidget(QWidget):
         self.error_label.setAlignment(Qt.AlignCenter)
         cl.addWidget(self.error_label)
 
-        self.btn = AuthButton("Encrypt & Register")
+        self.btn = AuthButton("Create Account")
+        self._spinner = AnimatedSpinner(size=20, color=QColor(255, 255, 255))
+        self._spinner.hide()
         self.btn.clicked.connect(self.do_register)
         cl.addWidget(self.btn)
 
@@ -1191,14 +1582,14 @@ class RegisterWidget(QWidget):
         text, color = labels.get(score, ("", COLORS['text_muted']))
         bar = "\u2588" * score + "\u2591" * (4 - score)
         self.strength_label.setText(f"{bar}  {text}")
-        self.strength_label.setStyleSheet(f"color: {color}; font-size: 11px; border: none;")
+        self.strength_label.setStyleSheet(f"color: {color}; font-size: 12px; border: none;")
 
     def do_register(self):
         email = self.email.text().strip()
         password = self.password.text()
         method = self.pay_method.currentText()
         addr = self.pay_addr.text().strip()
-        if not email or not password or not addr: return
+        if not email or not password: return
 
         # Email validation
         import re
@@ -1214,9 +1605,14 @@ class RegisterWidget(QWidget):
         self.password.setEnabled(False)
         self.pay_method.setEnabled(False)
         self.pay_addr.setEnabled(False)
-        self.btn.setText("\u23F3 Encrypting...")
+        self.btn.setText("  Securing...")
         self.btn.setEnabled(False)
         self.error_label.clear()
+
+        # Show spinner on button
+        self._spinner.setParent(self.btn)
+        self._spinner.move(16, (self.btn.height() - 20) // 2)
+        self._spinner.start()
 
         # Encryption step (fast, OK on main thread)
         try:
@@ -1224,7 +1620,7 @@ class RegisterWidget(QWidget):
             with open("master_public_key.pem", "rb") as f: pub_pem = f.read()
             secure_id = elysium_security.generate_secure_wallet_id(method, addr, pub_pem)
         except Exception as e:
-            self.error_label.setText(f"Error: {e}")
+            self.error_label.setText(friendly_error(str(e)))
             self._reset_register_ui()
             return
 
@@ -1248,20 +1644,27 @@ class RegisterWidget(QWidget):
                 self.success_signal.emit()
         else:
             msg = resp.get("message", "Registration failed")
-            self.error_label.setText(msg)
+            self.error_label.setText(friendly_error(msg))
         self._reset_register_ui()
 
     def _on_register_error(self, msg):
-        self.error_label.setText(msg)
+        self.error_label.setText(friendly_error(msg))
         self._reset_register_ui()
 
     def _reset_register_ui(self):
+        self._spinner.stop()
         self.email.setEnabled(True)
         self.password.setEnabled(True)
         self.pay_method.setEnabled(True)
         self.pay_addr.setEnabled(True)
         self.btn.setEnabled(True)
-        self.btn.setText("Encrypt & Register")
+        self.btn.setText("Create Account")
+
+    def _toggle_payout(self):
+        """Toggle visibility of the payout fields."""
+        visible = not self.payout_container.isVisible()
+        self.payout_container.setVisible(visible)
+        self.payout_toggle.setText("Set up payouts (optional)  v" if visible else "Set up payouts (optional)  >")
 
     def _show_verification_dialog(self, email):
         """Show a dialog to enter the email verification code."""
@@ -1278,7 +1681,7 @@ class RegisterWidget(QWidget):
 
         info = QLabel(f"A verification code was sent to\n{email}")
         info.setAlignment(Qt.AlignCenter)
-        info.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 13px; border: none;")
+        info.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 14px; border: none;")
         info.setWordWrap(True)
         layout.addWidget(info)
 
@@ -1287,7 +1690,7 @@ class RegisterWidget(QWidget):
         layout.addWidget(code_input)
 
         self._verify_error = QLabel("")
-        self._verify_error.setStyleSheet(f"color: {COLORS['danger']}; font-size: 11px; border: none;")
+        self._verify_error.setStyleSheet(f"color: {COLORS['danger']}; font-size: 12px; border: none;")
         self._verify_error.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._verify_error)
 
@@ -1324,14 +1727,328 @@ class RegisterWidget(QWidget):
         verify_btn.clicked.connect(on_verify)
         dlg.exec_()
 
+# --- ONBOARDING WIZARD ---
+
+class OnboardingWizard(QWidget):
+    """4-page guided onboarding for new users."""
+    complete_signal = pyqtSignal()
+
+    def __init__(self):
+        super().__init__()
+        self.setStyleSheet(f"background-color: {COLORS['bg_primary']};")
+        root = QVBoxLayout(self)
+        root.setAlignment(Qt.AlignCenter)
+
+        self.stack = QStackedWidget()
+        self.stack.setFixedSize(520, 520)
+        root.addWidget(self.stack, alignment=Qt.AlignCenter)
+
+        # Step dots
+        self.dots_layout = QHBoxLayout()
+        self.dots_layout.setAlignment(Qt.AlignCenter)
+        self.dots_layout.setSpacing(8)
+        self.dots = []
+        for i in range(4):
+            dot = QLabel()
+            dot.setFixedSize(8, 8)
+            dot.setStyleSheet(f"background: {COLORS['text_muted']}; border-radius: 4px; border: none;")
+            self.dots.append(dot)
+            self.dots_layout.addWidget(dot)
+        root.addLayout(self.dots_layout)
+        root.addSpacing(12)
+
+        # Nav buttons
+        nav = QHBoxLayout()
+        nav.setAlignment(Qt.AlignCenter)
+        nav.setSpacing(12)
+        self.back_btn = QPushButton("Back")
+        self.back_btn.setFixedSize(100, 40)
+        self.back_btn.setStyleSheet(f"""
+            QPushButton {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_secondary']};
+                          border: 1px solid {COLORS['border']}; border-radius: 8px; font-size: 14px; font-weight: 600; }}
+            QPushButton:hover {{ background: {COLORS['bg_input']}; }}
+        """)
+        self.back_btn.clicked.connect(self._go_back)
+        self.back_btn.setVisible(False)
+        nav.addWidget(self.back_btn)
+
+        self.next_btn = QPushButton("Get Started")
+        self.next_btn.setFixedSize(160, 40)
+        self.next_btn.setStyleSheet(f"""
+            QPushButton {{ background: {COLORS['brand']}; color: #fff; border: none;
+                          border-radius: 8px; font-size: 14px; font-weight: 700; }}
+            QPushButton:hover {{ background: {COLORS['brand_hover']}; }}
+        """)
+        self.next_btn.clicked.connect(self._go_next)
+        nav.addWidget(self.next_btn)
+        root.addLayout(nav)
+
+        # Build pages
+        self.stack.addWidget(self._build_welcome())
+        self.stack.addWidget(self._build_hardware())
+        self.stack.addWidget(self._build_how_it_works())
+        self.stack.addWidget(self._build_ready())
+        self._update_dots(0)
+
+    def _build_welcome(self):
+        page = ModernCard()
+        page.setFixedSize(520, 520)
+        l = QVBoxLayout(page)
+        l.setContentsMargins(40, 0, 40, 24)
+        l.setSpacing(12)
+
+        accent = QFrame()
+        accent.setFixedHeight(3)
+        accent.setStyleSheet(f"background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {COLORS['brand']},stop:1 {COLORS['info']}); border: none; border-top-left-radius: 12px; border-top-right-radius: 12px;")
+        l.addWidget(accent)
+        l.addSpacing(20)
+
+        brand = QLabel("\u2B22  ELYSIUM")
+        brand.setStyleSheet(f"color: {COLORS['brand']}; font-size: 14px; font-weight: 700; letter-spacing: 2px; border: none;")
+        brand.setAlignment(Qt.AlignCenter)
+        l.addWidget(brand)
+        l.addSpacing(8)
+
+        title = QLabel("Welcome to Elysium")
+        title.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 700; border: none;")
+        title.setAlignment(Qt.AlignCenter)
+        l.addWidget(title)
+
+        sub = QLabel("Your computer can earn money\nby helping train AI models.")
+        sub.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 14px; border: none;")
+        sub.setAlignment(Qt.AlignCenter)
+        sub.setWordWrap(True)
+        l.addWidget(sub)
+        l.addSpacing(20)
+
+        features = [
+            ("\u26A1", "Earn Passive Income", "Your GPU works on AI tasks while you sleep"),
+            ("\u2699", "Fully Automatic", "We detect your hardware and optimize everything"),
+            ("\u2714", "Safe & Secure", "Your data stays private, encrypted end-to-end"),
+        ]
+        for icon, title_t, desc in features:
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            ic = QLabel(icon)
+            ic.setStyleSheet(f"color: {COLORS['brand']}; font-size: 20px; border: none;")
+            ic.setFixedWidth(30)
+            row.addWidget(ic)
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            t = QLabel(title_t)
+            t.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 700; border: none;")
+            col.addWidget(t)
+            d = QLabel(desc)
+            d.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 12px; border: none;")
+            col.addWidget(d)
+            row.addLayout(col)
+            l.addLayout(row)
+            l.addSpacing(4)
+
+        l.addStretch()
+        return page
+
+    def _build_hardware(self):
+        page = ModernCard()
+        page.setFixedSize(520, 520)
+        l = QVBoxLayout(page)
+        l.setContentsMargins(40, 24, 40, 24)
+        l.setSpacing(12)
+
+        title = QLabel("Checking Your Hardware")
+        title.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 700; border: none;")
+        title.setAlignment(Qt.AlignCenter)
+        l.addWidget(title)
+
+        sub = QLabel("We detected the following on your computer:")
+        sub.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 14px; border: none;")
+        sub.setAlignment(Qt.AlignCenter)
+        l.addWidget(sub)
+        l.addSpacing(20)
+
+        self.hw_gpu_label = QLabel("Detecting...")
+        self.hw_gpu_label.setStyleSheet(f"color: {COLORS['brand']}; font-size: 20px; font-weight: 700; border: none;")
+        self.hw_gpu_label.setAlignment(Qt.AlignCenter)
+        l.addWidget(self.hw_gpu_label)
+        l.addSpacing(8)
+
+        info_grid = QGridLayout()
+        info_grid.setSpacing(8)
+        labels = ["VRAM", "Performance Tier", "Est. Daily Earnings"]
+        self.hw_values = []
+        for i, lbl in enumerate(labels):
+            k = QLabel(lbl)
+            k.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; font-weight: 600; letter-spacing: 1px; border: none;")
+            k.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            v = QLabel("--")
+            v.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 600; border: none;")
+            self.hw_values.append(v)
+            info_grid.addWidget(k, i, 0)
+            info_grid.addWidget(v, i, 1)
+        l.addLayout(info_grid)
+
+        l.addSpacing(20)
+        self.hw_status = QLabel("Hardware detection complete")
+        self.hw_status.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
+        self.hw_status.setAlignment(Qt.AlignCenter)
+        l.addWidget(self.hw_status)
+
+        l.addStretch()
+        return page
+
+    def _build_how_it_works(self):
+        page = ModernCard()
+        page.setFixedSize(520, 520)
+        l = QVBoxLayout(page)
+        l.setContentsMargins(40, 24, 40, 24)
+        l.setSpacing(12)
+
+        title = QLabel("How Elysium Works")
+        title.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 700; border: none;")
+        title.setAlignment(Qt.AlignCenter)
+        l.addWidget(title)
+        l.addSpacing(16)
+
+        steps = [
+            ("1", "Start Your Node", "Click the green Start button on your dashboard. Your GPU joins the Elysium compute network automatically."),
+            ("2", "Process AI Tasks", "Companies send training and inference jobs to the network. Your GPU picks up tasks matched to its capabilities."),
+            ("3", "Earn Rewards", "You earn for every task completed. Payouts are calculated based on your GPU power and time contributed."),
+        ]
+        for num, title_t, desc in steps:
+            row = QHBoxLayout()
+            row.setSpacing(16)
+            circle = QLabel(num)
+            circle.setFixedSize(36, 36)
+            circle.setAlignment(Qt.AlignCenter)
+            circle.setStyleSheet(f"background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {COLORS['brand']},stop:1 {COLORS['info']}); color: #fff; font-size: 14px; font-weight: 700; border-radius: 18px; border: none;")
+            row.addWidget(circle)
+            col = QVBoxLayout()
+            col.setSpacing(4)
+            t = QLabel(title_t)
+            t.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 700; border: none;")
+            col.addWidget(t)
+            d = QLabel(desc)
+            d.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 12px; border: none;")
+            d.setWordWrap(True)
+            col.addWidget(d)
+            row.addLayout(col)
+            l.addLayout(row)
+            l.addSpacing(12)
+
+        l.addStretch()
+        return page
+
+    def _build_ready(self):
+        page = ModernCard()
+        page.setFixedSize(520, 520)
+        l = QVBoxLayout(page)
+        l.setContentsMargins(40, 24, 40, 24)
+        l.setSpacing(12)
+
+        l.addStretch()
+
+        check = QLabel("\u2714")
+        check.setStyleSheet(f"color: {COLORS['brand']}; font-size: 48px; border: none;")
+        check.setAlignment(Qt.AlignCenter)
+        l.addWidget(check)
+
+        title = QLabel("You're All Set!")
+        title.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 700; border: none;")
+        title.setAlignment(Qt.AlignCenter)
+        l.addWidget(title)
+        l.addSpacing(8)
+
+        sub = QLabel("Your computer is ready to join the\nElysium network and start earning.")
+        sub.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 14px; border: none;")
+        sub.setAlignment(Qt.AlignCenter)
+        sub.setWordWrap(True)
+        l.addWidget(sub)
+        l.addSpacing(20)
+
+        self.auto_start_cb = QCheckBox("Start node automatically when I open Elysium")
+        self.auto_start_cb.setStyleSheet(f"""
+            QCheckBox {{ color: {COLORS['text_secondary']}; font-size: 12px; border: none; spacing: 8px; }}
+            QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {COLORS['border']}; border-radius: 4px; background: {COLORS['bg_input']}; }}
+            QCheckBox::indicator:checked {{ background: {COLORS['brand']}; border-color: {COLORS['brand']}; }}
+        """)
+        l.addWidget(self.auto_start_cb, alignment=Qt.AlignCenter)
+
+        l.addStretch()
+        return page
+
+    def showEvent(self, event):
+        """Detect hardware when the wizard becomes visible."""
+        super().showEvent(event)
+        self._detect_hardware()
+
+    def _detect_hardware(self):
+        """Run GPU detection and populate Page 2."""
+        try:
+            from services.device_manager import DeviceManager
+            dm = DeviceManager()
+            profile = dm.detect()
+            gpu_name = profile.gpus[0].name if profile.gpus else "CPU Only"
+            vram = profile.total_vram_mb
+            score = gpu_compute_score(gpu_name, vram)
+            self.hw_gpu_label.setText(gpu_name)
+            self.hw_values[0].setText(f"{vram // 1024} GB" if vram >= 1024 else f"{vram} MB")
+            if score >= 40:
+                tier, color = "High", COLORS['brand']
+            elif score >= 15:
+                tier, color = "Medium", COLORS['info']
+            else:
+                tier, color = "Entry", COLORS['warning']
+            self.hw_values[1].setText(tier)
+            self.hw_values[1].setStyleSheet(f"color: {color}; font-size: 14px; font-weight: 700; border: none;")
+            daily = score * 0.15
+            self.hw_values[2].setText(f"~${daily:.2f}/day")
+            self.hw_values[2].setStyleSheet(f"color: {COLORS['brand']}; font-size: 14px; font-weight: 700; border: none;")
+            self.hw_status.setText("Hardware detection complete")
+        except Exception:
+            self.hw_gpu_label.setText("Detection unavailable")
+            self.hw_status.setText("GPU info will be detected when you start the node")
+
+    def _update_dots(self, idx):
+        for i, dot in enumerate(self.dots):
+            if i == idx:
+                dot.setStyleSheet(f"background: {COLORS['brand']}; border-radius: 4px; border: none;")
+            else:
+                dot.setStyleSheet(f"background: {COLORS['text_muted']}; border-radius: 4px; border: none;")
+
+    def _go_next(self):
+        idx = self.stack.currentIndex()
+        if idx < 3:
+            self.stack.setCurrentIndex(idx + 1)
+            self._update_dots(idx + 1)
+            self.back_btn.setVisible(True)
+            if idx + 1 == 3:
+                self.next_btn.setText("Go to Dashboard")
+            else:
+                self.next_btn.setText("Next")
+        else:
+            save_config("onboarding_complete", True)
+            if self.auto_start_cb.isChecked():
+                save_config("auto_start_node", True)
+            self.complete_signal.emit()
+
+    def _go_back(self):
+        idx = self.stack.currentIndex()
+        if idx > 0:
+            self.stack.setCurrentIndex(idx - 1)
+            self._update_dots(idx - 1)
+            self.next_btn.setText("Next" if idx - 1 > 0 else "Get Started")
+            if idx - 1 == 0:
+                self.back_btn.setVisible(False)
+
+
 # --- DASHBOARD TABS ---
 
 class DashboardTab(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
-        layout.setSpacing(14)
-        layout.setContentsMargins(0, 5, 0, 0)
+        layout.setSpacing(16)
+        layout.setContentsMargins(0, 4, 0, 0)
 
         # ═══ HERO STATUS CARD ═══
         self.hero_card = ModernCard()
@@ -1342,61 +2059,43 @@ class DashboardTab(QWidget):
         self.hero_card.set_accent(QColor(COLORS['text_muted']))
 
         hero_content = QHBoxLayout()
-        hero_content.setContentsMargins(26, 25, 26, 22)
+        hero_content.setContentsMargins(28, 20, 28, 20)
 
-        # Left: status info
+        # Left: status info — tight vertical rhythm
         hero_left = QVBoxLayout()
-        hero_left.setSpacing(5)
+        hero_left.setSpacing(0)
+        hero_left.setContentsMargins(0, 0, 0, 0)
 
         hdr_row = QHBoxLayout()
         hdr_row.setAlignment(Qt.AlignLeft)
         hdr_lbl = QLabel("NODE STATUS")
-        hdr_lbl.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; border: none;")
+        hdr_lbl.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none; margin: 0; padding: 0;")
         hdr_row.addWidget(hdr_lbl)
-        hdr_row.addSpacing(8)
+        hdr_row.addSpacing(6)
         self.status_dot = QLabel("\u25CF")
-        self.status_dot.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 8px; border: none;")
+        self.status_dot.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; border: none; margin: 0; padding: 0;")
         hdr_row.addWidget(self.status_dot)
         hdr_row.addStretch()
         hero_left.addLayout(hdr_row)
 
         self.lbl_status = QLabel("STANDBY")
-        self.lbl_status.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 32px; font-weight: 800; letter-spacing: 1px; border: none;")
+        self.lbl_status.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 32px; font-weight: 700; letter-spacing: 0.5px; border: none; margin: -2px 0 -2px 0; padding: 0;")
         hero_left.addWidget(self.lbl_status)
 
         self.lbl_subtitle = QLabel("Ready to contribute compute power")
-        self.lbl_subtitle.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
+        self.lbl_subtitle.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none; margin: 0; padding: 0;")
         hero_left.addWidget(self.lbl_subtitle)
 
         hero_content.addLayout(hero_left, 1)
 
-        # Right: pill-shaped start/stop button
+        # Right: animated node button with glow ring + particles
         btn_wrap = QVBoxLayout()
         btn_wrap.setAlignment(Qt.AlignCenter)
 
-        self.btn_start = QPushButton("\u25B6  START NODE")
-        self.btn_start.setFixedSize(180, 52)
-        self.btn_start.setCursor(Qt.PointingHandCursor)
-        self.btn_start.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {COLORS['brand']};
-                color: {COLORS['bg_primary']};
-                border: none;
-                border-radius: 26px;
-                font-size: 13px;
-                font-weight: 800;
-                letter-spacing: 0.5px;
-            }}
-            QPushButton:hover {{ background-color: {COLORS['brand_hover']}; }}
-            QPushButton:pressed {{ background-color: #047857; }}
-        """)
-
-        self.glow = QGraphicsDropShadowEffect(self.btn_start)
-        self.glow.setBlurRadius(30); self.glow.setXOffset(0); self.glow.setYOffset(0)
-        self.glow.setColor(QColor(16, 185, 129, 50))
-        self.btn_start.setGraphicsEffect(self.glow)
-
+        self.btn_start = NodeButton()
         btn_wrap.addWidget(self.btn_start)
+
+
         hero_content.addLayout(btn_wrap)
 
         hero_outer.addLayout(hero_content)
@@ -1404,7 +2103,7 @@ class DashboardTab(QWidget):
 
         # ═══ QUICK STATS ROW (4 cards) ═══
         stats_row = QHBoxLayout()
-        stats_row.setSpacing(10)
+        stats_row.setSpacing(12)
 
         self.lbl_profit = self._make_stat_card(stats_row, "PROFITABILITY / DAY", "$0.00")
         self.lbl_balance = self._make_stat_card(stats_row, "UNPAID BALANCE", "$0.0000")
@@ -1416,11 +2115,11 @@ class DashboardTab(QWidget):
         # ═══ SYSTEM OVERVIEW CARD ═══
         sys_card = ModernCard()
         sys_layout = QVBoxLayout(sys_card)
-        sys_layout.setContentsMargins(26, 18, 26, 18)
-        sys_layout.setSpacing(14)
+        sys_layout.setContentsMargins(24, 16, 24, 16)
+        sys_layout.setSpacing(12)
 
         sys_hdr = QLabel("SYSTEM OVERVIEW")
-        sys_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; border: none;")
+        sys_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         sys_layout.addWidget(sys_hdr)
 
         # 4-column info grid with dividers
@@ -1431,7 +2130,7 @@ class DashboardTab(QWidget):
         cpu_vl, self.lbl_cpu = self._make_overview_col("CPU", "0%")
         ram_vl, self.lbl_ram = self._make_overview_col("MEMORY", "0%")
         net_vl, self.lbl_network = self._make_overview_col("NETWORK", "Checking...")
-        self.lbl_network.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 13px; font-weight: 600; border: none;")
+        self.lbl_network.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 14px; font-weight: 600; border: none;")
 
         cols = [gpu_vl, cpu_vl, ram_vl, net_vl]
         for i, col in enumerate(cols):
@@ -1453,24 +2152,18 @@ class DashboardTab(QWidget):
         self._session_timer = QTimer(self)
         self._session_timer.timeout.connect(self._tick_uptime)
 
-        # ── Pulse glow ──
-        self._glow_expanding = True
-        self._glow_radius = 30
-        self._pulse_timer = QTimer(self)
-        self._pulse_timer.timeout.connect(self._pulse_glow)
-
     # ── Helpers ──
 
     def _make_stat_card(self, parent_layout, header, default_value):
         card = ModernCard()
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(16, 14, 16, 14)
+        cl.setContentsMargins(20, 16, 20, 16)
         cl.setSpacing(4)
         h = QLabel(header)
-        h.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 9px; font-weight: 700; letter-spacing: 0.8px; border: none;")
+        h.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         cl.addWidget(h)
         v = QLabel(default_value)
-        v.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 20px; font-weight: 800; border: none;")
+        v.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 20px; font-weight: 700; border: none;")
         cl.addWidget(v)
         parent_layout.addWidget(card, 1)
         return v
@@ -1478,10 +2171,10 @@ class DashboardTab(QWidget):
     def _make_overview_col(self, header, default):
         vl = QVBoxLayout(); vl.setSpacing(2)
         h = QLabel(header)
-        h.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 600; border: none;")
+        h.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; border: none;")
         vl.addWidget(h)
         v = QLabel(default)
-        v.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 13px; font-weight: 600; border: none;")
+        v.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 600; border: none;")
         vl.addWidget(v)
         return vl, v
 
@@ -1492,19 +2185,6 @@ class DashboardTab(QWidget):
             m, s = divmod(r, 60)
             self.lbl_uptime.setText(f"{h:02d}:{m:02d}:{s:02d}")
 
-    def _pulse_glow(self):
-        if self._glow_expanding:
-            self._glow_radius += 2
-            if self._glow_radius >= 50:
-                self._glow_expanding = False
-        else:
-            self._glow_radius -= 2
-            if self._glow_radius <= 20:
-                self._glow_expanding = True
-        alpha = 40 + (self._glow_radius - 20)
-        self.glow.setBlurRadius(self._glow_radius)
-        self.glow.setColor(QColor(16, 185, 129, alpha))
-
     # ── Data update methods ──
 
     def update_hw(self, data):
@@ -1514,9 +2194,9 @@ class DashboardTab(QWidget):
         score = data.get('score', 1.0)
 
         self.lbl_cpu.setText(f"{cpu:.0f}%")
-        self.lbl_cpu.setStyleSheet(f"color: {bar_color(cpu)}; font-size: 13px; font-weight: 600; border: none;")
+        self.lbl_cpu.setStyleSheet(f"color: {bar_color(cpu)}; font-size: 14px; font-weight: 600; border: none;")
         self.lbl_ram.setText(f"{ram:.0f}%")
-        self.lbl_ram.setStyleSheet(f"color: {bar_color(ram)}; font-size: 13px; font-weight: 600; border: none;")
+        self.lbl_ram.setStyleSheet(f"color: {bar_color(ram)}; font-size: 14px; font-weight: 600; border: none;")
 
         if gpus:
             if len(gpus) == 1:
@@ -1524,92 +2204,74 @@ class DashboardTab(QWidget):
                 self.lbl_gpu_info.setText(f"{g['name']}  \u00B7  Score {score:.0f}")
             else:
                 self.lbl_gpu_info.setText(f"{len(gpus)}x GPUs  \u00B7  Score {score:.0f}")
-            self.lbl_gpu_info.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 13px; font-weight: 600; border: none;")
+            self.lbl_gpu_info.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 600; border: none;")
         else:
             self.lbl_gpu_info.setText("No GPU \u2014 CPU only")
-            self.lbl_gpu_info.setStyleSheet(f"color: {COLORS['warning']}; font-size: 13px; font-weight: 600; border: none;")
+            self.lbl_gpu_info.setStyleSheet(f"color: {COLORS['warning']}; font-size: 14px; font-weight: 600; border: none;")
 
     def update_balance(self, amount):
         self.lbl_balance.setText(f"${amount:.4f}")
         if amount > 0:
-            self.lbl_balance.setStyleSheet(f"color: {COLORS['brand']}; font-size: 20px; font-weight: 800; border: none;")
+            self.lbl_balance.setStyleSheet(f"color: {COLORS['brand']}; font-size: 20px; font-weight: 700; border: none;")
 
     def update_profitability(self, daily, is_active):
         if is_active:
             self.lbl_profit.setText(f"${daily:.2f}")
-            self.lbl_profit.setStyleSheet(f"color: {COLORS['brand']}; font-size: 20px; font-weight: 800; border: none;")
+            self.lbl_profit.setStyleSheet(f"color: {COLORS['brand']}; font-size: 20px; font-weight: 700; border: none;")
         else:
             self.lbl_profit.setText(f"${daily:.2f}")
-            self.lbl_profit.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 20px; font-weight: 800; border: none;")
+            self.lbl_profit.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 20px; font-weight: 700; border: none;")
 
     def update_earned_today(self, amount):
         self.lbl_earned.setText(f"${amount:.4f}")
         if amount > 0:
-            self.lbl_earned.setStyleSheet(f"color: {COLORS['brand']}; font-size: 20px; font-weight: 800; border: none;")
+            self.lbl_earned.setStyleSheet(f"color: {COLORS['brand']}; font-size: 20px; font-weight: 700; border: none;")
         else:
-            self.lbl_earned.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 20px; font-weight: 800; border: none;")
+            self.lbl_earned.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 20px; font-weight: 700; border: none;")
 
     # ── State transitions ──
 
     def set_online(self):
         self.lbl_status.setText("ONLINE")
-        self.lbl_status.setStyleSheet(f"color: {COLORS['brand']}; font-size: 32px; font-weight: 800; letter-spacing: 1px; border: none;")
-        self.hero_card.set_accent([(0, QColor(COLORS['brand'])), (1, QColor(COLORS['info']))])
-        self.status_dot.setStyleSheet(f"color: {COLORS['brand']}; font-size: 8px; border: none;")
+        self.lbl_status.setStyleSheet(f"color: {COLORS['brand']}; font-size: 32px; font-weight: 700; letter-spacing: 0.5px; border: none; margin: -2px 0 -2px 0; padding: 0;")
+        self.status_dot.setStyleSheet(f"color: {COLORS['brand']}; font-size: 10px; border: none;")
         self.lbl_subtitle.setText("Contributing compute power to the network")
         self.lbl_subtitle.setStyleSheet(f"color: {COLORS['brand']}; font-size: 12px; border: none;")
 
-        self.btn_start.setText("\u25A0  STOP NODE")
-        self.btn_start.setStyleSheet(f"""
-            QPushButton {{
-                background-color: transparent;
-                color: {COLORS['danger']};
-                border: 2px solid {COLORS['danger']};
-                border-radius: 26px;
-                font-size: 13px;
-                font-weight: 800;
-                letter-spacing: 0.5px;
-            }}
-            QPushButton:hover {{ background-color: {COLORS['danger_subtle']}; }}
-        """)
-        self.glow.setColor(QColor(248, 81, 73, 30))
+        # Accent bar starts empty, fills as spinning-up progresses
+        self.hero_card.set_accent([(0, QColor(COLORS['brand'])), (1, QColor(COLORS['info']))])
+        self.hero_card.set_accent_progress(0.0)
+        self.btn_start.progress_sig.connect(self._on_node_progress)
+
+        # Animated button: spinning up → online
+        self.btn_start.set_state(NodeButton.SPINNING_UP)
 
         self._session_start = time.time()
         self._session_timer.start(1000)
-        self._pulse_timer.start(60)
+
+    def _on_node_progress(self, progress):
+        """Sync hero accent bar with node button spinning-up progress."""
+        self.hero_card.set_accent_progress(progress)
 
     def set_standby(self):
         self.lbl_status.setText("STANDBY")
-        self.lbl_status.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 32px; font-weight: 800; letter-spacing: 1px; border: none;")
+        self.lbl_status.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 32px; font-weight: 700; letter-spacing: 0.5px; border: none; margin: -2px 0 -2px 0; padding: 0;")
         self.hero_card.set_accent(QColor(COLORS['text_muted']))
-        self.status_dot.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 8px; border: none;")
+        self.hero_card.set_accent_progress(1.0)
+        self.status_dot.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; border: none;")
         self.lbl_subtitle.setText("Ready to contribute compute power")
         self.lbl_subtitle.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
 
-        self.btn_start.setText("\u25B6  START NODE")
-        self.btn_start.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {COLORS['brand']};
-                color: {COLORS['bg_primary']};
-                border: none;
-                border-radius: 26px;
-                font-size: 13px;
-                font-weight: 800;
-                letter-spacing: 0.5px;
-            }}
-            QPushButton:hover {{ background-color: {COLORS['brand_hover']}; }}
-            QPushButton:pressed {{ background-color: #047857; }}
-        """)
-        self.glow.setBlurRadius(30)
-        self.glow.setColor(QColor(16, 185, 129, 50))
+        try: self.btn_start.progress_sig.disconnect(self._on_node_progress)
+        except Exception: pass
+        self.btn_start.set_state(NodeButton.STANDBY)
 
         self._session_timer.stop()
-        self._pulse_timer.stop()
         self.lbl_uptime.setText("00:00:00")
         self._session_start = None
 
         self.lbl_profit.setText("$0.00")
-        self.lbl_profit.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 20px; font-weight: 800; border: none;")
+        self.lbl_profit.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 20px; font-weight: 700; border: none;")
 
 
 class HardwareTab(QWidget):
@@ -1636,13 +2298,13 @@ class HardwareTab(QWidget):
         dc_l.setContentsMargins(20, 16, 20, 16)
         dc_l.setSpacing(4)
         dc_hdr = QLabel("DEVICES TRAINING AI")
-        dc_hdr.setStyleSheet(f"color: {COLORS['brand']}; font-size: 10px; font-weight: 700; letter-spacing: 1px; border: none;")
+        dc_hdr.setStyleSheet(f"color: {COLORS['brand']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         dc_l.addWidget(dc_hdr)
         dc_row = QHBoxLayout()
         dc_row.setAlignment(Qt.AlignLeft)
         dc_row.setSpacing(2)
         self.lbl_active_gpus = QLabel("0")
-        self.lbl_active_gpus.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 28px; font-weight: 800; border: none;")
+        self.lbl_active_gpus.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 28px; font-weight: 700; border: none;")
         dc_row.addWidget(self.lbl_active_gpus)
         self.lbl_total_gpus = QLabel("/ 0")
         self.lbl_total_gpus.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 16px; font-weight: 600; border: none; padding-top: 6px;")
@@ -1650,7 +2312,7 @@ class HardwareTab(QWidget):
         dc_row.addStretch()
         dc_l.addLayout(dc_row)
         self.lbl_device_status = QLabel("\u25CB Idle")
-        self.lbl_device_status.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        self.lbl_device_status.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
         dc_l.addWidget(self.lbl_device_status)
         stats_row.addWidget(self.devices_card, 1)
 
@@ -1660,13 +2322,13 @@ class HardwareTab(QWidget):
         pc_l.setContentsMargins(20, 16, 20, 16)
         pc_l.setSpacing(4)
         pc_hdr = QLabel("CURRENT PROFITABILITY")
-        pc_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1px; border: none;")
+        pc_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         pc_l.addWidget(pc_hdr)
         self.lbl_profit_main = QLabel("$0.00")
-        self.lbl_profit_main.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 800; border: none;")
+        self.lbl_profit_main.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 700; border: none;")
         pc_l.addWidget(self.lbl_profit_main)
         self.lbl_profit_sub = QLabel("\u2248 0.00 USDT / Day")
-        self.lbl_profit_sub.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        self.lbl_profit_sub.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
         pc_l.addWidget(self.lbl_profit_sub)
         stats_row.addWidget(profit_card, 1)
 
@@ -1676,13 +2338,13 @@ class HardwareTab(QWidget):
         bl_l.setContentsMargins(20, 16, 20, 16)
         bl_l.setSpacing(4)
         bl_hdr = QLabel("UNPAID BALANCE")
-        bl_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1px; border: none;")
+        bl_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         bl_l.addWidget(bl_hdr)
         self.lbl_balance_main = QLabel("$0.0000")
-        self.lbl_balance_main.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 800; border: none;")
+        self.lbl_balance_main.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 700; border: none;")
         bl_l.addWidget(self.lbl_balance_main)
         self.lbl_balance_sub = QLabel("\u2248 0.00 USDT")
-        self.lbl_balance_sub.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        self.lbl_balance_sub.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
         bl_l.addWidget(self.lbl_balance_sub)
         stats_row.addWidget(bal_card, 1)
 
@@ -1690,11 +2352,11 @@ class HardwareTab(QWidget):
 
         # ═══ DEVICES SECTION ═══
         dev_hdr = QLabel("DEVICES")
-        dev_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; margin-top: 4px;")
+        dev_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; margin-top: 4px;")
         layout.addWidget(dev_hdr)
 
         self.gpu_layout = QVBoxLayout()
-        self.gpu_layout.setSpacing(10)
+        self.gpu_layout.setSpacing(12)
         layout.addLayout(self.gpu_layout)
         layout.addStretch()
 
@@ -1708,7 +2370,7 @@ class HardwareTab(QWidget):
     def _make_stat_col(self, header):
         vl = QVBoxLayout(); vl.setSpacing(2)
         h = QLabel(header)
-        h.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 600; border: none;")
+        h.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; border: none;")
         vl.addWidget(h)
         v = QLabel("\u2014")
         v.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 700; border: none;")
@@ -1719,28 +2381,28 @@ class HardwareTab(QWidget):
     def _create_gpu_card(self, index):
         card = ModernCard()
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(22, 16, 22, 16)
+        cl.setContentsMargins(24, 20, 24, 20)
         cl.setSpacing(10)
 
         # Row 1: GPU index + status
         r1 = QHBoxLayout()
         idx = QLabel(f"GPU#{index + 1}")
-        idx.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1px; border: none;")
+        idx.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         r1.addWidget(idx)
         r1.addStretch()
         status = QLabel("\u25CB Idle")
-        status.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; border: none;")
+        status.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; font-weight: 600; border: none;")
         r1.addWidget(status)
         cl.addLayout(r1)
 
         # Row 2: GPU name
         name = QLabel("Detecting...")
-        name.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 15px; font-weight: 700; border: none;")
+        name.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 16px; font-weight: 700; border: none;")
         cl.addWidget(name)
 
         # Row 3: Task + score
         task = QLabel("Elysium / AI Training")
-        task.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 11px; border: none;")
+        task.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 12px; border: none;")
         cl.addWidget(task)
 
         # Separator
@@ -1767,7 +2429,7 @@ class HardwareTab(QWidget):
         spark_temp_wrap = QVBoxLayout()
         spark_temp_wrap.setSpacing(2)
         stl = QLabel("TEMP HISTORY")
-        stl.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 8px; font-weight: 600; letter-spacing: 0.5px; border: none;")
+        stl.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 600; letter-spacing: 0.5px; border: none;")
         spark_temp_wrap.addWidget(stl)
         spark_temp = MiniSparkline(QColor(COLORS['warning']))
         spark_temp_wrap.addWidget(spark_temp)
@@ -1776,7 +2438,7 @@ class HardwareTab(QWidget):
         spark_load_wrap = QVBoxLayout()
         spark_load_wrap.setSpacing(2)
         sll = QLabel("LOAD HISTORY")
-        sll.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 8px; font-weight: 600; letter-spacing: 0.5px; border: none;")
+        sll.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 600; letter-spacing: 0.5px; border: none;")
         spark_load_wrap.addWidget(sll)
         spark_load = MiniSparkline(QColor(COLORS['brand']))
         spark_load_wrap.addWidget(spark_load)
@@ -1792,7 +2454,7 @@ class HardwareTab(QWidget):
         # Profitability row
         pr = QHBoxLayout()
         pr_hdr = QLabel("Profitability / 24h")
-        pr_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 600; border: none;")
+        pr_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; border: none;")
         pr.addWidget(pr_hdr)
         pr.addStretch()
         pr_val = QLabel("$0.00")
@@ -1802,7 +2464,7 @@ class HardwareTab(QWidget):
 
         # Last update timestamp
         ts_label = QLabel("")
-        ts_label.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 9px; border: none;")
+        ts_label.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
         ts_label.setAlignment(Qt.AlignRight)
         cl.addWidget(ts_label)
 
@@ -1816,7 +2478,7 @@ class HardwareTab(QWidget):
         return card, refs
 
     # ── Main update from HardwareThread ──
-    def update_hw(self, data, is_training):
+    def update_hw(self, data, is_training, gpu_cap=1.0):
         gpus = data.get('gpus', [])
         total_score = data.get('score', 1.0)
         gpu_count = len(gpus)
@@ -1829,22 +2491,23 @@ class HardwareTab(QWidget):
 
         if is_training and has_gpu:
             self.lbl_device_status.setText("\u25CF Active")
-            self.lbl_device_status.setStyleSheet(f"color: {COLORS['brand']}; font-size: 11px; font-weight: 600; border: none;")
+            self.lbl_device_status.setStyleSheet(f"color: {COLORS['brand']}; font-size: 12px; font-weight: 600; border: none;")
             self.devices_card.setStyleSheet(f"background-color: {COLORS['bg_secondary']}; border: 1px solid {COLORS['brand']}; border-radius: 12px;")
         else:
             self.lbl_device_status.setText("\u25CB Idle")
-            self.lbl_device_status.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+            self.lbl_device_status.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
             self.devices_card.setStyleSheet(f"background-color: {COLORS['bg_secondary']}; border: 1px solid {COLORS['border']}; border-radius: 12px;")
 
-        # Profitability
-        daily = total_score * PROFITABILITY_RATE * 24
+        # Profitability — scaled by GPU usage cap
+        daily = total_score * PROFITABILITY_RATE * 24 * gpu_cap
         if is_training:
             self.lbl_profit_main.setText(f"${daily:.2f}")
-            self.lbl_profit_main.setStyleSheet(f"color: {COLORS['brand']}; font-size: 24px; font-weight: 800; border: none;")
-            self.lbl_profit_sub.setText(f"\u2248 {daily:.2f} USDT / Day")
+            self.lbl_profit_main.setStyleSheet(f"color: {COLORS['brand']}; font-size: 24px; font-weight: 700; border: none;")
+            cap_note = f" ({int(gpu_cap*100)}%)" if gpu_cap < 1.0 else ""
+            self.lbl_profit_sub.setText(f"\u2248 {daily:.2f} USDT / Day{cap_note}")
         else:
             self.lbl_profit_main.setText("$0.00")
-            self.lbl_profit_main.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 800; border: none;")
+            self.lbl_profit_main.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 700; border: none;")
             self.lbl_profit_sub.setText(f"potential ${daily:.2f} / Day")
 
         # --- GPU device cards ---
@@ -1862,10 +2525,10 @@ class HardwareTab(QWidget):
 
                 if is_training:
                     refs['status'].setText("\u25CF Training")
-                    refs['status'].setStyleSheet(f"color: {COLORS['brand']}; font-size: 11px; font-weight: 600; border: none;")
+                    refs['status'].setStyleSheet(f"color: {COLORS['brand']}; font-size: 12px; font-weight: 600; border: none;")
                 else:
                     refs['status'].setText("\u25CB Idle")
-                    refs['status'].setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; border: none;")
+                    refs['status'].setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; font-weight: 600; border: none;")
 
                 # Colored stat values + feed sparklines
                 t = gpu['temp']
@@ -1883,7 +2546,7 @@ class HardwareTab(QWidget):
                 refs['fan'].setText(f"{gpu['fan']}%" if gpu['fan'] > 0 else "\u2014")
                 refs['timestamp'].setText(f"Updated {QTime.currentTime().toString('HH:mm:ss')}")
 
-                gpu_daily = gpu['score'] * PROFITABILITY_RATE * 24
+                gpu_daily = gpu['score'] * PROFITABILITY_RATE * 24 * gpu_cap
                 if is_training:
                     refs['profit'].setText(f"${gpu_daily:.2f} USD")
                     refs['profit'].setStyleSheet(f"color: {COLORS['brand']}; font-size: 14px; font-weight: 700; border: none;")
@@ -1895,10 +2558,10 @@ class HardwareTab(QWidget):
             if 'cpu_only' not in self._gpu_widgets:
                 card = ModernCard()
                 cl = QVBoxLayout(card)
-                cl.setContentsMargins(22, 20, 22, 20)
+                cl.setContentsMargins(24, 20, 24, 20)
                 cl.setSpacing(6)
                 msg = QLabel("\u25B2  No GPU detected \u2014 CPU-only mode")
-                msg.setStyleSheet(f"color: {COLORS['warning']}; font-size: 13px; font-weight: 600; border: none;")
+                msg.setStyleSheet(f"color: {COLORS['warning']}; font-size: 14px; font-weight: 600; border: none;")
                 cl.addWidget(msg)
                 cpu_lbl = QLabel("CPU Usage: 0%")
                 cpu_lbl.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 12px; border: none;")
@@ -1914,9 +2577,9 @@ class HardwareTab(QWidget):
         self.lbl_balance_main.setText(f"${amount:.4f}")
         self.lbl_balance_sub.setText(f"\u2248 {amount:.4f} USDT")
         if amount > 0:
-            self.lbl_balance_main.setStyleSheet(f"color: {COLORS['brand']}; font-size: 24px; font-weight: 800; border: none;")
+            self.lbl_balance_main.setStyleSheet(f"color: {COLORS['brand']}; font-size: 24px; font-weight: 700; border: none;")
         else:
-            self.lbl_balance_main.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 800; border: none;")
+            self.lbl_balance_main.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 700; border: none;")
 
 class WalletTab(QWidget):
     def __init__(self):
@@ -1942,14 +2605,9 @@ class WalletTab(QWidget):
         inner = QWidget()
         inner.setStyleSheet(f"background-color: {COLORS['bg_primary']};")
         layout = QVBoxLayout(inner)
-        layout.setContentsMargins(12, 8, 12, 12)
-        layout.setSpacing(14)
+        layout.setContentsMargins(0, 4, 0, 0)
+        layout.setSpacing(12)
         layout.setAlignment(Qt.AlignTop)
-
-        # ── Page header ──
-        title = QLabel("Wallet")
-        title.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 22px; font-weight: 800; border: none;")
-        layout.addWidget(title)
 
         # ═══ TOP ROW: Earnings (left, 2/3) + Stats column (right, 1/3) ═══
         top_row = QHBoxLayout()
@@ -1964,16 +2622,16 @@ class WalletTab(QWidget):
         b_card.set_accent([(0, QColor(COLORS['brand'])), (1, QColor(COLORS['info']))])
 
         b_content = QVBoxLayout()
-        b_content.setContentsMargins(28, 25, 28, 22)
-        b_content.setSpacing(4)
+        b_content.setContentsMargins(24, 20, 24, 16)
+        b_content.setSpacing(2)
 
         earnings_row = QHBoxLayout()
         lbl_earnings = QLabel("EARNINGS")
-        lbl_earnings.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; border: none;")
+        lbl_earnings.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         earnings_row.addWidget(lbl_earnings)
         earnings_row.addStretch()
         self.lbl_rate = QLabel("")
-        self.lbl_rate.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        self.lbl_rate.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
         earnings_row.addWidget(self.lbl_rate)
         b_content.addLayout(earnings_row)
 
@@ -1984,13 +2642,13 @@ class WalletTab(QWidget):
         self.lbl_currency.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 28px; font-weight: 600; border: none;")
         bal_row.addWidget(self.lbl_currency)
         self.lbl_bal = QLabel("0.0000")
-        self.lbl_bal.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 42px; font-weight: 800; border: none;")
+        self.lbl_bal.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 40px; font-weight: 700; border: none;")
         bal_row.addWidget(self.lbl_bal)
         bal_row.addStretch()
         b_content.addLayout(bal_row)
 
         lbl_equiv = QLabel("USDT equivalent  \u00B7  Paid weekly")
-        lbl_equiv.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        lbl_equiv.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
         b_content.addWidget(lbl_equiv)
 
         self.earnings_chart = EarningsChart()
@@ -2001,18 +2659,18 @@ class WalletTab(QWidget):
 
         # ── Stats column (stacked vertically) ──
         stats_col = QVBoxLayout()
-        stats_col.setSpacing(10)
+        stats_col.setSpacing(8)
 
         def make_stat(title, default_val):
             card = ModernCard()
             vl = QVBoxLayout(card)
-            vl.setContentsMargins(18, 14, 18, 14)
+            vl.setContentsMargins(20, 16, 20, 16)
             vl.setSpacing(4)
             t = QLabel(title)
-            t.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 9px; font-weight: 600; letter-spacing: 1px; border: none;")
+            t.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
             vl.addWidget(t)
             v = QLabel(default_val)
-            v.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 18px; font-weight: 800; border: none;")
+            v.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 20px; font-weight: 700; border: none;")
             vl.addWidget(v)
             return card, v
 
@@ -2038,12 +2696,12 @@ class WalletTab(QWidget):
         # Payout progress
         prog_card = ModernCard()
         prog_layout = QVBoxLayout(prog_card)
-        prog_layout.setContentsMargins(22, 18, 22, 18)
-        prog_layout.setSpacing(12)
+        prog_layout.setContentsMargins(24, 16, 24, 16)
+        prog_layout.setSpacing(10)
 
         prog_header = QHBoxLayout()
         prog_title = QLabel("PAYOUT PROGRESS")
-        prog_title.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1px; border: none;")
+        prog_title.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         prog_header.addWidget(prog_title)
         prog_header.addStretch()
         self.lbl_prog = QLabel("$0.00 / $10.00")
@@ -2058,15 +2716,15 @@ class WalletTab(QWidget):
         prog_layout.addWidget(self.prog_bar)
 
         self.btn_withdraw = QPushButton("Min. $10.00 to Withdraw")
-        self.btn_withdraw.setFixedHeight(44)
+        self.btn_withdraw.setFixedHeight(46)
         self.btn_withdraw.setEnabled(False)
         self.btn_withdraw.setCursor(Qt.PointingHandCursor)
-        self.btn_withdraw.setStyleSheet(f"QPushButton {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_muted']}; border: none; border-radius: 10px; font-weight: 700; font-size: 13px; }}")
+        self.btn_withdraw.setStyleSheet(f"QPushButton {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_muted']}; border: none; border-radius: 10px; font-weight: 700; font-size: 14px; }}")
         self.btn_withdraw.clicked.connect(self.request_payout)
         prog_layout.addWidget(self.btn_withdraw)
 
         self.lbl_withdraw_status = QLabel("")
-        self.lbl_withdraw_status.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        self.lbl_withdraw_status.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
         self.lbl_withdraw_status.setAlignment(Qt.AlignCenter)
         prog_layout.addWidget(self.lbl_withdraw_status)
 
@@ -2075,11 +2733,11 @@ class WalletTab(QWidget):
         # Wallet ID
         wid_card = ModernCard()
         wid_layout = QVBoxLayout(wid_card)
-        wid_layout.setContentsMargins(22, 16, 22, 16)
-        wid_layout.setSpacing(10)
+        wid_layout.setContentsMargins(24, 16, 24, 16)
+        wid_layout.setSpacing(8)
 
         wid_header = QLabel("PAYOUT WALLET ID")
-        wid_header.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1px; border: none;")
+        wid_header.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         wid_layout.addWidget(wid_header)
 
         wid_row = QHBoxLayout()
@@ -2093,7 +2751,7 @@ class WalletTab(QWidget):
         self.btn_copy.setFixedSize(60, 40)
         self.btn_copy.setCursor(Qt.PointingHandCursor)
         self.btn_copy.setStyleSheet(f"""
-            QPushButton {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_secondary']}; border: 1px solid {COLORS['border']}; border-radius: 8px; font-size: 11px; font-weight: 600; }}
+            QPushButton {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_secondary']}; border: 1px solid {COLORS['border']}; border-radius: 8px; font-size: 12px; font-weight: 600; }}
             QPushButton:hover {{ background: {COLORS['bg_hover']}; color: {COLORS['text_primary']}; border-color: {COLORS['border_hover']}; }}
         """)
         self.btn_copy.clicked.connect(self._copy_wallet_id)
@@ -2108,20 +2766,21 @@ class WalletTab(QWidget):
         # ── Right column: Recent Activity ──
         activity_card = ModernCard()
         act_layout = QVBoxLayout(activity_card)
-        act_layout.setContentsMargins(22, 16, 22, 16)
+        act_layout.setContentsMargins(24, 20, 24, 20)
         act_layout.setSpacing(8)
 
         act_header = QLabel("RECENT ACTIVITY")
-        act_header.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1px; border: none;")
+        act_header.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         act_layout.addWidget(act_header)
 
         self.activity_list = QVBoxLayout()
         self.activity_list.setSpacing(0)
 
-        self.lbl_no_activity = QLabel("No transactions yet \u2014 start mining to earn")
-        self.lbl_no_activity.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none; padding: 20px 0;")
-        self.lbl_no_activity.setAlignment(Qt.AlignCenter)
-        self.activity_list.addWidget(self.lbl_no_activity)
+        self.empty_state = EmptyStateWidget(
+            title="No transactions yet",
+            subtitle="Start your node to begin earning rewards",
+        )
+        self.activity_list.addWidget(self.empty_state)
 
         act_layout.addLayout(self.activity_list)
 
@@ -2130,7 +2789,7 @@ class WalletTab(QWidget):
         self.btn_show_more.setFixedHeight(32)
         self.btn_show_more.setCursor(Qt.PointingHandCursor)
         self.btn_show_more.setStyleSheet(f"""
-            QPushButton {{ background: transparent; color: {COLORS['brand']}; border: 1px solid {COLORS['border']}; border-radius: 8px; font-size: 11px; font-weight: 600; }}
+            QPushButton {{ background: transparent; color: {COLORS['brand']}; border: 1px solid {COLORS['border']}; border-radius: 8px; font-size: 12px; font-weight: 600; }}
             QPushButton:hover {{ background: {COLORS['bg_hover']}; border-color: {COLORS['brand']}; }}
         """)
         self.btn_show_more.clicked.connect(self._load_more_transactions)
@@ -2196,20 +2855,21 @@ class WalletTab(QWidget):
             QApplication.clipboard().setText(wid)
             self.btn_copy.setText("\u2713")
             self.btn_copy.setStyleSheet(f"""
-                QPushButton {{ background: {COLORS['brand']}; color: #FFFFFF; border: 1px solid {COLORS['brand']}; border-radius: 8px; font-size: 11px; font-weight: 600; }}
+                QPushButton {{ background: {COLORS['brand']}; color: #FFFFFF; border: 1px solid {COLORS['brand']}; border-radius: 8px; font-size: 12px; font-weight: 600; }}
             """)
             QTimer.singleShot(1500, self._reset_copy_btn)
 
     def _reset_copy_btn(self):
         self.btn_copy.setText("Copy")
         self.btn_copy.setStyleSheet(f"""
-            QPushButton {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_secondary']}; border: 1px solid {COLORS['border']}; border-radius: 8px; font-size: 11px; font-weight: 600; }}
+            QPushButton {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_secondary']}; border: 1px solid {COLORS['border']}; border-radius: 8px; font-size: 12px; font-weight: 600; }}
             QPushButton:hover {{ background: {COLORS['bg_hover']}; color: {COLORS['text_primary']}; border-color: {COLORS['border_hover']}; }}
         """)
 
     def _add_activity_entry(self, description, amount, is_credit=True):
         """Add a transaction row to the activity list."""
-        self.lbl_no_activity.hide()
+        if hasattr(self, 'empty_state') and self.empty_state.isVisible():
+            self.empty_state.hide()
 
         row = QFrame()
         row.setStyleSheet(f"border-bottom: 1px solid {COLORS['border_subtle']}; background: transparent;")
@@ -2218,7 +2878,7 @@ class WalletTab(QWidget):
 
         dot_color = COLORS['brand'] if is_credit else COLORS['warning']
         dot = QLabel("\u25CF")
-        dot.setStyleSheet(f"color: {dot_color}; font-size: 8px; border: none;")
+        dot.setStyleSheet(f"color: {dot_color}; font-size: 10px; border: none;")
         dot.setFixedWidth(14)
         rl.addWidget(dot)
 
@@ -2253,10 +2913,10 @@ class WalletTab(QWidget):
         
         self.lbl_bal.setText(f"{amount:.4f}")
         if amount > 0:
-            self.lbl_bal.setStyleSheet(f"color: {COLORS['brand']}; font-size: 42px; font-weight: 800; border: none;")
+            self.lbl_bal.setStyleSheet(f"color: {COLORS['brand']}; font-size: 40px; font-weight: 700; border: none;")
             self.lbl_currency.setStyleSheet(f"color: {COLORS['brand']}; font-size: 28px; font-weight: 600; border: none;")
         else:
-            self.lbl_bal.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 42px; font-weight: 800; border: none;")
+            self.lbl_bal.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 40px; font-weight: 700; border: none;")
             self.lbl_currency.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 28px; font-weight: 600; border: none;")
 
         # Track balance changes for rate estimation
@@ -2293,12 +2953,12 @@ class WalletTab(QWidget):
             if amount >= min_payout:
                 self.btn_withdraw.setEnabled(True)
                 self.btn_withdraw.setText("REQUEST PAYOUT")
-                self.btn_withdraw.setStyleSheet(f"QPushButton {{ background: {COLORS['brand']}; color: #FFFFFF; border: none; border-radius: 10px; font-weight: 700; font-size: 13px; }} QPushButton:hover {{ background: {COLORS['brand_hover']}; }}")
+                self.btn_withdraw.setStyleSheet(f"QPushButton {{ background: {COLORS['brand']}; color: #FFFFFF; border: none; border-radius: 10px; font-weight: 700; font-size: 14px; }} QPushButton:hover {{ background: {COLORS['brand_hover']}; }}")
             else:
                 self.btn_withdraw.setEnabled(False)
                 pct = max(0, int((amount / min_payout) * 100))
                 self.btn_withdraw.setText(f"Min. ${min_payout:.2f} ({pct}%)")
-                self.btn_withdraw.setStyleSheet(f"QPushButton {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_muted']}; border: none; border-radius: 10px; font-weight: 700; font-size: 13px; }}")
+                self.btn_withdraw.setStyleSheet(f"QPushButton {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_muted']}; border: none; border-radius: 10px; font-weight: 700; font-size: 14px; }}")
 
     def request_payout(self):
         wid = load_config().get("wallet_id")
@@ -2318,26 +2978,26 @@ class WalletTab(QWidget):
             if r.status_code == 200:
                 self.btn_withdraw.setText("\u2713  REQUEST SENT")
                 self.lbl_withdraw_status.setText("Payout will be processed within 24 hours")
-                self.lbl_withdraw_status.setStyleSheet(f"color: {COLORS['brand']}; font-size: 11px; border: none;")
+                self.lbl_withdraw_status.setStyleSheet(f"color: {COLORS['brand']}; font-size: 12px; border: none;")
                 self._add_activity_entry("Payout requested", self._last_balance, is_credit=False)
             else:
                 resp = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
                 msg = resp.get('error', f'Server error ({r.status_code})')
                 self.lbl_withdraw_status.setText(msg)
-                self.lbl_withdraw_status.setStyleSheet(f"color: {COLORS['danger']}; font-size: 11px; border: none;")
+                self.lbl_withdraw_status.setStyleSheet(f"color: {COLORS['danger']}; font-size: 12px; border: none;")
                 self.btn_withdraw.setEnabled(True)
                 self.btn_withdraw.setText("REQUEST PAYOUT")
                 QTimer.singleShot(5000, lambda: self.lbl_withdraw_status.clear())
         except requests.exceptions.ConnectionError:
             self.lbl_withdraw_status.setText("Connection error \u2014 server not reachable")
-            self.lbl_withdraw_status.setStyleSheet(f"color: {COLORS['danger']}; font-size: 11px; border: none;")
+            self.lbl_withdraw_status.setStyleSheet(f"color: {COLORS['danger']}; font-size: 12px; border: none;")
             self.btn_withdraw.setEnabled(True)
             self.btn_withdraw.setText("REQUEST PAYOUT")
             QTimer.singleShot(5000, lambda: self.lbl_withdraw_status.clear())
         except Exception as e:
             print(f"[WALLET] Payout request failed: {e}")
             self.lbl_withdraw_status.setText("Request failed")
-            self.lbl_withdraw_status.setStyleSheet(f"color: {COLORS['danger']}; font-size: 11px; border: none;")
+            self.lbl_withdraw_status.setStyleSheet(f"color: {COLORS['danger']}; font-size: 12px; border: none;")
             self.btn_withdraw.setEnabled(True)
             self.btn_withdraw.setText("REQUEST PAYOUT")
             QTimer.singleShot(5000, lambda: self.lbl_withdraw_status.clear())
@@ -2365,13 +3025,13 @@ class TerminalTab(QWidget):
 
         hl.addSpacing(12)
         term_lbl = QLabel("SYSTEM LOG")
-        term_lbl.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 600; letter-spacing: 1px; border: none;")
+        term_lbl.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         hl.addWidget(term_lbl)
         hl.addStretch()
 
         # #13 — Export logs button
         btn_style = f"""
-            QPushButton {{ background: transparent; color: {COLORS['text_muted']}; border: none; font-size: 11px; padding: 4px 8px; border-radius: 8px; }}
+            QPushButton {{ background: transparent; color: {COLORS['text_muted']}; border: none; font-size: 12px; padding: 4px 8px; border-radius: 8px; }}
             QPushButton:hover {{ color: {COLORS['text_primary']}; background: {COLORS['bg_tertiary']}; }}
         """
         self.btn_export = QPushButton("Export")
@@ -2464,23 +3124,23 @@ class SettingsTab(QWidget):
         layout.setContentsMargins(12, 8, 12, 12)
 
         title = QLabel("Settings")
-        title.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 22px; font-weight: 800; border: none;")
+        title.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 24px; font-weight: 700; border: none;")
         layout.addWidget(title)
         layout.addSpacing(2)
 
         # ═══ APPEARANCE ═══
         app_card = ModernCard()
         app_l = QVBoxLayout(app_card)
-        app_l.setContentsMargins(24, 18, 24, 20)
+        app_l.setContentsMargins(24, 20, 24, 20)
         app_l.setSpacing(16)
 
         app_hdr = QLabel("APPEARANCE")
-        app_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; border: none;")
+        app_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         app_l.addWidget(app_hdr)
 
         theme_row = QHBoxLayout()
         theme_lbl = QLabel("Theme")
-        theme_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 13px; font-weight: 600; border: none;")
+        theme_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 600; border: none;")
         theme_row.addWidget(theme_lbl)
         theme_row.addStretch()
 
@@ -2504,11 +3164,11 @@ class SettingsTab(QWidget):
         # ═══ BEHAVIOR ═══
         beh_card = ModernCard()
         beh_l = QVBoxLayout(beh_card)
-        beh_l.setContentsMargins(24, 18, 24, 20)
+        beh_l.setContentsMargins(24, 20, 24, 20)
         beh_l.setSpacing(16)
 
         beh_hdr = QLabel("BEHAVIOR")
-        beh_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; border: none;")
+        beh_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         beh_l.addWidget(beh_hdr)
 
         cfg = load_config()
@@ -2528,7 +3188,7 @@ class SettingsTab(QWidget):
         # Master IP
         ip_row = QHBoxLayout()
         ip_lbl = QLabel("Master Server IP")
-        ip_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 13px; font-weight: 600; border: none;")
+        ip_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 600; border: none;")
         ip_row.addWidget(ip_lbl)
         ip_row.addStretch()
         self.master_ip_field = QLineEdit(cfg.get("master_ip", "127.0.0.1"))
@@ -2537,8 +3197,8 @@ class SettingsTab(QWidget):
         self.master_ip_field.setStyleSheet(f"""
             QLineEdit {{
                 background: {COLORS['bg_input']}; border: 1px solid {COLORS['border']};
-                border-radius: 8px; color: {COLORS['text_primary']}; padding: 0 12px;
-                font-size: 13px; font-family: 'Consolas', monospace;
+                border-radius: 10px; color: {COLORS['text_primary']}; padding: 0 12px;
+                font-size: 14px; font-family: 'Consolas', monospace;
             }}
             QLineEdit:focus {{ border-color: {COLORS['brand']}; }}
         """)
@@ -2547,22 +3207,72 @@ class SettingsTab(QWidget):
         beh_l.addLayout(ip_row)
 
         ip_hint = QLabel("Requires restart to take effect.")
-        ip_hint.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        ip_hint.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
         beh_l.addWidget(ip_hint)
 
         layout.addWidget(beh_card)
 
+        # ═══ PAYOUT ═══
+        pay_card = ModernCard()
+        pay_l = QVBoxLayout(pay_card)
+        pay_l.setContentsMargins(24, 20, 24, 20)
+        pay_l.setSpacing(12)
+
+        pay_hdr = QLabel("PAYOUT METHOD")
+        pay_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
+        pay_l.addWidget(pay_hdr)
+
+        pay_hint = QLabel("Configure how you receive your earnings")
+        pay_hint.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 12px; border: none;")
+        pay_l.addWidget(pay_hint)
+
+        self.settings_pay_method = QComboBox()
+        self.settings_pay_method.addItems(["PIX", "USDT (TRC20)", "USDT (ERC20)", "USDT (Polygon)", "BTC", "PayPal", "Bank Transfer (SWIFT)"])
+        self.settings_pay_method.setFixedHeight(38)
+        self.settings_pay_method.setStyleSheet(f"""
+            QComboBox {{ background: {COLORS['bg_input']}; color: {COLORS['text_primary']}; border: 1px solid {COLORS['border']}; border-radius: 10px; padding: 0 12px; font-size: 14px; }}
+            QComboBox::drop-down {{ border: none; width: 30px; }}
+            QComboBox::down-arrow {{ image: none; border: none; }}
+            QComboBox QAbstractItemView {{ background: {COLORS['bg_tertiary']}; color: {COLORS['text_primary']}; selection-background-color: {COLORS['brand']}; border: 1px solid {COLORS['border']}; border-radius: 10px; padding: 4px; }}
+        """)
+        saved_method = cfg.get("payout_method", "PIX")
+        idx = self.settings_pay_method.findText(saved_method)
+        if idx >= 0: self.settings_pay_method.setCurrentIndex(idx)
+        pay_l.addWidget(self.settings_pay_method)
+
+        self.settings_pay_addr = QLineEdit(cfg.get("payout_address", ""))
+        self.settings_pay_addr.setPlaceholderText("Payment address or key")
+        self.settings_pay_addr.setFixedHeight(38)
+        self.settings_pay_addr.setStyleSheet(f"""
+            QLineEdit {{ background: {COLORS['bg_input']}; border: 1px solid {COLORS['border']};
+                        border-radius: 10px; color: {COLORS['text_primary']}; padding: 0 12px; font-size: 14px; }}
+            QLineEdit:focus {{ border-color: {COLORS['brand']}; }}
+        """)
+        pay_l.addWidget(self.settings_pay_addr)
+
+        self._save_pay_btn = QPushButton("Save Payout Settings")
+        self._save_pay_btn.setFixedHeight(38)
+        self._save_pay_btn.setCursor(Qt.PointingHandCursor)
+        self._save_pay_btn.setStyleSheet(f"""
+            QPushButton {{ background: {COLORS['brand']}; color: #fff; border: none; border-radius: 10px; font-size: 14px; font-weight: 600; }}
+            QPushButton:hover {{ background: {COLORS['brand_hover']}; }}
+        """)
+        self._save_pay_btn.clicked.connect(self._save_payout)
+        pay_l.addWidget(self._save_pay_btn)
+
+        layout.addWidget(pay_card)
+
         # ═══ ABOUT ═══
         about_card = ModernCard()
         about_l = QVBoxLayout(about_card)
-        about_l.setContentsMargins(24, 18, 24, 20)
+        about_l.setContentsMargins(24, 20, 24, 20)
         about_l.setSpacing(10)
 
         about_hdr = QLabel("ABOUT")
-        about_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; border: none;")
+        about_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         about_l.addWidget(about_hdr)
 
-        for label, val in [("Version", "1.0.0-alpha"), ("Node ID", (load_config().get("wallet_id") or "Not registered")[:16])]:
+        for label, val in [("Version", f"v{APP_VERSION}"), ("Node ID", (load_config().get("wallet_id") or "Not registered")[:16])]:
             r = QHBoxLayout()
             k = QLabel(label)
             k.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 12px; border: none;")
@@ -2578,11 +3288,11 @@ class SettingsTab(QWidget):
         # ═══ HARDWARE PROTECTION ═══
         prot_card = ModernCard()
         prot_l = QVBoxLayout(prot_card)
-        prot_l.setContentsMargins(24, 18, 24, 20)
+        prot_l.setContentsMargins(24, 20, 24, 20)
         prot_l.setSpacing(16)
 
         prot_hdr = QLabel("HARDWARE PROTECTION")
-        prot_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; border: none;")
+        prot_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         prot_l.addWidget(prot_hdr)
 
         spinbox_style = f"""
@@ -2600,7 +3310,7 @@ class SettingsTab(QWidget):
         # Temperature limit
         temp_row = QHBoxLayout()
         temp_lbl = QLabel("GPU Temperature Limit")
-        temp_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 13px; font-weight: 600; border: none;")
+        temp_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 600; border: none;")
         temp_row.addWidget(temp_lbl)
         temp_row.addStretch()
         self.spin_temp = QSpinBox()
@@ -2616,7 +3326,7 @@ class SettingsTab(QWidget):
         # Power limit
         power_row = QHBoxLayout()
         power_lbl = QLabel("GPU Power Limit")
-        power_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 13px; font-weight: 600; border: none;")
+        power_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 600; border: none;")
         power_row.addWidget(power_lbl)
         power_row.addStretch()
         self.spin_power = QSpinBox()
@@ -2632,7 +3342,7 @@ class SettingsTab(QWidget):
         # VRAM reserve
         vram_row = QHBoxLayout()
         vram_lbl = QLabel("VRAM Reserve")
-        vram_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 13px; font-weight: 600; border: none;")
+        vram_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 600; border: none;")
         vram_row.addWidget(vram_lbl)
         vram_row.addStretch()
         self.spin_vram = QSpinBox()
@@ -2646,7 +3356,7 @@ class SettingsTab(QWidget):
         prot_l.addLayout(vram_row)
 
         prot_desc = QLabel("Limits are enforced when the node is active to protect your hardware.")
-        prot_desc.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        prot_desc.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
         prot_desc.setWordWrap(True)
         prot_l.addWidget(prot_desc)
 
@@ -2655,22 +3365,22 @@ class SettingsTab(QWidget):
         # ═══ GPU RESOURCE LIMITS ═══
         gpu_card = ModernCard()
         gpu_l = QVBoxLayout(gpu_card)
-        gpu_l.setContentsMargins(24, 18, 24, 20)
+        gpu_l.setContentsMargins(24, 20, 24, 20)
         gpu_l.setSpacing(16)
 
         gpu_hdr = QLabel("GPU RESOURCE LIMITS")
-        gpu_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; border: none;")
+        gpu_hdr.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; border: none;")
         gpu_l.addWidget(gpu_hdr)
 
         gpu_desc = QLabel("Limit GPU usage so you can game or work while earning. Training pauses automatically when external GPU activity is detected.")
-        gpu_desc.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        gpu_desc.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
         gpu_desc.setWordWrap(True)
         gpu_l.addWidget(gpu_desc)
 
         # Max GPU Usage
         gpu_row = QHBoxLayout()
         gpu_lbl = QLabel("Max GPU Usage")
-        gpu_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 13px; font-weight: 600; border: none;")
+        gpu_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 600; border: none;")
         gpu_row.addWidget(gpu_lbl)
         gpu_row.addStretch()
         self.gpu_limit_spin = QSpinBox()
@@ -2686,7 +3396,7 @@ class SettingsTab(QWidget):
         # Idle Detection Threshold
         idle_row = QHBoxLayout()
         idle_lbl = QLabel("Idle Detection Threshold")
-        idle_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 13px; font-weight: 600; border: none;")
+        idle_lbl.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 600; border: none;")
         idle_row.addWidget(idle_lbl)
         idle_row.addStretch()
         self.idle_spin = QSpinBox()
@@ -2700,7 +3410,7 @@ class SettingsTab(QWidget):
         gpu_l.addLayout(idle_row)
 
         gpu_note = QLabel("Training auto-pauses when GPU usage exceeds the max limit, and resumes when it drops below the idle threshold.")
-        gpu_note.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none;")
+        gpu_note.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 12px; border: none;")
         gpu_note.setWordWrap(True)
         gpu_l.addWidget(gpu_note)
 
@@ -2709,6 +3419,25 @@ class SettingsTab(QWidget):
         layout.addStretch()
         scroll.setWidget(inner)
         outer.addWidget(scroll)
+
+    def _save_payout(self):
+        method = self.settings_pay_method.currentText()
+        addr = self.settings_pay_addr.text().strip()
+        save_config("payout_method", method)
+        save_config("payout_address", addr)
+        # Visual feedback
+        self._save_pay_btn.setText("\u2713  Saved")
+        self._save_pay_btn.setStyleSheet(f"""
+            QPushButton {{ background: {COLORS['brand']}; color: #fff; border: none; border-radius: 8px; font-size: 12px; font-weight: 600; }}
+        """)
+        QTimer.singleShot(2000, self._reset_save_btn)
+
+    def _reset_save_btn(self):
+        self._save_pay_btn.setText("Save Payout Settings")
+        self._save_pay_btn.setStyleSheet(f"""
+            QPushButton {{ background: {COLORS['brand']}; color: #fff; border: none; border-radius: 10px; font-size: 14px; font-weight: 600; }}
+            QPushButton:hover {{ background: {COLORS['brand_hover']}; }}
+        """)
 
     def _on_master_ip_changed(self):
         global FORCE_MASTER_IP
@@ -2722,7 +3451,7 @@ class SettingsTab(QWidget):
     def _checkbox_style(self):
         return f"""
             QCheckBox {{
-                color: {COLORS['text_primary']}; font-size: 13px; spacing: 10px; border: none;
+                color: {COLORS['text_primary']}; font-size: 14px; spacing: 10px; border: none;
             }}
             QCheckBox::indicator {{
                 width: 18px; height: 18px; border-radius: 4px;
@@ -2785,7 +3514,7 @@ class ProfileFrame(QFrame):
         avatar.setAlignment(Qt.AlignCenter)
         avatar.setStyleSheet(f"""
             background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {COLORS['brand']},stop:1 {COLORS['info']});
-            color: #FFFFFF; font-size: 13px; font-weight: 800; border-radius: 16px; border: none;
+            color: #FFFFFF; font-size: 14px; font-weight: 700; border-radius: 16px; border: none;
         """)
         pl.addWidget(avatar)
 
@@ -2797,7 +3526,7 @@ class ProfileFrame(QFrame):
         vl.addWidget(self.lbl_email)
 
         self.lbl_status = QLabel("Online")
-        self.lbl_status.setStyleSheet(f"color: {COLORS['brand']}; font-size: 10px; border: none; background: transparent;")
+        self.lbl_status.setStyleSheet(f"color: {COLORS['brand']}; font-size: 11px; border: none; background: transparent;")
         vl.addWidget(self.lbl_status)
 
         pl.addLayout(vl)
@@ -3012,19 +3741,28 @@ class ElysiumApp(QMainWindow):
 
         self.login_ui = LoginWidget()
         self.login_ui.switch_signal.connect(lambda: self.root_stack.setCurrentIndex(1))
-        self.login_ui.success_signal.connect(self.init_dashboard)
+        self.login_ui.success_signal.connect(self._after_auth)
         self.root_stack.addWidget(self.login_ui)
 
         self.register_ui = RegisterWidget()
         self.register_ui.switch_signal.connect(lambda: self.root_stack.setCurrentIndex(0))
-        self.register_ui.success_signal.connect(self.init_dashboard)
+        self.register_ui.success_signal.connect(self._after_auth)
         self.root_stack.addWidget(self.register_ui)
 
         self.dash_container = QWidget()
-        self.root_stack.addWidget(self.dash_container)
+        self.root_stack.addWidget(self.dash_container)  # index 2
 
-        if load_config().get("wallet_id"): self.init_dashboard()
-        else: self.root_stack.setCurrentIndex(0)
+        self.onboarding = OnboardingWizard()
+        self.onboarding.complete_signal.connect(self.init_dashboard)
+        self.root_stack.addWidget(self.onboarding)  # index 3
+
+        if load_config().get("wallet_id"):
+            if load_config().get("onboarding_complete"):
+                self.init_dashboard()
+            else:
+                self.root_stack.setCurrentIndex(3)  # show wizard
+        else:
+            self.root_stack.setCurrentIndex(0)
 
         self.sizegrip = QSizeGrip(self.main_container)
         self.sizegrip.setVisible(True)
@@ -3139,7 +3877,15 @@ class ElysiumApp(QMainWindow):
         else: self.unsetCursor()
         super().mouseMoveEvent(event)
 
+    def _after_auth(self):
+        """Called after login/register. Shows onboarding if first time, else dashboard."""
+        if load_config().get("onboarding_complete"):
+            self.init_dashboard()
+        else:
+            self.root_stack.setCurrentIndex(3)
+
     def init_dashboard(self):
+        self.root_stack.setCurrentIndex(2)
         if self.dash_container.layout(): QWidget().setLayout(self.dash_container.layout())
 
         dash_layout = QHBoxLayout(self.dash_container)
@@ -3149,17 +3895,17 @@ class ElysiumApp(QMainWindow):
         sidebar = QWidget()
         sidebar.setFixedWidth(220)
         sidebar.setStyleSheet(f"background:{COLORS['bg_secondary']}; border-right:1px solid {COLORS['border']};")
-        sl = QVBoxLayout(sidebar); sl.setContentsMargins(14, 20, 14, 14); sl.setSpacing(2)
+        sl = QVBoxLayout(sidebar); sl.setContentsMargins(14, 20, 14, 14); sl.setSpacing(4)
 
         # Sidebar brand
         sb_brand = QLabel("ELYSIUM")
-        sb_brand.setStyleSheet(f"color: {COLORS['brand']}; font-size: 11px; font-weight: 900; letter-spacing: 2.5px; border: none; padding-left: 18px;")
+        sb_brand.setStyleSheet(f"color: {COLORS['brand']}; font-size: 12px; font-weight: 700; letter-spacing: 2px; border: none; padding-left: 18px;")
         sl.addWidget(sb_brand)
         sl.addSpacing(20)
 
         # Section: Mining
         sec_mining = QLabel("MINING")
-        sec_mining.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 9px; font-weight: 700; letter-spacing: 1.5px; padding-left: 18px;")
+        sec_mining.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; padding-left: 18px;")
         sl.addWidget(sec_mining)
         sl.addSpacing(4)
 
@@ -3174,7 +3920,7 @@ class ElysiumApp(QMainWindow):
 
         # Section: System
         sec_system = QLabel("SYSTEM")
-        sec_system.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 9px; font-weight: 700; letter-spacing: 1.5px; padding-left: 18px;")
+        sec_system.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; padding-left: 18px;")
         sl.addWidget(sec_system)
         sl.addSpacing(4)
 
@@ -3387,10 +4133,12 @@ class ElysiumApp(QMainWindow):
 
     def on_hw(self, d):
         self.compute_score = d.get('score', 1.0)
-        daily = self.compute_score * PROFITABILITY_RATE * 24
+        # Scale profitability by GPU usage limit — if user caps at 50%, earnings halve
+        gpu_cap = load_config().get('max_gpu_percent', 100) / 100.0
+        daily = self.compute_score * PROFITABILITY_RATE * 24 * gpu_cap
         self.tab_dash.update_hw(d)
         self.tab_dash.update_profitability(daily, self.node_active)
-        self.tab_hw.update_hw(d, self.node_active)
+        self.tab_hw.update_hw(d, self.node_active, gpu_cap)
         self._update_tray_tooltip()
 
         # First-run GPU profile store
@@ -3445,16 +4193,16 @@ class ElysiumApp(QMainWindow):
         """#11 — Update network status indicator on dashboard."""
         if connected:
             self.tab_dash.lbl_network.setText("Connected")
-            self.tab_dash.lbl_network.setStyleSheet(f"color: {COLORS['brand']}; font-size: 13px; font-weight: 600; border: none;")
+            self.tab_dash.lbl_network.setStyleSheet(f"color: {COLORS['brand']}; font-size: 14px; font-weight: 600; border: none;")
             if hasattr(self, 'prof'):
                 self.prof.lbl_status.setText("Online")
-                self.prof.lbl_status.setStyleSheet(f"color: {COLORS['brand']}; font-size: 10px; border: none; background: transparent;")
+                self.prof.lbl_status.setStyleSheet(f"color: {COLORS['brand']}; font-size: 11px; border: none; background: transparent;")
         else:
             self.tab_dash.lbl_network.setText("Disconnected")
-            self.tab_dash.lbl_network.setStyleSheet(f"color: {COLORS['danger']}; font-size: 13px; font-weight: 600; border: none;")
+            self.tab_dash.lbl_network.setStyleSheet(f"color: {COLORS['danger']}; font-size: 14px; font-weight: 600; border: none;")
             if hasattr(self, 'prof'):
                 self.prof.lbl_status.setText("Offline")
-                self.prof.lbl_status.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 10px; border: none; background: transparent;")
+                self.prof.lbl_status.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px; border: none; background: transparent;")
         # Notify via NotificationManager
         self.notification_mgr.on_connection_change(connected)
 
@@ -3484,7 +4232,8 @@ class ElysiumApp(QMainWindow):
         """Update system tray icon tooltip with current status info."""
         status = "Online" if getattr(self, 'node_active', False) else "Standby"
         score = getattr(self, 'compute_score', 1.0)
-        daily = score * PROFITABILITY_RATE * 24 if self.node_active else 0
+        gpu_cap = load_config().get('max_gpu_percent', 100) / 100.0
+        daily = score * PROFITABILITY_RATE * 24 * gpu_cap if self.node_active else 0
         balance = getattr(self, '_last_known_balance', 0)
         earned = getattr(self, '_earned_today', 0)
         lines = [f"Elysium v{APP_VERSION}", f"Status: {status}", f"Score: {score:.0f}"]
@@ -3644,8 +4393,10 @@ class ElysiumApp(QMainWindow):
         self.main_container.set_accent([(0, QColor(COLORS['brand'])), (0.5, QColor(COLORS['info'])), (1, QColor(COLORS['brand']))])
         self.title_bar.update_theme()
 
-        # Preserve active tab before rebuild
+        # Preserve active tab and session state before rebuild
         active_tab = self.content_stack.currentIndex() if hasattr(self, 'content_stack') else 0
+        was_online = getattr(self, 'node_active', False)
+        session_start = getattr(self.tab_dash, '_session_start', None) if hasattr(self, 'tab_dash') else None
 
         # Rebuild dashboard (sidebar + all tabs re-created with new COLORS)
         self.init_dashboard()
@@ -3653,10 +4404,20 @@ class ElysiumApp(QMainWindow):
         # Restore active tab after rebuild
         if hasattr(self, 'content_stack'):
             self.content_stack.setCurrentIndex(active_tab)
-            # Update sidebar button highlights to match
             buttons = [self.btn_dash, self.btn_hw, self.btn_wall, self.btn_term, self.btn_settings]
             for i, b in enumerate(buttons):
                 b.update_style(i == active_tab)
+
+        # Restore node online state (uptime, button, accent bar)
+        if was_online and hasattr(self, 'tab_dash'):
+            self.tab_dash.set_online()
+            # Skip spinning-up animation — go straight to ONLINE
+            self.tab_dash.btn_start.set_state(NodeButton.ONLINE)
+            self.tab_dash.hero_card.set_accent_progress(1.0)
+            # Restore session timer from original start time
+            if session_start:
+                self.tab_dash._session_start = session_start
+                self.tab_dash._session_timer.start(1000)
 
 if __name__ == "__main__":
     # FIX: Force Windows to treat this as a standalone app for Taskbar Icon to work

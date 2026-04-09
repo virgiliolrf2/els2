@@ -30,13 +30,17 @@ RUNTIME_DIR = EXEC_DIR / "elysium_runtime"
 MASTER_URL_DEFAULT = "http://127.0.0.1:5000"
 LOGO_PATH = EXEC_DIR / "images" / "els_logo_cropped.png"
 
-# Same URLs as elysium_node.py — single source of truth
+# Python installer — full install (not embeddable) avoids CUDA DLL issues
+PYTHON_INSTALLER_URL = "https://www.python.org/ftp/python/3.10.11/python-3.10.11-amd64.exe"
+# Fallback: embeddable zip (lighter but has DLL limitations with CUDA)
 PYTHON_EMBED_URL = "https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip"
 GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
 
 # Packages installed into the embedded runtime (NOT system Python)
 RUNTIME_PACKAGES = [
+    "PyQt5",
     "pynvml",
+    "cryptography",
     "transformers",
     "accelerate",
     "datasets",
@@ -138,7 +142,7 @@ def check_cuda():
     """Check CUDA/NVIDIA installation details."""
     cuda_info = {
         "has_gpu": False,
-        "gpu_name": "Nenhuma GPU detectada",
+        "gpu_name": "No GPU detected",
         "cuda_version": None,
         "driver_version": None
     }
@@ -182,7 +186,7 @@ def _download_file(url, dest_path, progress_cb=None, retries=3):
     for attempt in range(1, retries + 1):
         try:
             if progress_cb:
-                progress_cb(f"Baixando {Path(dest_path).name}...")
+                progress_cb(f"Downloading {Path(dest_path).name}...")
             with req.get(url, stream=True, timeout=30) as r:
                 r.raise_for_status()
                 total = int(r.headers.get('content-length', 0))
@@ -195,7 +199,7 @@ def _download_file(url, dest_path, progress_cb=None, retries=3):
                             pct = int(downloaded / total * 100)
                             mb_done = downloaded // (1024 * 1024)
                             mb_total = total // (1024 * 1024)
-                            progress_cb(f"Baixando {Path(dest_path).name}... {pct}% ({mb_done}/{mb_total} MB)")
+                            progress_cb(f"Downloading {Path(dest_path).name}... {pct}% ({mb_done}/{mb_total} MB)")
             return True
         except Exception as e:
             if os.path.exists(dest_path):
@@ -224,14 +228,15 @@ def _detect_cuda_version():
         major = int(match.group(1))
         minor = int(match.group(2))
 
-        if major >= 12 and minor >= 8:
-            return "cu128"   # Blackwell (RTX 50xx)
-        elif major >= 12 and minor >= 4:
-            return "cu124"   # Ada Lovelace (RTX 40xx)
-        elif major >= 12:
-            return "cu121"   # Ampere (RTX 30xx)
-        elif major >= 11 and minor >= 8:
-            return "cu118"   # Turing (RTX 20xx)
+        cuda_ver = major * 10 + minor  # e.g. 13.1 → 131, 12.8 → 128
+        if cuda_ver >= 128:
+            return "cu128"   # Blackwell (RTX 50xx) / CUDA 12.8+
+        elif cuda_ver >= 124:
+            return "cu124"   # Ada Lovelace (RTX 40xx) / CUDA 12.4+
+        elif cuda_ver >= 121:
+            return "cu121"   # Ampere (RTX 30xx) / CUDA 12.1+
+        elif cuda_ver >= 118:
+            return "cu118"   # Turing (RTX 20xx) / CUDA 11.8+
         else:
             return "cu118"   # Safe fallback
     except Exception:
@@ -252,7 +257,7 @@ def setup_embedded_runtime(progress_cb=None):
     # Already set up?
     setup_marker = RUNTIME_DIR / ".setup_complete"
     if python_exe.exists() and setup_marker.exists():
-        if progress_cb: progress_cb("Runtime ja configurado")
+        if progress_cb: progress_cb("Runtime already configured")
         return True, str(python_exe), None
 
     # Clean up any previous failed attempt
@@ -262,45 +267,69 @@ def setup_embedded_runtime(progress_cb=None):
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
 
     try:
-        # Step 1: Download Python embeddable zip
-        if progress_cb: progress_cb("Baixando Python embarcado...")
-        zip_path = RUNTIME_DIR / "python.zip"
-        _download_file(PYTHON_EMBED_URL, zip_path, progress_cb)
+        # Step 1: Install full Python into elysium_runtime/
+        # Using the full installer (not embeddable zip) avoids CUDA DLL issues
+        if progress_cb: progress_cb("Downloading Python runtime...")
+        installer_path = RUNTIME_DIR / "python_installer.exe"
+        _download_file(PYTHON_INSTALLER_URL, installer_path, progress_cb)
 
-        if progress_cb: progress_cb("Extraindo Python...")
-        with zipfile.ZipFile(zip_path, 'r') as zf:
-            zf.extractall(RUNTIME_DIR)
-        os.remove(zip_path)
+        if progress_cb: progress_cb("Installing Python (this takes a moment)...")
+        install_cmd = [
+            str(installer_path),
+            "/quiet",                          # Silent install
+            "InstallAllUsers=0",               # Per-user (no admin)
+            f"TargetDir={str(RUNTIME_DIR)}",   # Install into our folder
+            "Include_launcher=0",              # Don't register py launcher
+            "Include_test=0",                  # Skip test suite
+            "Include_doc=0",                   # Skip docs
+            "Include_tcltk=0",                 # Skip tkinter (we have PyQt5)
+            "AssociateFiles=0",                # Don't associate .py files
+            "Shortcuts=0",                     # No Start Menu shortcuts
+            "Include_pip=1",                   # Include pip
+            "CompileAll=0",                    # Don't precompile
+        ]
+        result = subprocess.run(install_cmd, capture_output=True, text=True, timeout=300)
 
-        # Step 2: Enable 'import site' in ._pth (required for pip)
-        for pth in RUNTIME_DIR.glob("*._pth"):
-            content = pth.read_text()
-            if "#import site" in content:
-                pth.write_text(content.replace("#import site", "import site"))
-            break
+        # Clean up installer
+        try: os.remove(installer_path)
+        except OSError: pass
 
-        # Step 3: Install pip
-        if progress_cb: progress_cb("Instalando pip...")
-        get_pip = RUNTIME_DIR / "get-pip.py"
-        _download_file(GET_PIP_URL, get_pip, progress_cb)
-        result = subprocess.run(
-            [str(python_exe), str(get_pip)],
-            capture_output=True, text=True, timeout=120
-        )
-        if result.returncode != 0:
-            return False, None, f"pip install failed: {result.stderr[-300:]}"
+        if not python_exe.exists():
+            # Fallback: try embeddable zip if full installer failed
+            if progress_cb: progress_cb("Full install failed, trying lightweight mode...")
+            zip_path = RUNTIME_DIR / "python.zip"
+            _download_file(PYTHON_EMBED_URL, zip_path, progress_cb)
+            with zipfile.ZipFile(zip_path, 'r') as zf:
+                zf.extractall(RUNTIME_DIR)
+            os.remove(zip_path)
+            # Enable 'import site' in ._pth (required for pip)
+            for pth in RUNTIME_DIR.glob("*._pth"):
+                content = pth.read_text()
+                if "#import site" in content:
+                    pth.write_text(content.replace("#import site", "import site"))
+                break
+            # Install pip manually for embeddable
+            if progress_cb: progress_cb("Installing package manager...")
+            get_pip = RUNTIME_DIR / "get-pip.py"
+            _download_file(GET_PIP_URL, get_pip, progress_cb)
+            result = subprocess.run(
+                [str(python_exe), str(get_pip)],
+                capture_output=True, text=True, timeout=120
+            )
+            if result.returncode != 0:
+                return False, None, f"pip install failed: {result.stderr[-300:]}"
 
         # Step 4: Detect GPU and install PyTorch
         cuda_tag = _detect_cuda_version()
         if cuda_tag:
-            if progress_cb: progress_cb(f"Instalando PyTorch CUDA ({cuda_tag})... isso pode levar alguns minutos")
+            if progress_cb: progress_cb(f"Installing PyTorch CUDA ({cuda_tag})... this may take a few minutes")
             torch_cmd = [
                 str(python_exe), "-m", "pip", "install",
                 "torch", "torchvision", "torchaudio",
                 "--index-url", f"https://download.pytorch.org/whl/{cuda_tag}"
             ]
         else:
-            if progress_cb: progress_cb("Instalando PyTorch CPU...")
+            if progress_cb: progress_cb("Installing PyTorch CPU...")
             torch_cmd = [
                 str(python_exe), "-m", "pip", "install",
                 "torch", "torchvision", "torchaudio",
@@ -311,7 +340,7 @@ def setup_embedded_runtime(progress_cb=None):
         if result.returncode != 0:
             # If CUDA failed, try CPU as fallback
             if cuda_tag:
-                if progress_cb: progress_cb("CUDA falhou, instalando PyTorch CPU...")
+                if progress_cb: progress_cb("GPU setup failed, falling back to CPU mode...")
                 cpu_cmd = [
                     str(python_exe), "-m", "pip", "install",
                     "torch", "torchvision", "torchaudio",
@@ -324,9 +353,9 @@ def setup_embedded_runtime(progress_cb=None):
                 return False, None, f"PyTorch install failed: {result.stderr[-300:]}"
 
         # Step 5: Install remaining ML packages
-        if progress_cb: progress_cb("Instalando dependencias ML...")
+        if progress_cb: progress_cb("Installing ML dependencies...")
         for pkg in RUNTIME_PACKAGES:
-            if progress_cb: progress_cb(f"Instalando {pkg}...")
+            if progress_cb: progress_cb(f"Installing {pkg}...")
             subprocess.run(
                 [str(python_exe), "-m", "pip", "install", pkg],
                 capture_output=True, timeout=300
@@ -335,7 +364,7 @@ def setup_embedded_runtime(progress_cb=None):
         # Step 6: Mark as complete so node's RuntimeManager skips setup
         setup_marker.touch()
 
-        if progress_cb: progress_cb("Runtime pronto!")
+        if progress_cb: progress_cb("Runtime ready!")
         return True, str(python_exe), None
 
     except Exception as e:
@@ -493,7 +522,7 @@ class Installer:
         card = tk.Frame(self.content, bg=COLORS['card'], padx=22, pady=16)
         card.pack(fill='x', pady=(0, 10))
 
-        tk.Label(card, text="HARDWARE DETECTADO", font=("Segoe UI", 8),
+        tk.Label(card, text="HARDWARE DETECTED", font=("Segoe UI", 8),
             bg=COLORS['card'], fg=COLORS['muted']).pack(anchor='w')
         tk.Label(card, text=self.gpu_name, font=("Segoe UI", 12, "bold"),
             bg=COLORS['card'], fg=COLORS['text']).pack(anchor='w', pady=(3, 0))
@@ -502,7 +531,7 @@ class Installer:
         card2 = tk.Frame(self.content, bg=COLORS['card'], padx=22, pady=16)
         card2.pack(fill='x')
 
-        tk.Label(card2, text="ESTIMATIVA MENSAL", font=("Segoe UI", 8),
+        tk.Label(card2, text="MONTHLY ESTIMATE", font=("Segoe UI", 8),
             bg=COLORS['card'], fg=COLORS['muted']).pack(anchor='w')
         tk.Label(card2, text=f"R$ {self.est_min} - {self.est_max}",
             font=("Segoe UI", 22, "bold"), bg=COLORS['card'], fg=COLORS['success']
@@ -620,12 +649,12 @@ class Installer:
     def _setup(self):
         import tkinter as tk
 
-        tk.Label(self.content, text="Instalando...",
+        tk.Label(self.content, text="Installing...",
             font=("Segoe UI", 22, "bold"), bg=COLORS['bg'], fg=COLORS['text']
         ).pack(pady=(15, 10))
 
         tk.Label(self.content, text="Configurando o ambiente automaticamente.\n"
-            "Isso pode levar alguns minutos na primeira vez.",
+            "This may take a few minutes on first run.",
             font=("Segoe UI", 10), bg=COLORS['bg'], fg=COLORS['muted'],
             justify='center'
         ).pack(pady=(0, 15))
@@ -646,12 +675,12 @@ class Installer:
         # Installation steps
         self.checks = [
             "Criando conta",
-            "Baixando Python embarcado",
-            "Instalando pip",
+            "Downloading Python runtime",
+            "Installing package manager",
             "Detectando GPU/CUDA",
-            "Instalando PyTorch",
-            "Instalando dependencias ML",
-            "Conectando ao servidor",
+            "Installing PyTorch",
+            "Installing ML dependencies",
+            "Connecting to server",
             "Criando atalhos"
         ]
         self.check_lbls = []
@@ -684,17 +713,17 @@ class Installer:
             time.sleep(0.3)
 
             # Step 1: Download Python embeddable
-            self._upd(1, 8, "Baixando Python embarcado...")
+            self._upd(1, 8, "Downloading Python runtime...")
             python_exe = RUNTIME_DIR / "python.exe"
             setup_marker = RUNTIME_DIR / ".setup_complete"
 
             # Skip runtime setup if already done (re-run scenario)
             if python_exe.exists() and setup_marker.exists():
-                self._upd(1, 8, "Python ja instalado")
-                self._upd(2, 15, "pip ja instalado")
-                self._upd(3, 20, "GPU ja detectada")
-                self._upd(4, 55, "PyTorch ja instalado")
-                self._upd(5, 70, "Dependencias ja instaladas")
+                self._upd(1, 8, "Python already installed")
+                self._upd(2, 15, "pip already installed")
+                self._upd(3, 20, "GPU already detected")
+                self._upd(4, 55, "PyTorch already installed")
+                self._upd(5, 70, "Dependencies already installed")
                 time.sleep(0.5)
             else:
                 # Clean up any previous failed attempt
@@ -703,29 +732,47 @@ class Installer:
                 RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
 
                 try:
-                    # Download and extract Python embed
-                    zip_path = RUNTIME_DIR / "python.zip"
-                    _download_file(PYTHON_EMBED_URL, zip_path, progress_cb)
-                    progress_cb("Extraindo Python...")
-                    with zipfile.ZipFile(zip_path, 'r') as zf:
-                        zf.extractall(RUNTIME_DIR)
-                    os.remove(zip_path)
+                    # Download and install full Python (not embeddable — avoids CUDA DLL issues)
+                    installer_path = RUNTIME_DIR / "python_installer.exe"
+                    _download_file(PYTHON_INSTALLER_URL, installer_path, progress_cb)
+                    progress_cb("Installing Python runtime...")
+                    install_cmd = [
+                        str(installer_path), "/quiet",
+                        "InstallAllUsers=0", f"TargetDir={str(RUNTIME_DIR)}",
+                        "Include_launcher=0", "Include_test=0", "Include_doc=0",
+                        "Include_tcltk=0", "AssociateFiles=0", "Shortcuts=0",
+                        "Include_pip=1", "CompileAll=0",
+                    ]
+                    subprocess.run(install_cmd, capture_output=True, text=True, timeout=300)
+                    try: os.remove(installer_path)
+                    except OSError: pass
 
-                    # Enable import site in ._pth
-                    for pth in RUNTIME_DIR.glob("*._pth"):
-                        content = pth.read_text()
-                        if "#import site" in content:
-                            pth.write_text(content.replace("#import site", "import site"))
-                        break
+                    if not python_exe.exists():
+                        # Fallback to embeddable zip
+                        progress_cb("Trying lightweight Python mode...")
+                        zip_path = RUNTIME_DIR / "python.zip"
+                        _download_file(PYTHON_EMBED_URL, zip_path, progress_cb)
+                        with zipfile.ZipFile(zip_path, 'r') as zf:
+                            zf.extractall(RUNTIME_DIR)
+                        os.remove(zip_path)
+                        for pth in RUNTIME_DIR.glob("*._pth"):
+                            content = pth.read_text()
+                            if "#import site" in content:
+                                pth.write_text(content.replace("#import site", "import site"))
+                            break
+                        get_pip = RUNTIME_DIR / "get-pip.py"
+                        _download_file(GET_PIP_URL, get_pip, progress_cb)
+                        subprocess.run([str(python_exe), str(get_pip)],
+                                       capture_output=True, text=True, timeout=120)
 
-                    self._upd(1, 12, "Python embarcado instalado")
+                    self._upd(1, 12, "Python installed")
 
                 except Exception as e:
-                    self._upd_error(1, f"Falha ao baixar Python: {e}")
+                    self._upd_error(1, f"Failed to download Python: {e}")
                     return
 
                 # Step 2: Install pip
-                self._upd(2, 15, "Instalando pip...")
+                self._upd(2, 15, "Installing package manager...")
                 try:
                     get_pip = RUNTIME_DIR / "get-pip.py"
                     _download_file(GET_PIP_URL, get_pip, progress_cb)
@@ -734,35 +781,35 @@ class Installer:
                         capture_output=True, text=True, timeout=120
                     )
                     if result.returncode != 0:
-                        self._upd_error(2, "Falha ao instalar pip")
+                        self._upd_error(2, "Failed to install pip")
                         return
-                    self._upd(2, 18, "pip instalado")
+                    self._upd(2, 18, "pip installed")
                 except Exception as e:
-                    self._upd_error(2, f"Falha ao instalar pip: {e}")
+                    self._upd_error(2, f"Failed to install pip: {e}")
                     return
 
                 # Step 3: Detect GPU/CUDA
-                self._upd(3, 20, "Detectando GPU/CUDA...")
+                self._upd(3, 20, "Detecting GPU/CUDA...")
                 cuda_tag = _detect_cuda_version()
                 cuda_info = check_cuda()
                 if cuda_info["has_gpu"]:
-                    self._upd(3, 22, f"GPU detectada: {cuda_info['gpu_name']}")
+                    self._upd(3, 22, f"GPU detected: {cuda_info['gpu_name']}")
                 else:
-                    self._upd(3, 22, "Nenhuma GPU NVIDIA detectada (usando CPU)")
+                    self._upd(3, 22, "No NVIDIA GPU detected (using CPU)")
                 time.sleep(0.3)
 
                 # Step 4: Install PyTorch
-                self._upd(4, 25, "Instalando PyTorch...")
+                self._upd(4, 25, "Installing PyTorch...")
                 try:
                     if cuda_tag:
-                        progress_cb(f"Instalando PyTorch CUDA ({cuda_tag})... pode levar alguns minutos")
+                        progress_cb(f"Installing PyTorch CUDA ({cuda_tag})... this may take a few minutes")
                         torch_cmd = [
                             str(python_exe), "-m", "pip", "install",
                             "torch", "torchvision", "torchaudio",
                             "--index-url", f"https://download.pytorch.org/whl/{cuda_tag}"
                         ]
                     else:
-                        progress_cb("Instalando PyTorch CPU...")
+                        progress_cb("Installing PyTorch CPU...")
                         torch_cmd = [
                             str(python_exe), "-m", "pip", "install",
                             "torch", "torchvision", "torchaudio",
@@ -773,7 +820,7 @@ class Installer:
 
                     if result.returncode != 0 and cuda_tag:
                         # CUDA failed, try CPU fallback
-                        progress_cb("CUDA falhou, tentando PyTorch CPU...")
+                        progress_cb("GPU setup failed, trying CPU mode...")
                         cpu_cmd = [
                             str(python_exe), "-m", "pip", "install",
                             "torch", "torchvision", "torchaudio",
@@ -782,21 +829,21 @@ class Installer:
                         result = subprocess.run(cpu_cmd, capture_output=True, text=True, timeout=600)
 
                     if result.returncode != 0:
-                        self._upd_error(4, "Falha ao instalar PyTorch")
+                        self._upd_error(4, "Failed to install PyTorch")
                         return
 
-                    self._upd(4, 55, "PyTorch instalado")
+                    self._upd(4, 55, "PyTorch installed")
                 except Exception as e:
-                    self._upd_error(4, f"Falha ao instalar PyTorch: {e}")
+                    self._upd_error(4, f"Failed to install PyTorch: {e}")
                     return
 
                 # Step 5: Install ML dependencies
-                self._upd(5, 58, "Instalando dependencias ML...")
+                self._upd(5, 58, "Installing ML dependencies...")
                 total_pkgs = len(RUNTIME_PACKAGES)
                 for i, pkg in enumerate(RUNTIME_PACKAGES):
                     pct = 58 + int((i / total_pkgs) * 17)
-                    progress_cb(f"Instalando {pkg}...")
-                    self._upd(5, pct, f"Instalando {pkg}...")
+                    progress_cb(f"Installing {pkg}...")
+                    self._upd(5, pct, f"Installing {pkg}...")
                     subprocess.run(
                         [str(python_exe), "-m", "pip", "install", pkg],
                         capture_output=True, timeout=300
@@ -804,10 +851,10 @@ class Installer:
 
                 # Mark setup complete — node's RuntimeManager will skip setup
                 setup_marker.touch()
-                self._upd(5, 75, "Dependencias instaladas")
+                self._upd(5, 75, "Dependencies installed")
 
             # Step 6: Connect to server
-            self._upd(6, 78, "Conectando ao servidor...")
+            self._upd(6, 78, "Connecting to server...")
             try:
                 requests.post(f"{MASTER_URL_DEFAULT}/api/auth/auto_register",
                     json={
@@ -885,10 +932,10 @@ class Installer:
         tk.Label(self.content, text="✓", font=("Segoe UI", 44, "bold"),
             bg=COLORS['bg'], fg=COLORS['success']).pack(pady=(35, 10))
 
-        tk.Label(self.content, text="Tudo pronto",
+        tk.Label(self.content, text="All set",
             font=("Segoe UI", 24, "bold"), bg=COLORS['bg'], fg=COLORS['text']).pack()
 
-        tk.Label(self.content, text="Sua conta foi criada com sucesso",
+        tk.Label(self.content, text="Your account has been created successfully",
             font=("Segoe UI", 10), bg=COLORS['bg'], fg=COLORS['muted']).pack(pady=(5, 25))
 
         info = tk.Frame(self.content, bg=COLORS['card'], padx=20, pady=16)
@@ -901,12 +948,12 @@ class Installer:
         tk.Label(info, text=wallet, font=("Consolas", 10),
             bg=COLORS['card'], fg=COLORS['primary']).pack(anchor='w', pady=(2, 8))
 
-        tk.Label(info, text="ESTIMATIVA MENSAL", font=("Segoe UI", 8),
+        tk.Label(info, text="MONTHLY ESTIMATE", font=("Segoe UI", 8),
             bg=COLORS['card'], fg=COLORS['muted']).pack(anchor='w')
         tk.Label(info, text=f"R$ {self.est_min} - {self.est_max}",
             font=("Segoe UI", 18, "bold"), bg=COLORS['card'], fg=COLORS['success']).pack(anchor='w')
 
-        self._btn(self.content, "Abrir Elysium", self._finish, pady=13).pack(fill='x', pady=(30, 0))
+        self._btn(self.content, "Open Elysium", self._finish, pady=13).pack(fill='x', pady=(30, 0))
 
     def _finish(self):
         self.root.destroy()
@@ -921,10 +968,10 @@ class Installer:
 def launch_app():
     app = EXEC_DIR / "elysium_app.py"
     if not app.exists():
-        print("[LAUNCHER] elysium_app.py nao encontrado.")
+        print("[LAUNCHER] elysium_app.py not found.")
         return
 
-    print("[LAUNCHER] Abrindo Elysium...")
+    print("[LAUNCHER] Opening Elysium...")
 
     if getattr(sys, 'frozen', False):
         # Frozen mode: use the embedded runtime we just set up
@@ -936,7 +983,7 @@ def launch_app():
             if system_python:
                 subprocess.Popen([system_python, str(app)], cwd=str(EXEC_DIR))
             else:
-                print("[LAUNCHER] Nenhum Python encontrado. Execute o instalador novamente.")
+                print("[LAUNCHER] No Python found. Please run the installer again.")
     else:
         subprocess.Popen([sys.executable, str(app)], cwd=str(EXEC_DIR))
 
@@ -968,30 +1015,30 @@ def main():
             print("[AUTOSTART] Not configured yet, showing installer...")
 
     if cmd_args.reset:
-        print("[RESET] Resetando...")
+        print("[RESET] Resetting...")
         if FIRST_RUN_FILE.exists(): FIRST_RUN_FILE.unlink()
         if CONFIG_FILE.exists(): CONFIG_FILE.unlink()
         # Also clean up runtime
         if RUNTIME_DIR.exists():
-            print("[RESET] Removendo runtime...")
+            print("[RESET] Removing runtime...")
             shutil.rmtree(RUNTIME_DIR, ignore_errors=True)
         config = {}
 
     if not FIRST_RUN_FILE.exists() or not config.get("email"):
-        print("[SETUP] Abrindo instalador...")
+        print("[SETUP] Opening installer...")
         installer = Installer()
         result = installer.run()
 
         if not result.get("accepted"):
-            print("[SETUP] Cancelado.")
+            print("[SETUP] Cancelled.")
             sys.exit(0)
 
         config = load_config()
-        print(f"[SETUP] Conta criada: {config.get('email')}")
+        print(f"[SETUP] Account created: {config.get('email')}")
         launch_app()
     else:
-        print(f"[LAUNCHER] Ja configurado: {config.get('email')}")
-        print("[LAUNCHER] Use --reset para resetar")
+        print(f"[LAUNCHER] Already configured: {config.get('email')}")
+        print("[LAUNCHER] Use --reset to reconfigure")
         launch_app()
 
 

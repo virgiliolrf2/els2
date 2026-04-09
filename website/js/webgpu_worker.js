@@ -1,11 +1,23 @@
 /**
+ * ================================================================
+ *  FUTURE FEATURE — NOT YET PRODUCTION-READY
+ * ================================================================
+ *
  * Elysium WebGPU Worker — Turn any browser tab into a compute node.
+ *
+ * This module is FUNCTIONAL but has the following limitations:
+ *   1. Gradient computation (_runGradient) is a hash-based stub
+ *   2. Tokenizer (_simpleTokenize) is a 4-char split, not real BPE
+ *   3. No task routing from elysium_master.py to browser workers
+ *   4. ONNX model loading works but no models are compiled yet
+ *   5. Inference fallback returns placeholder text when no model loaded
+ *
+ * DO NOT DELETE — this is the foundation for zero-install browser compute.
+ * The earn.html UI is hidden until this reaches production quality.
  *
  * Detects WebGPU/WASM capabilities, registers with the master,
  * receives tasks (inference, FL gradients, validation), executes them
  * via ONNX Runtime Web + WebGPU backend, and reports results.
- *
- * Zero install. Open tab → start earning.
  */
 
 const ElysiumWorker = (() => {
