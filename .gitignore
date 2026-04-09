@@ -63,3 +63,4 @@ launch_*.bat
 
 # Elysium local state
 .elysium/
+website/downloads/*.exe
